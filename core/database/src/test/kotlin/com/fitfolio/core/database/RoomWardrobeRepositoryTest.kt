@@ -1,0 +1,283 @@
+package com.fitfolio.core.database
+
+import android.content.Context
+import androidx.room3.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.test.core.app.ApplicationProvider
+import com.fitfolio.core.database.repository.RoomWardrobeRepository
+import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.Garment
+import com.fitfolio.core.model.GarmentEmbedding
+import com.fitfolio.core.model.GarmentFit
+import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitAction
+import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.TripPack
+import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.model.WeatherContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class RoomWardrobeRepositoryTest {
+
+    private lateinit var storagePaths: StoragePaths
+    private lateinit var dbManager: FitFolioDatabaseManager
+    private lateinit var repository: RoomWardrobeRepository
+    private var nowMs: Long = 10_000L
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        storagePaths = StoragePaths.fromContext(context, databaseName = "test_wardrobe.db")
+            .apply { ensureDirectories() }
+        dbManager = FitFolioDatabaseManager(
+            storagePaths = storagePaths,
+            databaseFactory = {
+                Room.databaseBuilder(
+                    context,
+                    FitFolioDatabase::class.java,
+                    storagePaths.databaseName,
+                )
+                    .setDriver(BundledSQLiteDriver())
+                    .setQueryCoroutineContext(Dispatchers.IO)
+                    .build()
+            },
+            sqliteDriver = BundledSQLiteDriver(),
+        )
+        repository = RoomWardrobeRepository(dbManager, clockMs = { nowMs })
+    }
+
+    @After
+    fun tearDown() {
+        dbManager.close()
+    }
+
+    private fun sampleGarment(
+        id: String,
+        name: String,
+        slot: GarmentSlot,
+        primaryColor: ColorBucket = ColorBucket.BLACK,
+        stockCount: Int = 1,
+        wearLimit: Int = 1,
+        cutoutPath: String = "",
+    ): Garment = Garment(
+        id = id,
+        name = name,
+        slot = slot,
+        subCategory = "Test",
+        primaryColor = primaryColor,
+        lightnessTier = primaryColor.defaultLightness,
+        formality = 3,
+        fit = GarmentFit.REGULAR,
+        pattern = GarmentPattern.SOLID,
+        fabric = FabricClass.COTTON_KNIT,
+        warmth = WarmthTier.LIGHT,
+        occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR),
+        imageCutoutPath = cutoutPath,
+        stockCount = stockCount,
+        wearLimit = wearLimit,
+        createdAtEpochMs = 1_000L,
+    )
+
+    @Test
+    fun `stockCountCooldownRotation`() = runBlocking {
+        val teePack = sampleGarment("z_tee", "Black Tee x4", GarmentSlot.TOP, stockCount = 4, wearLimit = 1)
+        val jeans = sampleGarment("m_jeans", "Dark Jeans", GarmentSlot.BOTTOM, primaryColor = ColorBucket.DARK_DENIM, stockCount = 1, wearLimit = 1)
+        val sneakers = sampleGarment("a_shoe", "White Sneakers", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, wearLimit = 0)
+
+        repository.upsertGarment(teePack)
+        repository.upsertGarment(jeans)
+        repository.upsertGarment(sneakers)
+
+        // Wear 1: jeans hit cooldown immediately (1 * 1), teePack stays clean (1 < 4 * 1), sneakers never cool down
+        nowMs = 100_000L
+        repository.recordWoreThis(
+            topId = teePack.id,
+            bottomId = jeans.id,
+            footwearId = sneakers.id,
+            lane = OccasionLane.COLLEGE,
+            nowEpochMs = nowMs,
+        )
+        assertFalse(repository.getGarmentById(teePack.id, nowMs)!!.isOnCooldown(nowMs))
+        assertEquals(1, repository.getGarmentById(teePack.id, nowMs)!!.wearsSinceWash)
+        assertTrue(repository.getGarmentById(jeans.id, nowMs)!!.isOnCooldown(nowMs))
+        assertEquals(nowMs + RoomWardrobeRepository.FIVE_DAYS_MS, repository.getGarmentById(jeans.id, nowMs)!!.cooldownUntilEpochMs)
+        assertFalse(repository.getGarmentById(sneakers.id, nowMs)!!.isOnCooldown(nowMs))
+
+        // Clean jeans individually; wear 2 & 3 keep teePack available
+        repository.markCleanNow(jeans.id)
+        assertFalse(repository.getGarmentById(jeans.id, nowMs)!!.isOnCooldown(nowMs))
+
+        nowMs = 200_000L
+        repository.recordWoreThis(teePack.id, jeans.id, sneakers.id, lane = OccasionLane.COLLEGE, nowEpochMs = nowMs)
+        repository.markCleanNow(jeans.id)
+        nowMs = 300_000L
+        repository.recordWoreThis(teePack.id, jeans.id, sneakers.id, lane = OccasionLane.COLLEGE, nowEpochMs = nowMs)
+        assertFalse(repository.getGarmentById(teePack.id, nowMs)!!.isOnCooldown(nowMs))
+        assertEquals(3, repository.getGarmentById(teePack.id, nowMs)!!.wearsSinceWash)
+
+        // Wear 4: teePack triggers 5-day cooldown
+        repository.markCleanNow(jeans.id)
+        nowMs = 400_000L
+        repository.recordWoreThis(teePack.id, jeans.id, sneakers.id, lane = OccasionLane.COLLEGE, nowEpochMs = nowMs)
+        assertTrue(repository.getGarmentById(teePack.id, nowMs)!!.isOnCooldown(nowMs))
+        assertEquals(listOf("a_shoe"), repository.getAvailableGarments(nowMs).map { it.id })
+
+        // Advance past 5 days: getAvailableGarments includes them & recordWoreThis rolls over expired wash counter
+        val afterFiveDays = nowMs + RoomWardrobeRepository.FIVE_DAYS_MS + 1L
+        nowMs = afterFiveDays
+        assertEquals(3, repository.getAvailableGarments(afterFiveDays).size)
+
+        repository.recordWoreThis(teePack.id, jeans.id, sneakers.id, lane = OccasionLane.COLLEGE, nowEpochMs = afterFiveDays)
+        val rolledTee = repository.getGarmentById(teePack.id, afterFiveDays)!!
+        assertEquals(1, rolledTee.wearsSinceWash)
+        assertEquals(0L, rolledTee.cooldownUntilEpochMs)
+        assertEquals(5, rolledTee.totalWears)
+
+        // Expire cooldowns & Did Laundry global reset
+        repository.expireFinishedCooldowns(afterFiveDays + RoomWardrobeRepository.FIVE_DAYS_MS)
+        assertEquals(0, repository.getGarmentById(jeans.id, afterFiveDays)!!.wearsSinceWash)
+
+        repository.markDidLaundry()
+        val allAfterWash = repository.getAllGarments(afterFiveDays)
+        assertTrue(allAfterWash.all { it.wearsSinceWash == 0 && it.cooldownUntilEpochMs == 0L && it.isAvailable })
+    }
+
+    @Test
+    fun `tasteGraphAndLogs`() = runBlocking {
+        val top = sampleGarment("z_top", "Top", GarmentSlot.TOP)
+        val bottom = sampleGarment("m_bot", "Bottom", GarmentSlot.BOTTOM)
+        val shoe = sampleGarment("a_shoe", "Shoe", GarmentSlot.FOOTWEAR)
+        val layer = sampleGarment("b_layer", "Layer", GarmentSlot.LAYER)
+        listOf(top, bottom, shoe, layer).forEach { repository.upsertGarment(it) }
+
+        repository.recordWoreThis(
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            layerId = layer.id,
+            lane = OccasionLane.DATE,
+            tempC = 18.0,
+            ruleScore = 88.5,
+            nowEpochMs = 1_000L,
+        )
+        val edgesAfterWore = repository.getAllPairEdges()
+        assertEquals(6, edgesAfterWore.size)
+        assertTrue(edgesAfterWore.all { it.itemAId < it.itemBId && it.affinityScore == 0.25 && it.pairWearCount == 1 })
+        assertEquals(1, repository.getTotalWoreCount())
+
+        // Swap footwear only touches edges involving a_shoe
+        repository.recordSwapOnePiece(
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            layerId = layer.id,
+            swappedSlot = GarmentSlot.FOOTWEAR,
+            lane = OccasionLane.DATE,
+            keptPairBonus = 0.05,
+            nowEpochMs = 2_000L,
+        )
+        val shoeTopEdge = repository.getPairEdge("z_top", "a_shoe")!!
+        assertEquals("a_shoe", shoeTopEdge.itemAId)
+        assertEquals("z_top", shoeTopEdge.itemBId)
+        assertEquals(-0.10, shoeTopEdge.affinityScore, 1e-6)
+        assertEquals(0.30, repository.getPairEdge("m_bot", "z_top")!!.affinityScore, 1e-6)
+
+        // Never Pair sets vetoed = true and logs REJECTED
+        repository.recordNeverPair(
+            itemId1 = "z_top",
+            itemId2 = "a_shoe",
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            lane = OccasionLane.DATE,
+            nowEpochMs = 3_000L,
+        )
+        assertTrue(repository.getPairEdge("a_shoe", "z_top")!!.vetoed)
+
+        val logs = repository.observeRecentLogs(10).first()
+        assertEquals(3, logs.size)
+        assertEquals(listOf(OutfitAction.REJECTED, OutfitAction.SWAPPED, OutfitAction.WORE), logs.map { it.action })
+    }
+
+    @Test
+    fun `embeddingsAndCleanup`() = runBlocking {
+        val cutoutFile = File(storagePaths.cutoutsDir, "g_emb.webp").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+        val vec = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 10) / 10.0f }
+        val fp16Bytes = Float16Codec.encodeEmbedding(vec)
+
+        val garment = sampleGarment("g_emb", "Olive Overshirt", GarmentSlot.LAYER, ColorBucket.OLIVE, cutoutPath = "g_emb.webp")
+        val shoe = sampleGarment("a_shoe", "Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.WHITE)
+        val top = sampleGarment("t_top", "Tee", GarmentSlot.TOP)
+        val bot = sampleGarment("b_bot", "Jeans", GarmentSlot.BOTTOM)
+        repository.upsertGarment(garment, embeddingFp16 = fp16Bytes)
+        repository.upsertGarment(shoe)
+        repository.upsertGarment(top)
+        repository.upsertGarment(bot)
+
+        val loadedEmb = repository.getGarmentEmbedding("g_emb")
+        assertNotNull(loadedEmb)
+        assertArrayEquals(fp16Bytes, loadedEmb!!.vectorFp16)
+
+        // Updating metadata with embeddingFp16 = null must preserve existing BLOB
+        repository.upsertGarment(garment.copy(name = "Renamed Overshirt"), embeddingFp16 = null)
+        assertEquals("Renamed Overshirt", repository.getGarmentById("g_emb")!!.name)
+        assertArrayEquals(fp16Bytes, repository.getGarmentEmbedding("g_emb")!!.vectorFp16)
+
+        // Also verify standalone saveEmbedding, color profile, weather cache, and trip packs
+        val updatedBytes = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.25f })
+        repository.saveEmbedding(GarmentEmbedding("g_emb", updatedBytes))
+        assertArrayEquals(updatedBytes, repository.getGarmentEmbedding("g_emb")!!.vectorFp16)
+
+        repository.upsertColorProfiles(
+            listOf(
+                UserColorProfile(ColorBucket.OLIVE, 0.75, ColorProfileSource.USER_OVERRIDE),
+                UserColorProfile(ColorBucket.NAVY, 0.4, ColorProfileSource.AUTO_SCAN),
+            ),
+        )
+        assertEquals(2, repository.getColorProfiles().size)
+
+        val weather = WeatherContext(tempC = 17.5, apparentTempC = 16.0, precipProb = 20.0, humidity = 55.0, fetchedAtEpochMs = 999L)
+        repository.saveWeather(weather)
+        assertEquals(weather, repository.getWeather())
+
+        val pack = TripPack("pack_1", "Goa", 4, 28.0, listOf("t_top", "b_bot", "a_shoe"), 500L)
+        repository.saveTripPack(pack)
+        assertEquals(pack, repository.getTripPack("pack_1"))
+
+        // Deleting garment removes DB row, pair edges, and cutout file
+        repository.recordWoreThis("t_top", "b_bot", "a_shoe", "g_emb", lane = OccasionLane.COLLEGE, nowEpochMs = 7_000L)
+        assertTrue(repository.getAllPairEdges().any { it.itemAId == "g_emb" || it.itemBId == "g_emb" })
+
+        repository.deleteGarment("g_emb")
+        assertNull(repository.getGarmentById("g_emb"))
+        assertFalse(cutoutFile.exists())
+        assertTrue(repository.getAllPairEdges().none { it.itemAId == "g_emb" || it.itemBId == "g_emb" })
+    }
+}

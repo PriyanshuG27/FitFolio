@@ -1,0 +1,150 @@
+package com.fitfolio.core.model
+
+/**
+ * Context parameters passed into the deterministic & hybrid scoring engine.
+ */
+data class ScoringContext(
+    val lane: OccasionLane,
+    val weather: WeatherContext = WeatherContext(),
+    val nowEpochMs: Long = 0L,
+    val accessoryAccent: ColorBucket? = null,
+    val faceModifiers: Map<ColorBucket, Double> = emptyMap(),
+    val pairEdges: List<PairEdge> = emptyList(),
+    val totalLoggedWears: Int = 0,
+    val mode: ScoringMode = ScoringMode.HYBRID_TASTE,
+) {
+    init {
+        require(totalLoggedWears >= 0) { "totalLoggedWears must be >= 0, got $totalLoggedWears" }
+    }
+
+    companion object {
+        /** Convenience builder accepting [UserColorProfile] entries directly from persistence. */
+        fun fromProfiles(
+            lane: OccasionLane,
+            weather: WeatherContext = WeatherContext(),
+            nowEpochMs: Long = 0L,
+            accessoryAccent: ColorBucket? = null,
+            profiles: List<UserColorProfile> = emptyList(),
+            pairEdges: List<PairEdge> = emptyList(),
+            totalLoggedWears: Int = 0,
+            mode: ScoringMode = ScoringMode.HYBRID_TASTE,
+        ): ScoringContext = ScoringContext(
+            lane = lane,
+            weather = weather,
+            nowEpochMs = nowEpochMs,
+            accessoryAccent = accessoryAccent,
+            faceModifiers = profiles.associate { it.colorBucket to it.faceModifier },
+            pairEdges = pairEdges,
+            totalLoggedWears = totalLoggedWears,
+            mode = mode,
+        )
+    }
+}
+
+/**
+ * UCB1 Untried Match radar metadata attached to each [OutfitCandidate].
+ */
+data class UntriedMatchMetadata(
+    val isUntried: Boolean,
+    val pairWearCount: Int = 0,
+    val noveltyBonus: Double = 0.0,
+    val reason: String? = null,
+)
+
+/**
+ * Phase 3 mismatch diagnosis metadata hook (nullable until Stage 3 VICTOR head runs).
+ */
+data class WeakestPieceDiagnosis(
+    val slot: GarmentSlot,
+    val mismatchProbability: Double,
+    val message: String,
+)
+
+/**
+ * Evaluated outfit candidate with full component breakdown.
+ */
+data class OutfitCandidate(
+    val top: Garment,
+    val bottom: Garment,
+    val footwear: Garment,
+    val layer: Garment? = null,
+    val score: Double,
+    val ruleScore: Double,
+    val colorScore: Double,
+    val silhouetteScore: Double,
+    val footwearScore: Double,
+    val faceScore: Double,
+    val personalScore: Double = 50.0,
+    val noveltyBonus: Double = 0.0,
+    val neuralScore: Double? = null,
+    val untriedMatch: UntriedMatchMetadata,
+    val weakestPieceDiagnosis: WeakestPieceDiagnosis? = null,
+) {
+    val isUntriedMatch: Boolean
+        get() = untriedMatch.isUntried
+
+    fun label(): String = if (layer != null) {
+        "${top.name} + ${layer.name} + ${bottom.name} + ${footwear.name}"
+    } else {
+        "${top.name} + ${bottom.name} + ${footwear.name}"
+    }
+
+    fun garments(): List<Garment> = if (layer != null) {
+        listOf(top, bottom, footwear, layer)
+    } else {
+        listOf(top, bottom, footwear)
+    }
+}
+
+/**
+ * Telemetry and Stage 1 veto histogram produced by an exhaustive outfit generation pass.
+ */
+data class GenerationStats(
+    val totalCandidates: Int,
+    val passed: Int,
+    val vetoCounts: Map<VetoReason, Int>,
+    val elapsedNanos: Long = 0L,
+) {
+    val elapsedMs: Double
+        get() = elapsedNanos / 1_000_000.0
+}
+
+/**
+ * Ranked outfit list paired with generation telemetry.
+ */
+data class GenerationResult(
+    val outfits: List<OutfitCandidate>,
+    val stats: GenerationStats,
+)
+
+/**
+ * Request to solve completions for 1..N locked garments (at most one per slot).
+ */
+data class LockItemRequest(
+    val lockedGarments: List<Garment>,
+    val context: ScoringContext,
+    val topK: Int = 15,
+    val diverse: Boolean = true,
+    val excludeGarmentIds: Set<String> = emptySet(),
+    val ignoreLockedItemCooldown: Boolean = false,
+) {
+    init {
+        require(lockedGarments.isNotEmpty()) { "At least 1 garment must be locked" }
+        val distinctSlots = HashSet<GarmentSlot>(lockedGarments.size)
+        for (garment in lockedGarments) {
+            require(distinctSlots.add(garment.slot)) {
+                "Cannot lock multiple garments in the same slot: ${garment.slot}"
+            }
+        }
+        require(topK >= 0) { "topK must be >= 0, got $topK" }
+    }
+}
+
+/**
+ * Completions returned by the Lock-One-Item solver.
+ */
+data class LockItemResult(
+    val outfits: List<OutfitCandidate>,
+    val stats: GenerationStats,
+    val lockedGarmentIds: Set<String>,
+)

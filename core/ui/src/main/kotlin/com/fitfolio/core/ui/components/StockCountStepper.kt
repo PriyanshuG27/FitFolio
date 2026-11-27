@@ -1,0 +1,103 @@
+package com.fitfolio.core.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+/**
+ * Stepper for multi-pack staple stock count (e.g., 4x identical black crewneck tees),
+ * clamped strictly to `[min, max]` (`1..10`).
+ */
+@Composable
+fun StockCountStepper(
+    stockCount: Int,
+    onStockCountChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    min: Int = 1,
+    max: Int = 10,
+    wearLimit: Int = 1,
+) {
+    val clamped = stockCount.coerceIn(min, max)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Multi-pack stock count",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                val rotationText = when {
+                    wearLimit <= 0 -> "Unlimited clean wears"
+                    clamped == 1 -> "1 item • $wearLimit clean wear${if (wearLimit == 1) "" else "s"} before wash"
+                    else -> "${clamped}x duplicates • ${clamped * wearLimit} clean wears before laundry"
+                }
+                Text(
+                    text = rotationText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilledTonalIconButton(
+                    onClick = { onStockCountChange((clamped - 1).coerceIn(min, max)) },
+                    enabled = clamped > min,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Text(
+                        text = "-",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                Text(
+                    text = "${clamped}x",
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(min = 34.dp),
+                )
+                FilledTonalIconButton(
+                    onClick = { onStockCountChange((clamped + 1).coerceIn(min, max)) },
+                    enabled = clamped < max,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Increase stock count",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}

@@ -8,6 +8,8 @@
 *.dex
 *.class
 .gradle/
+.kotlin/
+**/.kotlin/
 build/
 **/build/
 local.properties
@@ -20,8 +22,18 @@ captures/
 *.hprof
 *.jks
 *.keystore
+*.p12
+*.pem
+*.der
+*.key
 signing.properties
+secrets.properties
+keystore.properties
 google-services.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
 
 # =========================
 # IDEs & Editors
@@ -32,9 +44,12 @@ google-services.json
 *.iws
 out/
 .vscode/
+.fleet/
 *.swp
 *.swo
 *~
+*.orig
+*.rej
 
 # =========================
 # Python / Phase 0 & ML Scripts
@@ -65,6 +80,9 @@ dist/
 *.safetensors
 models/
 datasets/
+cutouts/
+camera_temp/
+restore_staging/
 *.zip
 !gradle/wrapper/gradle-wrapper.jar
 

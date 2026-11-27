@@ -1,0 +1,481 @@
+package com.fitfolio.core.database
+
+import android.content.Context
+import androidx.room3.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.test.core.app.ApplicationProvider
+import com.fitfolio.core.database.backup.BackupLimits
+import com.fitfolio.core.database.backup.BackupManifest
+import com.fitfolio.core.database.backup.BackupRestoreManager
+import com.fitfolio.core.database.backup.BackupSecurityException
+import com.fitfolio.core.database.backup.BackupValidationException
+import com.fitfolio.core.database.repository.RoomWardrobeRepository
+import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.Garment
+import com.fitfolio.core.model.GarmentFit
+import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.TripPack
+import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.model.WeatherContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class BackupRestoreManagerTest {
+
+    private lateinit var context: Context
+    private lateinit var storagePaths: StoragePaths
+    private lateinit var dbManager: FitFolioDatabaseManager
+    private lateinit var repository: RoomWardrobeRepository
+    private lateinit var backupManager: BackupRestoreManager
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        storagePaths = StoragePaths.fromContext(context, databaseName = "test_backup.db")
+            .apply { ensureDirectories() }
+        dbManager = FitFolioDatabaseManager(
+            storagePaths = storagePaths,
+            databaseFactory = {
+                Room.databaseBuilder(
+                    context,
+                    FitFolioDatabase::class.java,
+                    storagePaths.databaseName,
+                )
+                    .setDriver(BundledSQLiteDriver())
+                    .setQueryCoroutineContext(Dispatchers.IO)
+                    .build()
+            },
+            sqliteDriver = BundledSQLiteDriver(),
+        )
+        repository = RoomWardrobeRepository(dbManager, clockMs = { 50_000L })
+        backupManager = BackupRestoreManager(dbManager)
+    }
+
+    @After
+    fun tearDown() {
+        dbManager.close()
+    }
+
+    private fun testGarment(
+        id: String,
+        name: String,
+        slot: GarmentSlot,
+        cutoutPath: String = "$id.webp",
+    ): Garment = Garment(
+        id = id,
+        name = name,
+        slot = slot,
+        subCategory = "Test",
+        primaryColor = ColorBucket.BLACK,
+        lightnessTier = LightnessTier.DARK,
+        formality = 3,
+        fit = GarmentFit.REGULAR,
+        pattern = GarmentPattern.SOLID,
+        fabric = FabricClass.COTTON_KNIT,
+        warmth = WarmthTier.MID,
+        occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+        imageCutoutPath = cutoutPath,
+        stockCount = 2,
+        wearLimit = 1,
+        createdAtEpochMs = 1_000L,
+    )
+
+    private suspend fun seedPopulatedState(): Pair<ByteArray, ByteArray> {
+        val cutoutBytes1 = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03)
+        val cutoutBytes2 = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x04, 0x05, 0x06)
+        File(storagePaths.cutoutsDir, "g1.webp").writeBytes(cutoutBytes1)
+        File(storagePaths.cutoutsDir, "g2.webp").writeBytes(cutoutBytes2)
+
+        val emb = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.1f })
+        repository.upsertGarment(testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp"), emb)
+        repository.upsertGarment(testGarment("g2", "Korean Pants", GarmentSlot.BOTTOM, "g2.webp"))
+        repository.upsertGarment(testGarment("g3", "White Sneakers", GarmentSlot.FOOTWEAR, ""))
+
+        repository.recordWoreThis("g1", "g2", "g3", lane = OccasionLane.COLLEGE, nowEpochMs = 10_000L)
+        repository.recordNeverPair("g2", "g3", nowEpochMs = 11_000L)
+        repository.upsertColorProfiles(listOf(UserColorProfile(ColorBucket.OLIVE, 0.6, ColorProfileSource.USER_OVERRIDE)))
+        repository.saveWeather(WeatherContext(tempC = 19.0, precipProb = 15.0, humidity = 50.0, fetchedAtEpochMs = 12_000L))
+        repository.saveTripPack(TripPack("trip1", "Conference", 3, 20.0, listOf("g1", "g2", "g3"), 13_000L))
+
+        val zipOut = ByteArrayOutputStream()
+        val exportResult = backupManager.exportBackup(zipOut, appVersion = "1.0.0", nowEpochMs = 20_000L)
+        assertEquals(2, exportResult.cutoutCount)
+        assertTrue(exportResult.dbBytes > 0)
+        return zipOut.toByteArray() to cutoutBytes1
+    }
+
+    @Test
+    fun `zipBackupRestoreRoundTrip`() = runBlocking {
+        val (zipBytes, cutoutBytes1) = seedPopulatedState()
+
+        // Mutate live database & cutouts before restoring
+        repository.deleteGarment("g1")
+        repository.deleteGarment("g2")
+        File(storagePaths.cutoutsDir, "stale_orphan.webp").writeBytes(byteArrayOf(9, 9, 9))
+        assertEquals(1, repository.getAllGarments(50_000L).size)
+
+        val genBefore = dbManager.generation.value
+        val restoreResult = backupManager.restoreBackup(ByteArrayInputStream(zipBytes))
+        assertEquals(2, restoreResult.restoredCutouts)
+        assertEquals(genBefore + 1L, dbManager.generation.value)
+
+        // Reactive observation + direct queries reflect restored state
+        val garments = repository.observeGarments().first()
+        assertEquals(3, garments.size)
+        assertNotNullEmbeddingAndData(cutoutBytes1)
+        assertFalse(File(storagePaths.cutoutsDir, "stale_orphan.webp").exists())
+        assertTrue(File(storagePaths.cutoutsDir, "g1.webp").exists())
+        assertTrue(File(storagePaths.cutoutsDir, "g2.webp").exists())
+        assertTrue(repository.getPairEdge("g2", "g3")!!.vetoed)
+        assertEquals(1, repository.getTotalWoreCount())
+        assertEquals(1, repository.getColorProfiles().size)
+        assertEquals(19.0, repository.getWeather()!!.tempC, 1e-6)
+        assertEquals(listOf("g1", "g2", "g3"), repository.getTripPack("trip1")!!.garmentIds)
+        assertTrue(storagePaths.restoreStagingRoot.listFiles().isNullOrEmpty())
+    }
+
+    private fun notNullOrFail(bytes: ByteArray?): ByteArray {
+        org.junit.Assert.assertNotNull("Missing restored embedding", bytes)
+        return bytes!!
+    }
+
+    private suspend fun assertNotNullEmbeddingAndData(expectedCutout1: ByteArray) {
+        val emb = notNullOrFail(repository.getGarmentEmbedding("g1")?.vectorFp16)
+        assertEquals(Float16Codec.EMBEDDING_BYTE_SIZE, emb.size)
+        assertArrayEquals(expectedCutout1, File(storagePaths.cutoutsDir, "g1.webp").readBytes())
+    }
+
+    @Test
+    fun `zipSlipAndBombRejected`() = runBlocking {
+        val (validZip, expectedCutout1) = seedPopulatedState()
+        val entries = readZipEntries(validZip)
+
+        // 1. Zip-Slip ../ traversal
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("../../evil.txt" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("cutouts/../../evil.webp" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+
+        // 2. Backslash traversal & non-whitelisted paths
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("cutouts\\..\\..\\evil.webp" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("/etc/passwd" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("cutouts/nested/g1.webp" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("cutouts/g1.png" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("extra_payload.txt" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries + ("cutouts/g\u00001.webp" to "pwn".toByteArray())),
+            expectedCutout1,
+        )
+        assertRejects<BackupSecurityException>(
+            buildZip(entries.toList() + ("cutouts/G1.webp" to expectedCutout1)),
+            expectedCutout1,
+        )
+
+        // 3. > 1 MB manifest rejection under default limits
+        val hugeManifest = ("{\"schemaVersion\":1,\"appVersion\":\"1.0.0\",\"createdAtEpochMs\":1," +
+            "\"dbSha256\":\"${"0".repeat(64)}\",\"cutoutChecksums\":{},\"pad\":\"" +
+            "a".repeat(BackupLimits.DEFAULT_MAX_MANIFEST_BYTES.toInt() + 128) + "\"}").toByteArray()
+        assertRejects<BackupSecurityException>(
+            buildZip(listOf("manifest.json" to hugeManifest, "database/fitfolio.db" to entries.getValue("database/fitfolio.db"))),
+            expectedCutout1,
+        )
+
+        // 4. Zip-bomb stream limits (forging small ZipEntry.size while streaming more bytes than allowed)
+        val tightBackupManager = BackupRestoreManager(
+            databaseManager = dbManager,
+            limits = BackupLimits(
+                maxEntries = 5,
+                maxManifestBytes = 4_096L,
+                maxDbBytes = 256_000L,
+                maxCutoutBytes = 256L,
+                maxTotalUncompressedBytes = 256_000L,
+            ),
+        )
+        val bombPayload = ByteArray(1_024) { 0x41 }
+        val bombZip = buildZipWithForgedSize(
+            listOf(
+                Triple("manifest.json", entries.getValue("manifest.json"), 10L),
+                Triple("database/fitfolio.db", entries.getValue("database/fitfolio.db"), 10L),
+                Triple("cutouts/g1.webp", bombPayload, 5L),
+            ),
+        )
+        try {
+            tightBackupManager.restoreBackup(ByteArrayInputStream(bombZip))
+            fail("Expected zip-bomb BackupSecurityException")
+        } catch (_: BackupSecurityException) {
+            // expected
+        }
+        assertLiveStateIntact(expectedCutout1)
+
+        // Exceeding maxEntries
+        val tooManyEntries = (1..4).map { "cutouts/extra_$it.webp" to byteArrayOf(1, 2) }
+        try {
+            tightBackupManager.restoreBackup(
+                ByteArrayInputStream(buildZip(entries.toList() + tooManyEntries)),
+            )
+            fail("Expected maxEntries BackupSecurityException")
+        } catch (_: BackupSecurityException) {
+            // expected
+        }
+        assertLiveStateIntact(expectedCutout1)
+    }
+
+    @Test
+    fun `tamperAndSqlRejected`() = runBlocking {
+        val (validZip, expectedCutout1) = seedPopulatedState()
+        val entries = readZipEntries(validZip)
+
+        // 1. Tamper DB bytes without updating manifest SHA-256
+        val tamperedDb = entries.getValue("database/fitfolio.db").copyOf().also { it[it.size - 1] = (it.last().toInt() xor 0xFF).toByte() }
+        assertRejects<BackupValidationException>(
+            buildZip(entries + ("database/fitfolio.db" to tamperedDb)),
+            expectedCutout1,
+        )
+
+        // 2. Tamper cutout bytes
+        assertRejects<BackupValidationException>(
+            buildZip(entries + ("cutouts/g1.webp" to byteArrayOf(0x01, 0x02, 0x03))),
+            expectedCutout1,
+        )
+
+        // 3. Unknown JSON property in manifest
+        val unknownFieldManifest = entries.getValue("manifest.json").toString(Charsets.UTF_8)
+            .dropLast(1) + ",\"unexpected\":true}"
+        assertRejects<BackupValidationException>(
+            buildZip(entries + ("manifest.json" to unknownFieldManifest.toByteArray())),
+            expectedCutout1,
+        )
+
+        // 4. Invalid SQLite magic header WITH valid matching SHA-256
+        val fakeDb = "NOT_A_SQLITE_DATABASE_HEADER_AT_ALL".toByteArray()
+        val fakeManifest = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 1,
+                appVersion = "1.0.0",
+                createdAtEpochMs = 1_000L,
+                dbSha256 = sha256Hex(fakeDb),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to fakeManifest, "database/fitfolio.db" to fakeDb)),
+            expectedCutout1,
+        )
+
+        // 5. Second-order traversal inside SQLite DB WITH valid matching SHA-256
+        val poisonedDbBytes = createPoisonedSqliteCopy(
+            sourceDb = storagePaths.databaseFile,
+            sql = "UPDATE garments SET image_cutout_path = '../../evil.webp' WHERE id = 'g1'",
+        )
+        val poisonedManifest = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 1,
+                appVersion = "1.0.0",
+                createdAtEpochMs = 1_000L,
+                dbSha256 = sha256Hex(poisonedDbBytes),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+        assertRejects<IllegalArgumentException>(
+            buildZip(listOf("manifest.json" to poisonedManifest, "database/fitfolio.db" to poisonedDbBytes)),
+            expectedCutout1,
+        )
+
+        // 6. Non-canonical item_pair_graph key inside SQLite DB WITH valid SHA-256
+        val nonCanonicalDbBytes = createPoisonedSqliteCopy(
+            sourceDb = storagePaths.databaseFile,
+            sql = "INSERT INTO item_pair_graph (item_a_id, item_b_id, affinity_score, pair_wear_count, vetoed, updated_at) VALUES ('z_bad', 'a_bad', 0.0, 0, 0, 1)",
+        )
+        val nonCanonicalManifest = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 1,
+                appVersion = "1.0.0",
+                createdAtEpochMs = 1_000L,
+                dbSha256 = sha256Hex(nonCanonicalDbBytes),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to nonCanonicalManifest, "database/fitfolio.db" to nonCanonicalDbBytes)),
+            expectedCutout1,
+        )
+
+        // 7. Malicious SQLite trigger inside staged DB WITH valid matching SHA-256
+        val triggerDbBytes = createPoisonedSqliteCopy(
+            sourceDb = storagePaths.databaseFile,
+            sql = "CREATE TRIGGER evil_trig AFTER INSERT ON garments BEGIN SELECT 1; END",
+        )
+        val triggerManifest = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 1,
+                appVersion = "1.0.0",
+                createdAtEpochMs = 1_000L,
+                dbSha256 = sha256Hex(triggerDbBytes),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+        assertRejects<BackupSecurityException>(
+            buildZip(listOf("manifest.json" to triggerManifest, "database/fitfolio.db" to triggerDbBytes)),
+            expectedCutout1,
+        )
+
+        // 8. Mismatched PRAGMA user_version inside staged DB WITH valid matching SHA-256
+        val badVersionDbBytes = createPoisonedSqliteCopy(
+            sourceDb = storagePaths.databaseFile,
+            sql = "PRAGMA user_version = 99",
+        )
+        val badVersionManifest = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 1,
+                appVersion = "1.0.0",
+                createdAtEpochMs = 1_000L,
+                dbSha256 = sha256Hex(badVersionDbBytes),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to badVersionManifest, "database/fitfolio.db" to badVersionDbBytes)),
+            expectedCutout1,
+        )
+    }
+
+    private suspend inline fun <reified T : Throwable> assertRejects(
+        zipBytes: ByteArray,
+        expectedCutout1: ByteArray,
+    ) {
+        try {
+            backupManager.restoreBackup(ByteArrayInputStream(zipBytes))
+            fail("Expected ${T::class.java.simpleName} to be thrown")
+        } catch (t: Throwable) {
+            assertTrue(
+                "Expected ${T::class.java.simpleName}, got ${t::class.java.simpleName}: ${t.message}",
+                T::class.java.isInstance(t),
+            )
+        }
+        assertLiveStateIntact(expectedCutout1)
+    }
+
+    private suspend fun assertLiveStateIntact(expectedCutout1: ByteArray) {
+        assertEquals(3, repository.getAllGarments(50_000L).size)
+        assertArrayEquals(expectedCutout1, File(storagePaths.cutoutsDir, "g1.webp").readBytes())
+        assertTrue(storagePaths.restoreStagingRoot.listFiles().isNullOrEmpty())
+    }
+
+    private fun createPoisonedSqliteCopy(sourceDb: File, sql: String): ByteArray {
+        val tempDb = File(storagePaths.cacheDir, "poison_${System.nanoTime()}.db")
+        try {
+            runBlocking {
+                dbManager.withCheckpointLock {
+                    sourceDb.copyTo(tempDb, overwrite = true)
+                }
+            }
+            val conn = BundledSQLiteDriver().open(tempDb.absolutePath)
+            try {
+                conn.prepare(sql).use { stmt -> stmt.step() }
+            } finally {
+                conn.close()
+            }
+            return tempDb.readBytes()
+        } finally {
+            tempDb.delete()
+            File(tempDb.parentFile, "${tempDb.name}-wal").delete()
+            File(tempDb.parentFile, "${tempDb.name}-shm").delete()
+        }
+    }
+
+    private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
+        val out = LinkedHashMap<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                out[entry.name] = zis.readBytes()
+                zis.closeEntry()
+            }
+        }
+        return out
+    }
+
+    private fun buildZip(entries: Map<String, ByteArray>): ByteArray =
+        buildZip(entries.entries.map { it.key to it.value })
+
+    private fun buildZip(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            for ((name, bytes) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun buildZipWithForgedSize(entries: List<Triple<String, ByteArray, Long>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            for ((name, bytes, forgedSize) in entries) {
+                val entry = ZipEntry(name).apply {
+                    size = forgedSize
+                }
+                zos.putNextEntry(entry)
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+}
