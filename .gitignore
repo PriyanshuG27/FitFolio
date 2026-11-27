@@ -1,23 +1,81 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-
+# =========================
 # Android / Gradle / Kotlin
-*.iml
-.gradle/
-local.properties
-.idea/
-captures/
-.navigation/
-.cxx/
-build/
-**/build/
+# =========================
 *.apk
 *.aab
 *.ap_
+*.aar
+*.dex
+*.class
+.gradle/
+build/
+**/build/
+local.properties
+captures/
+.cxx/
+.externalNativeBuild/
+.navigation/
+**/proguard/
+**/mapping.txt
+*.hprof
+*.jks
+*.keystore
+signing.properties
+google-services.json
 
-# OS / Editors
+# =========================
+# IDEs & Editors
+# =========================
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+.vscode/
+*.swp
+*.swo
+*~
+
+# =========================
+# Python / Phase 0 & ML Scripts
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+
+# =========================
+# ML Weights, Datasets & Local User Backups
+# =========================
+*.onnx
+*.onnx.data
+*.tflite
+*.litertlm
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+models/
+datasets/
+*.zip
+!gradle/wrapper/gradle-wrapper.jar
+
+# =========================
+# Environment, Logs & OS
+# =========================
+.env
+.env.*
+*.log
+*.tmp
+*.bak
 .DS_Store
 Thumbs.db
+desktop.ini
