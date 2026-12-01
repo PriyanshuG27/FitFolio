@@ -370,8 +370,16 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithText("clean in", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText(" ms", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Never Pair").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Never Pair").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Never Pair").onFirst().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("AI context filter").assertDoesNotExist()
+
+        // Score breakdown pills stay collapsed until Page 0 Match badge is tapped
+        composeRule.onNodeWithText("Color ", substring = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("Match", substring = true).onFirst().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Color ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onAllNodesWithText("Color ", substring = true).onFirst().assertIsDisplayed()
 
         composeRule.onNodeWithText("LOOK 1 OF", substring = true).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Next look").performClick()
@@ -379,11 +387,6 @@ class MorningFeedScreenTest {
             composeRule.onAllNodesWithText("LOOK 2 OF", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("LOOK 2 OF", substring = true).assertIsDisplayed()
-
-        // Score breakdown pills stay collapsed until Match badge is tapped
-        composeRule.onNodeWithText("Color ", substring = true).assertDoesNotExist()
-        composeRule.onAllNodesWithText("Match", substring = true).onFirst().performClick()
-        composeRule.onNodeWithText("Color ", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -427,40 +430,44 @@ class MorningFeedScreenTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Love").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Pass").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithText("Meh").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithText("Good").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithText("Love").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onAllNodesWithText("Pass").onFirst().assertIsDisplayed().assertIsNotSelected()
+        composeRule.onAllNodesWithText("Meh").onFirst().assertIsDisplayed().assertIsNotSelected()
+        composeRule.onAllNodesWithText("Good").onFirst().assertIsDisplayed().assertIsNotSelected()
+        composeRule.onAllNodesWithText("Love").onFirst().assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithText("Saved to personal taste").assertDoesNotExist()
 
-        composeRule.onNodeWithText("Love").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            repo.ratingCalls == 1 &&
-                !vm.uiState.value.isSubmittingFeedback &&
-                composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isNotEmpty()
+        fun waitForRatingCommit(expectedCalls: Int) {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                repo.ratingCalls == expectedCalls && !vm.uiState.value.isSubmittingFeedback
+            }
         }
-        composeRule.onNodeWithText("Love").assertIsSelected()
-        composeRule.onNodeWithText("Good").assertIsNotSelected()
+
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Love").onFirst().performClick()
+        waitForRatingCommit(expectedCalls = 1)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onAllNodesWithText("Love").onFirst().assertIsSelected()
+        composeRule.onAllNodesWithText("Good").onFirst().assertIsNotSelected()
         assertEquals(1, repo.ratingCalls)
         assertEquals(0, repo.woreCalls)
         assertEquals(1, repo.tasteModelFlow.value?.updateCount)
         assertTrue(repo.garmentsFlow.value.all { it.wearsSinceWash == 1 && it.totalWears == 3 && it.cooldownUntilEpochMs == 0L })
 
-        composeRule.onNodeWithText("Good").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            repo.ratingCalls == 2 && !vm.uiState.value.isSubmittingFeedback
-        }
-        composeRule.onNodeWithText("Good").assertIsSelected()
-        composeRule.onNodeWithText("Love").assertIsNotSelected()
+        composeRule.onAllNodesWithText("Good").onFirst().performClick()
+        waitForRatingCommit(expectedCalls = 2)
+        composeRule.onAllNodesWithText("Good").onFirst().assertIsSelected()
+        composeRule.onAllNodesWithText("Love").onFirst().assertIsNotSelected()
 
         // Tap Good again -> toggle off without inflating updateCount
-        composeRule.onNodeWithText("Good").performClick()
+        composeRule.onAllNodesWithText("Good").onFirst().performClick()
+        waitForRatingCommit(expectedCalls = 3)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            repo.ratingCalls == 3 &&
-                !vm.uiState.value.isSubmittingFeedback &&
-                composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isEmpty()
+            composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isEmpty()
         }
-        composeRule.onNodeWithText("Good").assertIsNotSelected()
+        composeRule.onAllNodesWithText("Good").onFirst().assertIsNotSelected()
         assertEquals(2, repo.tasteModelFlow.value?.updateCount)
         assertEquals(0, repo.woreCalls)
     }

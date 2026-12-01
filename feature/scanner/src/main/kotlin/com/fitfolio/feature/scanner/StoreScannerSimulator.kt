@@ -212,7 +212,7 @@ class StoreScannerSimulator(
         )
         mergedEmbeddings.putAll(scoringContext.embeddingsByGarmentId)
 
-        if (needsCandidateEmbedding && validCandidateVector != null) {
+        if (needsCandidateEmbedding) {
             mergedEmbeddings[candidate.id] = GarmentEmbedding(
                 garmentId = candidate.id,
                 vectorFp16 = Float16Codec.encodeEmbedding(validCandidateVector),

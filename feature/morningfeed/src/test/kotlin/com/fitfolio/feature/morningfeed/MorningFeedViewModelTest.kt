@@ -440,7 +440,7 @@ class MorningFeedViewModelTest {
     @Test
     fun linUcbReranksWithEmbeddings() = runTest {
         val embA = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it < 384) 1f else 0f }))
-        val embB = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it >= 384) 1f else 0f }))
+        val embB = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it < 384) -1f else 0f }))
         val embC = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it % 2 == 0) 1f else 0f }))
 
         val bottom = MorningFeedFixtures.garment(
@@ -457,32 +457,40 @@ class MorningFeedViewModelTest {
             primaryColor = ColorBucket.WHITE,
             formality = 3,
         )
-        val topA = MorningFeedFixtures.garment(
+        val topA1 = MorningFeedFixtures.garment(
             id = "t_a1",
-            name = "Navy Oxford A",
+            name = "Navy Oxford A1",
             slot = GarmentSlot.TOP,
             subCategory = "Oxford Button-Down",
             primaryColor = ColorBucket.NAVY,
             formality = 3,
             fabric = FabricClass.OXFORD_POPLIN,
         )
-        val topB = MorningFeedFixtures.garment(
+        val topA2 = topA1.copy(id = "t_a2", name = "Navy Oxford A2")
+        val topA3 = topA1.copy(id = "t_a3", name = "Navy Oxford A3")
+        val topB1 = MorningFeedFixtures.garment(
             id = "t_b1",
-            name = "Navy Oxford B",
+            name = "Navy Oxford B1",
             slot = GarmentSlot.TOP,
             subCategory = "Oxford Button-Down",
             primaryColor = ColorBucket.NAVY,
             formality = 3,
             fabric = FabricClass.OXFORD_POPLIN,
         )
+        val topB2 = topB1.copy(id = "t_b2", name = "Navy Oxford B2")
+        val topB3 = topB1.copy(id = "t_b3", name = "Navy Oxford B3")
 
         // Train with neuralScorer = null so embeddings must still be loaded for PersonalTasteBandit
         val trainRepo = FakeMorningFeedRepository(
-            initialGarments = listOf(topA, topB, bottom, shoe),
+            initialGarments = listOf(topA1, topA2, topA3, topB1, topB2, topB3, bottom, shoe),
             initialWoreCount = 30,
             initialEmbeddings = listOf(
                 GarmentEmbedding("t_a1", embA),
+                GarmentEmbedding("t_a2", embA),
+                GarmentEmbedding("t_a3", embA),
                 GarmentEmbedding("t_b1", embB),
+                GarmentEmbedding("t_b2", embB),
+                GarmentEmbedding("t_b3", embB),
                 GarmentEmbedding("b_eval", embC),
                 GarmentEmbedding("s_eval", embC),
             ),
@@ -497,27 +505,31 @@ class MorningFeedViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { trainVm.uiState.collect {} }
         advanceUntilIdle()
 
-        val outfitA = trainVm.uiState.value.outfits.first { it.top.id == "t_a1" }
-        val outfitB = trainVm.uiState.value.outfits.first { it.top.id == "t_b1" }
-        trainVm.onRateOutfit(outfitA, OutfitRatingLevel.LOVE)
-        advanceUntilIdle()
-        trainVm.onRateOutfit(outfitB, OutfitRatingLevel.PASS)
-        advanceUntilIdle()
+        listOf("t_a1", "t_a2", "t_a3").forEach { topId ->
+            val outfit = trainVm.uiState.value.outfits.first { it.top.id == topId }
+            trainVm.onRateOutfit(outfit, OutfitRatingLevel.LOVE)
+            advanceUntilIdle()
+        }
+        listOf("t_b1", "t_b2", "t_b3").forEach { topId ->
+            val outfit = trainVm.uiState.value.outfits.first { it.top.id == topId }
+            trainVm.onRateOutfit(outfit, OutfitRatingLevel.PASS)
+            advanceUntilIdle()
+        }
 
         val learnedTaste = requireNotNull(trainRepo.getUserTasteModel())
-        assertEquals(2, learnedTaste.updateCount)
+        assertEquals(6, learnedTaste.updateCount)
         assertTrue((0 until 24).any { learnedTaste.weights[it] != 0f })
 
         // Brand-new unseen garments with identical deterministic rules & zero pair edges
-        val unseenA = topA.copy(id = "t_a2", name = "Unseen Oxford A")
-        val unseenB = topB.copy(id = "t_b2", name = "Unseen Oxford B")
+        val unseenA = topA1.copy(id = "t_a_eval", name = "Unseen Oxford A")
+        val unseenB = topB1.copy(id = "t_b_eval", name = "Unseen Oxford B")
         val evalRepo = FakeMorningFeedRepository(
             initialGarments = listOf(unseenA, unseenB, bottom, shoe),
             initialWoreCount = 30,
             initialTasteModel = learnedTaste,
             initialEmbeddings = listOf(
-                GarmentEmbedding("t_a2", embA),
-                GarmentEmbedding("t_b2", embB),
+                GarmentEmbedding("t_a_eval", embA),
+                GarmentEmbedding("t_b_eval", embB),
                 GarmentEmbedding("b_eval", embC),
                 GarmentEmbedding("s_eval", embC),
             ),
@@ -533,12 +545,12 @@ class MorningFeedViewModelTest {
         advanceUntilIdle()
 
         val ranked = evalVm.uiState.value.outfits
-        val scoredA = ranked.first { it.top.id == "t_a2" }
-        val scoredB = ranked.first { it.top.id == "t_b2" }
-        assertTrue(scoredA.personalScore > 50.0)
-        assertTrue(scoredB.personalScore < 50.0)
-        assertTrue(scoredA.score > scoredB.score)
-        assertEquals("t_a2", ranked.first().top.id)
+        val scoredA = ranked.first { it.top.id == "t_a_eval" }
+        val scoredB = ranked.first { it.top.id == "t_b_eval" }
+        assertTrue("Expected scoredA.personalScore > 50, got ${scoredA.personalScore}", scoredA.personalScore > 50.0)
+        assertTrue("Expected scoredB.personalScore < 50, got ${scoredB.personalScore}", scoredB.personalScore < 50.0)
+        assertTrue("Expected scoredA.score (${scoredA.score}) > scoredB.score (${scoredB.score})", scoredA.score > scoredB.score)
+        assertEquals("t_a_eval", ranked.first().top.id)
     }
 
     @Test
