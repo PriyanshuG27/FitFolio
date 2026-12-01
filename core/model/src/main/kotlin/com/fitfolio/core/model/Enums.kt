@@ -1,5 +1,7 @@
 package com.fitfolio.core.model
 
+import kotlin.math.abs
+
 /**
  * Wardrobe slot occupied by a garment in an outfit tuple `(Top, Bottom, Footwear, Layer?)`.
  */
@@ -183,6 +185,24 @@ enum class OutfitAction {
     WORE,
     SWAPPED,
     REJECTED,
+    RATED,
+}
+
+/**
+ * 4-level explicit outfit rating preset mapped to bandit reward in [-1.0, 1.0].
+ */
+enum class OutfitRatingLevel(val label: String, val reward: Double) {
+    PASS("Pass", -0.80),
+    MEH("Meh", -0.25),
+    GOOD("Good", 0.45),
+    LOVE("Love", 0.90);
+
+    companion object {
+        fun fromReward(value: Double?): OutfitRatingLevel? {
+            if (value == null || !value.isFinite()) return null
+            return entries.firstOrNull { abs(it.reward - value) <= 1e-4 }
+        }
+    }
 }
 
 /**

@@ -14,6 +14,7 @@ data class ScoringContext(
     val mode: ScoringMode = ScoringMode.HYBRID_TASTE,
     val embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
     val preferenceFeedbackCount: Int = 0,
+    val banditState: UserTasteModelState? = null,
 ) {
     init {
         require(totalLoggedWears >= 0) { "totalLoggedWears must be >= 0, got $totalLoggedWears" }
@@ -33,6 +34,7 @@ data class ScoringContext(
             mode: ScoringMode = ScoringMode.HYBRID_TASTE,
             embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
             preferenceFeedbackCount: Int = 0,
+            banditState: UserTasteModelState? = null,
         ): ScoringContext = ScoringContext(
             lane = lane,
             weather = weather,
@@ -44,6 +46,7 @@ data class ScoringContext(
             mode = mode,
             embeddingsByGarmentId = embeddingsByGarmentId,
             preferenceFeedbackCount = preferenceFeedbackCount,
+            banditState = banditState,
         )
     }
 }

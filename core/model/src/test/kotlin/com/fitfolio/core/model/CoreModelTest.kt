@@ -193,4 +193,165 @@ class CoreModelTest {
         assertEquals(emb1.hashCode(), emb2.hashCode())
         assertNotEquals(emb1, emb3)
     }
+
+    @Test
+    fun `outfit action RATED and rating levels map rewards within tolerance`() {
+        assertEquals(
+            listOf(OutfitAction.WORE, OutfitAction.SWAPPED, OutfitAction.REJECTED, OutfitAction.RATED),
+            OutfitAction.entries,
+        )
+        assertEquals(OutfitAction.RATED, OutfitAction.valueOf("RATED"))
+
+        assertEquals(
+            listOf(
+                OutfitRatingLevel.PASS,
+                OutfitRatingLevel.MEH,
+                OutfitRatingLevel.GOOD,
+                OutfitRatingLevel.LOVE,
+            ),
+            OutfitRatingLevel.entries,
+        )
+        assertEquals("Pass", OutfitRatingLevel.PASS.label)
+        assertEquals(-0.80, OutfitRatingLevel.PASS.reward)
+        assertEquals("Meh", OutfitRatingLevel.MEH.label)
+        assertEquals(-0.25, OutfitRatingLevel.MEH.reward)
+        assertEquals("Good", OutfitRatingLevel.GOOD.label)
+        assertEquals(0.45, OutfitRatingLevel.GOOD.reward)
+        assertEquals("Love", OutfitRatingLevel.LOVE.label)
+        assertEquals(0.90, OutfitRatingLevel.LOVE.reward)
+
+        assertEquals(OutfitRatingLevel.PASS, OutfitRatingLevel.fromReward(-0.80))
+        assertEquals(OutfitRatingLevel.MEH, OutfitRatingLevel.fromReward(-0.25))
+        assertEquals(OutfitRatingLevel.GOOD, OutfitRatingLevel.fromReward(0.45))
+        assertEquals(OutfitRatingLevel.LOVE, OutfitRatingLevel.fromReward(0.90))
+
+        assertEquals(OutfitRatingLevel.PASS, OutfitRatingLevel.fromReward(-0.80 + 5e-5))
+        assertEquals(OutfitRatingLevel.MEH, OutfitRatingLevel.fromReward(-0.25 - 9e-5))
+        assertEquals(OutfitRatingLevel.GOOD, OutfitRatingLevel.fromReward(0.45 + 9e-5))
+        assertEquals(OutfitRatingLevel.LOVE, OutfitRatingLevel.fromReward(0.90 - 5e-5))
+
+        assertNull(OutfitRatingLevel.fromReward(null))
+        assertNull(OutfitRatingLevel.fromReward(Double.NaN))
+        assertNull(OutfitRatingLevel.fromReward(Double.POSITIVE_INFINITY))
+        assertNull(OutfitRatingLevel.fromReward(Double.NEGATIVE_INFINITY))
+        assertNull(OutfitRatingLevel.fromReward(0.0))
+        assertNull(OutfitRatingLevel.fromReward(0.4502))
+        assertNull(OutfitRatingLevel.fromReward(-0.8002))
+    }
+
+    @Test
+    fun `user taste model state initializes identity matrix, validates invariants, and implements value equality`() {
+        assertEquals(48, UserTasteModelState.FEATURE_DIM)
+        assertEquals(1.0, UserTasteModelState.DEFAULT_LAMBDA)
+
+        val initial = UserTasteModelState.initial()
+        assertEquals(48, initial.weights.size)
+        assertEquals(48 * 48, initial.covInv.size)
+        assertEquals(0, initial.updateCount)
+        assertTrue(initial.weights.all { it == 0.0f })
+        for (row in 0 until 48) {
+            for (col in 0 until 48) {
+                val expected = if (row == col) 1.0f else 0.0f
+                assertEquals(expected, initial.covInv[row * 48 + col])
+            }
+        }
+
+        val scaled = UserTasteModelState.initial(lambda = 2.0)
+        for (row in 0 until 48) {
+            for (col in 0 until 48) {
+                val expected = if (row == col) 0.5f else 0.0f
+                assertEquals(expected, scaled.covInv[row * 48 + col])
+            }
+        }
+
+        assertThrows(IllegalArgumentException::class.java) { UserTasteModelState.initial(lambda = 0.0) }
+        assertThrows(IllegalArgumentException::class.java) { UserTasteModelState.initial(lambda = -1.0) }
+        assertThrows(IllegalArgumentException::class.java) { UserTasteModelState.initial(lambda = Double.NaN) }
+        assertThrows(IllegalArgumentException::class.java) { UserTasteModelState.initial(lambda = Double.POSITIVE_INFINITY) }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            UserTasteModelState(weights = FloatArray(47), covInv = FloatArray(48 * 48))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            UserTasteModelState(weights = FloatArray(48), covInv = FloatArray(48 * 48 - 1))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            UserTasteModelState(weights = FloatArray(48), covInv = FloatArray(48 * 48), updateCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            val badWeights = FloatArray(48)
+            badWeights[10] = Float.NaN
+            UserTasteModelState(weights = badWeights, covInv = FloatArray(48 * 48))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            val badCov = FloatArray(48 * 48)
+            badCov[100] = Float.POSITIVE_INFINITY
+            UserTasteModelState(weights = FloatArray(48), covInv = badCov)
+        }
+
+        val initial2 = UserTasteModelState.initial()
+        assertEquals(initial, initial2)
+        assertEquals(initial.hashCode(), initial2.hashCode())
+
+        val diffUpdate = initial.copy(updateCount = 1)
+        assertNotEquals(initial, diffUpdate)
+
+        val diffWeights = initial.weights.copyOf().apply { this[0] = 0.25f }
+        assertNotEquals(initial, initial.copy(weights = diffWeights))
+
+        val diffCov = initial.covInv.copyOf().apply { this[1] = 0.1f }
+        assertNotEquals(initial, initial.copy(covInv = diffCov))
+
+        val customA = UserTasteModelState(weights = diffWeights, covInv = diffCov, updateCount = 5)
+        val customB = UserTasteModelState(weights = diffWeights.copyOf(), covInv = diffCov.copyOf(), updateCount = 5)
+        assertEquals(customA, customB)
+        assertEquals(customA.hashCode(), customB.hashCode())
+    }
+
+    @Test
+    fun `outfit log ratingValue and scoring context banditState enforce contracts`() {
+        val defaultLog = OutfitLog(
+            id = "log_1",
+            topId = "t1",
+            bottomId = "b1",
+            footwearId = "s1",
+            lane = OccasionLane.COLLEGE,
+            action = OutfitAction.WORE,
+        )
+        assertNull(defaultLog.ratingValue)
+
+        val ratedLog = defaultLog.copy(
+            id = "log_2",
+            action = OutfitAction.RATED,
+            ratingValue = OutfitRatingLevel.LOVE.reward,
+        )
+        assertEquals(OutfitAction.RATED, ratedLog.action)
+        assertEquals(0.90, ratedLog.ratingValue)
+        assertEquals(-1.0, defaultLog.copy(ratingValue = -1.0).ratingValue)
+        assertEquals(1.0, defaultLog.copy(ratingValue = 1.0).ratingValue)
+
+        assertThrows(IllegalArgumentException::class.java) { defaultLog.copy(ratingValue = -1.01) }
+        assertThrows(IllegalArgumentException::class.java) { defaultLog.copy(ratingValue = 1.01) }
+        assertThrows(IllegalArgumentException::class.java) { defaultLog.copy(ratingValue = Double.NaN) }
+        assertThrows(IllegalArgumentException::class.java) { defaultLog.copy(ratingValue = Double.POSITIVE_INFINITY) }
+        assertThrows(IllegalArgumentException::class.java) { defaultLog.copy(ratingValue = Double.NEGATIVE_INFINITY) }
+
+        val defaultContext = ScoringContext(lane = OccasionLane.COLLEGE)
+        assertNull(defaultContext.banditState)
+
+        val defaultFromProfiles = ScoringContext.fromProfiles(lane = OccasionLane.REGULAR)
+        assertNull(defaultFromProfiles.banditState)
+
+        val state = UserTasteModelState.initial().copy(updateCount = 3)
+        val ctxWithState = ScoringContext(lane = OccasionLane.DATE, banditState = state)
+        assertEquals(state, ctxWithState.banditState)
+
+        val fromProfilesWithState = ScoringContext.fromProfiles(
+            lane = OccasionLane.OUTING,
+            profiles = listOf(UserColorProfile(ColorBucket.OLIVE, faceModifier = 0.5)),
+            banditState = state,
+        )
+        assertEquals(state, fromProfilesWithState.banditState)
+        assertEquals(0.5, fromProfilesWithState.faceModifiers[ColorBucket.OLIVE])
+    }
 }
