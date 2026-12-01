@@ -41,7 +41,7 @@ class FitFolioDatabaseMigrationTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        storagePaths = StoragePaths.fromContext(context, databaseName = "migration_test.db")
+        storagePaths = StoragePaths.fromContext(context, databaseName = "mig.db")
             .apply { ensureDirectories() }
         deleteDbFiles(storagePaths.databaseFile)
 
@@ -77,8 +77,12 @@ class FitFolioDatabaseMigrationTest {
         File(parent, "${dbFile.name}-journal").delete()
     }
 
+    /**
+     * Verifies Migration(1, 2) preserves all v1 rows across all 6 tables, defaults
+     * outfit_logs.rating_value to null, and supports v2 user_taste_model reads and writes.
+     */
     @Test
-    fun `migration 1 to 2 preserves all v1 rows, defaults ratingValue to null, and supports user_taste_model`() = runBlocking {
+    fun migration1To2() = runBlocking {
         val embBytes = Float16Codec.encodeEmbedding(
             FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 7) / 10.0f },
         )
