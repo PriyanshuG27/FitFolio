@@ -326,8 +326,12 @@ class RoomWardrobeRepositoryTest {
         assertEquals(0.10, repository.getPairEdge(tNew.id, b.id)!!.affinityScore, 1e-6)
     }
 
+    /**
+     * Verifies recordOutfitRating updates pair affinities (0.30 * r), logs OutfitAction.RATED
+     * with ratingValue, persists UserTasteModelState, avoids PASS vetoes, and leaves garments untouched.
+     */
     @Test
-    fun `recordOutfitRating updates pairs, logs RATED, persists taste model, and leaves garments untouched`() = runBlocking {
+    fun recordOutfitRating() = runBlocking {
         val top = sampleGarment("t_rate", "Rated Tee", GarmentSlot.TOP).copy(
             wearsSinceWash = 1,
             totalWears = 3,

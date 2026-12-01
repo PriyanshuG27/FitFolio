@@ -396,8 +396,12 @@ class BackupRestoreManagerTest {
         )
     }
 
+    /**
+     * Verifies v2 ZIP backup/restore round-trips user_taste_model and outfit_logs.rating_value,
+     * and legacy v1 ZIP backups restore cleanly and upgrade via MIGRATION_1_2 on open.
+     */
     @Test
-    fun `v2BackupRoundTripsTasteModelAndRatingsAndMigratesLegacyV1Backup`() = runBlocking {
+    fun v2AndLegacyV1Backup() = runBlocking {
         val (baseZipBytes, cutoutBytes1) = seedPopulatedState()
         assertTrue(baseZipBytes.isNotEmpty())
 
@@ -446,7 +450,7 @@ class BackupRestoreManagerTest {
         assertArrayEquals(cutoutBytes1, File(storagePaths.cutoutsDir, "g1.webp").readBytes())
 
         // Legacy v1 backup (schemaVersion = 1, PRAGMA user_version = 1, no user_taste_model / rating_value)
-        val v1TempDb = File(storagePaths.cacheDir, "legacy_v1_${System.nanoTime()}.db")
+        val v1TempDb = File(storagePaths.cacheDir, "v1_${System.nanoTime()}.db")
         try {
             FitFolioDatabaseMigrationTest.createSeededV1DatabaseFile(v1TempDb)
             val v1DbBytes = v1TempDb.readBytes()
@@ -477,8 +481,13 @@ class BackupRestoreManagerTest {
         }
     }
 
+    /**
+     * Verifies BackupRestoreManager rejects tampered/malformed user_taste_model blobs,
+     * non-singleton ids, negative update counts, out-of-range/non-finite rating values,
+     * and v2 archives missing user_taste_model without mutating live state.
+     */
     @Test
-    fun `malformedTasteModelAndRatingValuesRejected`() = runBlocking {
+    fun badTasteAndRatings() = runBlocking {
         val (_, expectedCutout1) = seedPopulatedState()
         val validState = UserTasteModelState.initial().copy(updateCount = 3)
         repository.recordOutfitRating(
