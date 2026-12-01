@@ -2,6 +2,7 @@
 # Android / Gradle / Kotlin
 # =========================
 *.apk
+*.apks
 *.aab
 *.ap_
 *.aar
@@ -19,6 +20,8 @@ captures/
 .navigation/
 **/proguard/
 **/mapping.txt
+**/lint-results*.html
+**/lint-results*.xml
 *.hprof
 *.jks
 *.keystore
@@ -36,7 +39,7 @@ google-services.json
 *.sqlite*
 
 # =========================
-# IDEs & Editors
+# IDEs, Editors & Agent Tooling
 # =========================
 .idea/
 *.iml
@@ -45,6 +48,14 @@ google-services.json
 out/
 .vscode/
 .fleet/
+.agent/
+.agents/
+.claude/
+.cursor/
+.codex/
+.gemini/
+.planning/
+scratch/
 *.swp
 *.swo
 *~
@@ -73,16 +84,18 @@ dist/
 *.onnx
 *.onnx.data
 *.tflite
+!app/src/main/assets/victor_mtl_head.tflite
 *.litertlm
+*.task
 *.pt
 *.pth
 *.ckpt
 *.safetensors
-models/
-datasets/
-cutouts/
-camera_temp/
-restore_staging/
+/models/
+/datasets/
+/cutouts/
+/camera_temp/
+/restore_staging/
 *.zip
 !gradle/wrapper/gradle-wrapper.jar
 
@@ -92,8 +105,16 @@ restore_staging/
 .env
 .env.*
 *.log
+hs_err_pid*.log
+replay_pid*.log
 *.tmp
 *.bak
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+/ui_*.xml
 .DS_Store
 Thumbs.db
 desktop.ini
+*:Zone.Identifier
