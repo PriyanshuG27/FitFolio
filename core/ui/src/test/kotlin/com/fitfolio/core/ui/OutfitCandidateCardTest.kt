@@ -1,7 +1,14 @@
 package com.fitfolio.core.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.fitfolio.core.model.ColorBucket
@@ -12,10 +19,14 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeakestPieceDiagnosis
+import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.OutfitCandidateCard
+import com.fitfolio.core.ui.components.SwapPreference
+import com.fitfolio.core.ui.components.SwappedLookPin
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +83,7 @@ class OutfitCandidateCardTest {
         }
 
         composeRule.onNodeWithText("Strong base — swap these shoes?").assertIsDisplayed()
+        composeRule.onNodeWithText("79 Match").performClick()
         composeRule.onNodeWithText("Neural 84").assertIsDisplayed()
         composeRule.onNodeWithText("Swap: White Court Sneaker").performClick()
         assertEquals(GarmentSlot.FOOTWEAR, swappedSlot)
@@ -100,6 +112,172 @@ class OutfitCandidateCardTest {
         }
 
         composeRule.onNodeWithText("Half-tuck the oxford to balance the wide drape.").assertIsDisplayed()
+    }
+
+    @Test
+    fun scoreBreakdownHiddenByDefaultAndTogglesWhenMatchPillTapped() {
+        val candidate = sampleOutfit(neuralScore = 84.0, diagnosis = null)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("79 Match").assertIsDisplayed()
+        composeRule.onNodeWithText("Color 80").assertDoesNotExist()
+        composeRule.onNodeWithText("Fit 82").assertDoesNotExist()
+        composeRule.onNodeWithText("Shoes 60").assertDoesNotExist()
+        composeRule.onNodeWithText("Face 75").assertDoesNotExist()
+        composeRule.onNodeWithText("Neural 84").assertDoesNotExist()
+
+        composeRule.onNodeWithText("79 Match").performClick()
+        composeRule.onNodeWithText("Color 80").assertIsDisplayed()
+        composeRule.onNodeWithText("Fit 82").assertIsDisplayed()
+        composeRule.onNodeWithText("Shoes 60").assertIsDisplayed()
+        composeRule.onNodeWithText("Face 75").assertIsDisplayed()
+        composeRule.onNodeWithText("Neural 84").assertIsDisplayed()
+
+        composeRule.onNodeWithText("79 Match").performClick()
+        composeRule.onNodeWithText("Color 80").assertDoesNotExist()
+        composeRule.onNodeWithText("Neural 84").assertDoesNotExist()
+    }
+
+    @Test
+    fun duplicateGarmentLegendStripRemovedAndCollageCutoutsRemainTappable() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+        val clickedGarmentIds = mutableListOf<String>()
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                    onGarmentClick = { clickedGarmentIds.add(it.id) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Navy Oxford").assertDoesNotExist()
+        composeRule.onNodeWithText("Beige Trousers").assertDoesNotExist()
+        composeRule.onNodeWithText("Neon Runner").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Navy Oxford").performClick()
+        composeRule.onNodeWithContentDescription("Beige Trousers").performClick()
+        assertEquals(listOf("t1", "b1"), clickedGarmentIds)
+    }
+
+    @Test
+    fun tapRatingBarInvokesCallbackHighlightsSelectionAndSwapsToComparison() {
+        val original = sampleOutfit(neuralScore = null, diagnosis = null)
+        val swappedFootwear = original.footwear.copy(
+            id = "f2",
+            name = "White Court Sneaker",
+            primaryColor = ColorBucket.WHITE,
+        )
+        val replacement = original.copy(footwear = swappedFootwear, score = 88.0)
+        val pin = SwappedLookPin(
+            anchorOutfitKey = OutfitActionHelper.outfitKey(original),
+            anchorIndex = 0,
+            originalOutfit = original,
+            replacementOutfit = replacement,
+            swappedSlot = GarmentSlot.FOOTWEAR,
+            replacedPieceName = original.footwear.name,
+            replacementPieceName = swappedFootwear.name,
+            preference = null,
+        )
+
+        val ratedLevels = mutableListOf<OutfitRatingLevel>()
+        var swapPreferenceChoice: Boolean? = null
+        var swapComparisonState by mutableStateOf<SwappedLookPin?>(null)
+
+        composeRule.setContent {
+            var selectedRating by remember { mutableStateOf<OutfitRatingLevel?>(null) }
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = if (swapComparisonState != null) replacement else original,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                    swapComparison = swapComparisonState,
+                    onRateSwap = { preferSwapped ->
+                        swapPreferenceChoice = preferSwapped
+                        swapComparisonState = swapComparisonState?.copy(
+                            preference = if (preferSwapped) SwapPreference.BETTER else SwapPreference.ORIGINAL,
+                        )
+                    },
+                    currentRating = selectedRating,
+                    onRateOutfit = { level ->
+                        ratedLevels.add(level)
+                        selectedRating = level
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Pass").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Meh").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Good").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Love").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Saved to personal taste").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Good").performClick()
+        assertEquals(listOf(OutfitRatingLevel.GOOD), ratedLevels)
+        composeRule.onNodeWithText("Good").assertIsSelected()
+        composeRule.onNodeWithText("Love").assertIsNotSelected()
+        composeRule.onNodeWithText("Saved to personal taste").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Love").performClick()
+        assertEquals(listOf(OutfitRatingLevel.GOOD, OutfitRatingLevel.LOVE), ratedLevels)
+        composeRule.onNodeWithText("Love").assertIsSelected()
+        composeRule.onNodeWithText("Good").assertIsNotSelected()
+        composeRule.onNodeWithText("Saved to personal taste").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            swapComparisonState = pin
+        }
+        composeRule.onNodeWithText("Pass").assertDoesNotExist()
+        composeRule.onNodeWithText("Love").assertDoesNotExist()
+        composeRule.onNodeWithText("Saved to personal taste").assertDoesNotExist()
+        composeRule.onNodeWithText("Looks Better").assertIsDisplayed()
+        composeRule.onNodeWithText("Original Better").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Looks Better").performClick()
+        assertEquals(true, swapPreferenceChoice)
+        composeRule.onNodeWithText("Rated better than FitFolio pick — ML taste updated").assertIsDisplayed()
+    }
+
+    @Test
+    fun compactNeverPairIconButtonInvokesOnNeverPairCallback() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+        var neverPairClicks = 0
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = { neverPairClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Swap 1").assertIsDisplayed()
+        composeRule.onNodeWithText("Wore This").assertIsDisplayed()
+        composeRule.onNodeWithText("Never Pair").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Never Pair")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, neverPairClicks)
     }
 
     private fun sampleOutfit(

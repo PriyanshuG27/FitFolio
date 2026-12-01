@@ -2,10 +2,12 @@ package com.fitfolio.core.database
 
 import com.fitfolio.core.database.converter.FitFolioTypeConverters
 import com.fitfolio.core.database.entity.ItemPairEntity
+import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.mapper.toDomain
 import com.fitfolio.core.database.mapper.toEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
@@ -14,10 +16,17 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitAction
+import com.fitfolio.core.model.OutfitLog
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.TripPack
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -159,6 +168,82 @@ class Float16CodecAndValidatorTest {
 
         assertThrows(IllegalArgumentException::class.java) {
             ItemPairEntity(itemAId = "z_item", itemBId = "a_item", updatedAtEpochMs = 1L)
+        }
+
+        val logWithRating = OutfitLog(
+            id = "log_r",
+            topId = "t1",
+            bottomId = "b1",
+            footwearId = "s1",
+            lane = OccasionLane.COLLEGE,
+            action = OutfitAction.RATED,
+            loggedAtEpochMs = 3_000L,
+            ratingValue = OutfitRatingLevel.LOVE.reward,
+        )
+        assertEquals(logWithRating, logWithRating.toEntity().toDomain())
+
+        val logWithoutRating = logWithRating.copy(id = "log_w", action = OutfitAction.WORE, ratingValue = null)
+        assertNull(logWithoutRating.toEntity().toDomain().ratingValue)
+    }
+
+    @Test
+    fun `taste model float32 little-endian codec, entity equality, and mappers round-trip cleanly`() {
+        assertEquals(192, TasteModelBlobCodec.THETA_BYTE_SIZE)
+        assertEquals(9216, TasteModelBlobCodec.COV_INV_BYTE_SIZE)
+
+        val initial = UserTasteModelState.initial()
+        val weights = initial.weights.copyOf().apply {
+            this[0] = 1.0f
+            this[1] = -2.5f
+            this[47] = 0.125f
+        }
+        val covInv = initial.covInv.copyOf().apply {
+            this[0] = 0.75f
+            this[48 * 47 + 47] = 0.5f
+        }
+        val state = UserTasteModelState(weights = weights, covInv = covInv, updateCount = 9)
+        val entity = state.toEntity(updatedAtEpochMs = 12_345L)
+        assertEquals(UserTasteModelEntity.SINGLETON_ID, entity.id)
+        assertEquals(192, entity.thetaBlob.size)
+        assertEquals(9216, entity.covInvBlob.size)
+        assertEquals(9, entity.updateCount)
+        assertEquals(12_345L, entity.updatedAtEpochMs)
+
+        // Verify little-endian IEEE-754 float32 layout for 1.0f (0x3F800000) and -2.5f (0xC0200000)
+        assertArrayEquals(
+            byteArrayOf(0x00, 0x00, 0x80.toByte(), 0x3F),
+            entity.thetaBlob.copyOfRange(0, 4),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x00, 0x00, 0x20, 0xC0.toByte()),
+            entity.thetaBlob.copyOfRange(4, 8),
+        )
+
+        val roundTripped = entity.toDomain()
+        assertEquals(state, roundTripped)
+
+        val entityCopy = entity.copy(
+            thetaBlob = entity.thetaBlob.copyOf(),
+            covInvBlob = entity.covInvBlob.copyOf(),
+        )
+        assertEquals(entity, entityCopy)
+        assertEquals(entity.hashCode(), entityCopy.hashCode())
+        assertNotEquals(entity, entity.copy(updateCount = 10))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            TasteModelBlobCodec.decodeWeights(ByteArray(191))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TasteModelBlobCodec.decodeCovInv(ByteArray(9212))
+        }
+        val nanTheta = entity.thetaBlob.copyOf().apply {
+            this[0] = 0x00
+            this[1] = 0x00
+            this[2] = 0xC0.toByte()
+            this[3] = 0x7F
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TasteModelBlobCodec.decodeWeights(nanTheta)
         }
     }
 }

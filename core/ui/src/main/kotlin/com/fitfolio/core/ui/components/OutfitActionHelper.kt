@@ -4,6 +4,8 @@ import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.VetoReason
 import com.fitfolio.core.model.WeatherContext
 
@@ -165,6 +167,34 @@ object OutfitActionHelper {
             layerId = outfit.layer?.id,
             lane = lane,
             tempC = weather.tempC,
+            ruleScore = outfit.ruleScore,
+            neuralScore = outfit.neuralScore,
+            personalScore = outfit.personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    suspend fun recordOutfitRating(
+        repository: WardrobeRepository,
+        outfit: OutfitCandidate,
+        lane: OccasionLane,
+        weather: WeatherContext,
+        rating: OutfitRatingLevel?,
+        previousRating: OutfitRatingLevel? = null,
+        updatedTasteModel: UserTasteModelState? = null,
+        nowEpochMs: Long,
+    ) {
+        val pairRewardDelta = (rating?.reward ?: 0.0) - (previousRating?.reward ?: 0.0)
+        repository.recordOutfitRating(
+            topId = outfit.top.id,
+            bottomId = outfit.bottom.id,
+            footwearId = outfit.footwear.id,
+            layerId = outfit.layer?.id,
+            lane = lane,
+            tempC = weather.tempC,
+            ratingValue = rating?.reward,
+            pairRewardDelta = pairRewardDelta,
+            updatedTasteModel = updatedTasteModel,
             ruleScore = outfit.ruleScore,
             neuralScore = outfit.neuralScore,
             personalScore = outfit.personalScore,

@@ -46,4 +46,6 @@ data class OutfitLogEntity(
     val personalScore: Double? = null,
     @ColumnInfo(name = "logged_at")
     val loggedAtEpochMs: Long,
+    @ColumnInfo(name = "rating_value")
+    val ratingValue: Double? = null,
 )

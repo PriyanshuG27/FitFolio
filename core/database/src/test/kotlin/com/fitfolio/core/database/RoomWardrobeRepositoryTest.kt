@@ -18,9 +18,11 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,7 @@ class RoomWardrobeRepositoryTest {
                     FitFolioDatabase::class.java,
                     storagePaths.databaseName,
                 )
+                    .addMigrations(FitFolioDatabase.MIGRATION_1_2)
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
                     .build()
@@ -321,5 +324,158 @@ class RoomWardrobeRepositoryTest {
         )
         assertEquals(0.45, repository.getPairEdge(tOrig.id, b.id)!!.affinityScore, 1e-6)
         assertEquals(0.10, repository.getPairEdge(tNew.id, b.id)!!.affinityScore, 1e-6)
+    }
+
+    @Test
+    fun `recordOutfitRating updates pairs, logs RATED, persists taste model, and leaves garments untouched`() = runBlocking {
+        val top = sampleGarment("t_rate", "Rated Tee", GarmentSlot.TOP).copy(
+            wearsSinceWash = 1,
+            totalWears = 3,
+            cooldownUntilEpochMs = 2_500L,
+        )
+        val bottom = sampleGarment("b_rate", "Rated Chinos", GarmentSlot.BOTTOM).copy(
+            wearsSinceWash = 0,
+            totalWears = 2,
+            cooldownUntilEpochMs = 0L,
+        )
+        val shoe = sampleGarment("s_rate", "Rated Sneaker", GarmentSlot.FOOTWEAR).copy(
+            wearsSinceWash = 0,
+            totalWears = 5,
+            cooldownUntilEpochMs = 0L,
+            wearLimit = 0,
+        )
+        val layer = sampleGarment("l_rate", "Rated Overshirt", GarmentSlot.LAYER).copy(
+            wearsSinceWash = 2,
+            totalWears = 4,
+            cooldownUntilEpochMs = 9_000L,
+        )
+        listOf(top, bottom, shoe, layer).forEach { repository.upsertGarment(it) }
+
+        assertNull(repository.getUserTasteModel())
+        assertNull(repository.observeUserTasteModel().first())
+
+        val baseState = UserTasteModelState.initial()
+        val loveState = UserTasteModelState(
+            weights = baseState.weights.copyOf().apply {
+                this[0] = 0.55f
+                this[47] = -0.25f
+            },
+            covInv = baseState.covInv.copyOf().apply {
+                this[0] = 0.72f
+            },
+            updateCount = 1,
+        )
+
+        repository.recordOutfitRating(
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            layerId = layer.id,
+            lane = OccasionLane.COLLEGE,
+            tempC = 21.0,
+            ratingValue = OutfitRatingLevel.LOVE.reward,
+            updatedTasteModel = loveState,
+            ruleScore = 89.0,
+            neuralScore = 81.5,
+            personalScore = 77.0,
+            nowEpochMs = 10_000L,
+        )
+
+        val edgesAfterLove = repository.getAllPairEdges()
+        assertEquals(6, edgesAfterLove.size)
+        val expectedLoveAffinity = RoomWardrobeRepository.RATING_PAIR_SCALE * OutfitRatingLevel.LOVE.reward
+        assertTrue(
+            edgesAfterLove.all {
+                kotlin.math.abs(it.affinityScore - expectedLoveAffinity) < 1e-6 &&
+                    it.pairWearCount == 0 &&
+                    !it.vetoed
+            },
+        )
+        assertEquals(loveState, repository.getUserTasteModel())
+        assertEquals(loveState, repository.observeUserTasteModel().first())
+        assertEquals(0, repository.getTotalWoreCount())
+
+        val logsAfterLove = repository.observeRecentLogs(10).first()
+        assertEquals(1, logsAfterLove.size)
+        assertEquals(OutfitAction.RATED, logsAfterLove.single().action)
+        assertEquals(OutfitRatingLevel.LOVE.reward, logsAfterLove.single().ratingValue!!, 1e-6)
+        assertEquals(89.0, logsAfterLove.single().ruleScore!!, 1e-6)
+
+        // Garment wear counters & cooldowns must remain untouched.
+        val topAfter = repository.getGarmentById(top.id, nowEpochMs = 1_000L)!!
+        val layerAfter = repository.getGarmentById(layer.id, nowEpochMs = 1_000L)!!
+        assertEquals(1, topAfter.wearsSinceWash)
+        assertEquals(3, topAfter.totalWears)
+        assertEquals(2_500L, topAfter.cooldownUntilEpochMs)
+        assertEquals(2, layerAfter.wearsSinceWash)
+        assertEquals(4, layerAfter.totalWears)
+        assertEquals(9_000L, layerAfter.cooldownUntilEpochMs)
+
+        // Direct PASS rating on a fresh outfit must apply -0.30 * 0.80 = -0.24 without vetoing any pair.
+        val topPass = sampleGarment("t_pass", "Pass Tee", GarmentSlot.TOP)
+        val botPass = sampleGarment("b_pass", "Pass Jeans", GarmentSlot.BOTTOM)
+        val shoePass = sampleGarment("s_pass", "Pass Boots", GarmentSlot.FOOTWEAR)
+        listOf(topPass, botPass, shoePass).forEach { repository.upsertGarment(it) }
+
+        val passState = loveState.copy(
+            weights = loveState.weights.copyOf().apply { this[2] = -0.4f },
+            updateCount = 2,
+        )
+        repository.recordOutfitRating(
+            topId = topPass.id,
+            bottomId = botPass.id,
+            footwearId = shoePass.id,
+            lane = OccasionLane.OUTING,
+            tempC = 19.0,
+            ratingValue = OutfitRatingLevel.PASS.reward,
+            updatedTasteModel = passState,
+            nowEpochMs = 11_000L,
+        )
+
+        val passEdges = listOf(
+            repository.getPairEdge(topPass.id, botPass.id)!!,
+            repository.getPairEdge(topPass.id, shoePass.id)!!,
+            repository.getPairEdge(botPass.id, shoePass.id)!!,
+        )
+        val expectedPassAffinity = RoomWardrobeRepository.RATING_PAIR_SCALE * OutfitRatingLevel.PASS.reward
+        assertTrue(
+            passEdges.all {
+                kotlin.math.abs(it.affinityScore - expectedPassAffinity) < 1e-6 &&
+                    it.pairWearCount == 0 &&
+                    !it.vetoed
+            },
+        )
+        assertEquals(passState, repository.getUserTasteModel())
+
+        // Rating change delta (PASS -> GOOD) and clearing a rating (ratingValue = null) work cleanly.
+        val changeDelta = OutfitRatingLevel.GOOD.reward - OutfitRatingLevel.PASS.reward
+        repository.recordOutfitRating(
+            topId = topPass.id,
+            bottomId = botPass.id,
+            footwearId = shoePass.id,
+            lane = OccasionLane.OUTING,
+            ratingValue = OutfitRatingLevel.GOOD.reward,
+            pairRewardDelta = changeDelta,
+            updatedTasteModel = null,
+            nowEpochMs = 12_000L,
+        )
+        val expectedGoodAffinity = RoomWardrobeRepository.RATING_PAIR_SCALE * OutfitRatingLevel.GOOD.reward
+        assertEquals(expectedGoodAffinity, repository.getPairEdge(topPass.id, botPass.id)!!.affinityScore, 1e-6)
+        assertEquals(passState, repository.getUserTasteModel())
+
+        repository.recordOutfitRating(
+            topId = topPass.id,
+            bottomId = botPass.id,
+            footwearId = shoePass.id,
+            lane = OccasionLane.OUTING,
+            ratingValue = null,
+            pairRewardDelta = -OutfitRatingLevel.GOOD.reward,
+            updatedTasteModel = null,
+            nowEpochMs = 13_000L,
+        )
+        assertEquals(0.0, repository.getPairEdge(topPass.id, botPass.id)!!.affinityScore, 1e-6)
+        val latestLog = repository.observeRecentLogs(10).first().first()
+        assertEquals(OutfitAction.RATED, latestLog.action)
+        assertNull(latestLog.ratingValue)
     }
 }

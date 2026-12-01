@@ -7,8 +7,10 @@ import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.OutfitLogEntity
 import com.fitfolio.core.database.entity.TripPackEntity
 import com.fitfolio.core.database.entity.UserColorProfileEntity
+import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.entity.WeatherCacheEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
+import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.OccasionLane
@@ -16,6 +18,7 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import kotlinx.serialization.json.Json
 
@@ -151,6 +154,7 @@ fun OutfitLogEntity.toDomain(): OutfitLog =
         neuralScore = neuralScore,
         personalScore = personalScore,
         loggedAtEpochMs = loggedAtEpochMs,
+        ratingValue = ratingValue,
     )
 
 fun OutfitLog.toEntity(): OutfitLogEntity =
@@ -168,6 +172,7 @@ fun OutfitLog.toEntity(): OutfitLogEntity =
         neuralScore = neuralScore,
         personalScore = personalScore,
         loggedAtEpochMs = loggedAtEpochMs,
+        ratingValue = ratingValue,
     )
 
 fun UserColorProfileEntity.toDomain(): UserColorProfile =
@@ -221,4 +226,22 @@ fun TripPack.toEntity(): TripPackEntity =
         targetTempC = targetTempC,
         garmentIdsJson = tripPackJson.encodeToString(garmentIds),
         createdAtEpochMs = createdAtEpochMs,
+    )
+
+fun UserTasteModelEntity.toDomain(): UserTasteModelState =
+    UserTasteModelState(
+        weights = TasteModelBlobCodec.decodeWeights(thetaBlob),
+        covInv = TasteModelBlobCodec.decodeCovInv(covInvBlob),
+        updateCount = updateCount,
+    )
+
+fun UserTasteModelState.toEntity(
+    updatedAtEpochMs: Long = System.currentTimeMillis(),
+): UserTasteModelEntity =
+    UserTasteModelEntity(
+        id = UserTasteModelEntity.SINGLETON_ID,
+        thetaBlob = TasteModelBlobCodec.encodeWeights(weights),
+        covInvBlob = TasteModelBlobCodec.encodeCovInv(covInv),
+        updateCount = updateCount,
+        updatedAtEpochMs = updatedAtEpochMs,
     )
