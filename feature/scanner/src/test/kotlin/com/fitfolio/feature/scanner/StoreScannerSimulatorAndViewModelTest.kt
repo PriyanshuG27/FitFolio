@@ -21,8 +21,11 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.PersonalTasteBandit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -349,6 +352,239 @@ class StoreScannerSimulatorAndViewModelTest {
         assertNull(clearedState.normalizedEmbedding)
         assertNull(clearedState.embeddingFp16)
         assertTrue(gateway.deletedTempFiles.contains(pendingCapture))
+        assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun banditChangesSimulatorScores() {
+        val simulator = StoreScannerSimulator()
+        val closet = listOf(
+            StoreScannerFixtures.makeGarment("b_blk_1", "Black Straight Chinos", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BLACK, formality = 3),
+            StoreScannerFixtures.makeGarment("b_nvy_1", "Navy Straight Trousers", GarmentSlot.BOTTOM, primaryColor = ColorBucket.NAVY, formality = 3),
+            StoreScannerFixtures.makeGarment("s_white_1", "White Court Sneakers", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3),
+            StoreScannerFixtures.makeGarment("s_black_1", "Black Leather Sneakers", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.BLACK, formality = 3),
+        )
+        val closetEmbeddings = listOf(
+            GarmentEmbedding("b_blk_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.85f))),
+            GarmentEmbedding("b_nvy_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.80f))),
+            GarmentEmbedding("s_white_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.75f))),
+            GarmentEmbedding("s_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.70f))),
+        )
+        val candidate = StoreScannerFixtures.makeGarment(
+            id = CandidateScanDraft.CANDIDATE_GARMENT_ID,
+            name = "White Casual Solid Shirt",
+            slot = GarmentSlot.TOP,
+            subCategory = "Casual Solid Shirt",
+            primaryColor = ColorBucket.WHITE,
+            formality = 3,
+        )
+        val vecPos = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
+        val vecNeg = StoreScannerFixtures.vectorAtCosineFromBasis0(-1.0f)
+
+        val baselineContext = ScoringContext.fromProfiles(
+            lane = OccasionLane.COLLEGE,
+            weather = WeatherContext(tempC = 21.0, precipProb = 0.0),
+            nowEpochMs = 1_000_000L,
+            profiles = StoreScannerFixtures.defaultColorProfiles(),
+            totalLoggedWears = 30,
+        )
+        val baselineReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = vecPos,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = baselineContext,
+        )
+
+        val closetEmbMap = closetEmbeddings.associateBy { it.garmentId }
+        val posTrainContext = baselineContext.copy(
+            embeddingsByGarmentId = closetEmbMap + (candidate.id to GarmentEmbedding(candidate.id, Float16Codec.encodeEmbedding(vecPos))),
+        )
+        val negTrainContext = baselineContext.copy(
+            embeddingsByGarmentId = closetEmbMap + (candidate.id to GarmentEmbedding(candidate.id, Float16Codec.encodeEmbedding(vecNeg))),
+        )
+
+        var trainedState = UserTasteModelState.initial()
+        val targetBottom = closet[0]
+        val targetFootwear = closet[2]
+        val posFeatures = PersonalTasteBandit.extractFeatures(
+            top = candidate,
+            bottom = targetBottom,
+            footwear = targetFootwear,
+            context = posTrainContext,
+        )
+        val negFeatures = PersonalTasteBandit.extractFeatures(
+            top = candidate,
+            bottom = targetBottom,
+            footwear = targetFootwear,
+            context = negTrainContext,
+        )
+        repeat(15) {
+            trainedState = PersonalTasteBandit.update(trainedState, posFeatures, OutfitRatingLevel.LOVE.reward)
+            trainedState = PersonalTasteBandit.update(trainedState, negFeatures, OutfitRatingLevel.PASS.reward)
+        }
+
+        // Leave embeddingsByGarmentId empty on ScoringContext to prove simulate() injects
+        // closetEmbeddings + candidateNormalizedEmbedding while retaining banditState.
+        val trainedContext = baselineContext.copy(banditState = trainedState)
+        val likedReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = vecPos,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = trainedContext,
+        )
+        val dislikedReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = vecNeg,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = trainedContext,
+        )
+
+        val baseCombo = baselineReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        val likedCombo = likedReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        val dislikedCombo = dislikedReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+
+        assertEquals(50.0, baseCombo.personalScore, 1e-6)
+        assertTrue("Expected liked personalScore > 50, got ${likedCombo.personalScore}", likedCombo.personalScore > baseCombo.personalScore)
+        assertTrue("Expected disliked personalScore < 50, got ${dislikedCombo.personalScore}", dislikedCombo.personalScore < baseCombo.personalScore)
+        assertTrue("Expected liked score (${likedCombo.score}) > base (${baseCombo.score})", likedCombo.score > baseCombo.score)
+        assertTrue("Expected disliked score (${dislikedCombo.score}) < base (${baseCombo.score})", dislikedCombo.score < baseCombo.score)
+
+        // When candidate.id is already present in scoringContext.embeddingsByGarmentId, retain it.
+        val prePopulatedReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = vecPos,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = trainedContext.copy(
+                embeddingsByGarmentId = mapOf(
+                    candidate.id to GarmentEmbedding(candidate.id, Float16Codec.encodeEmbedding(vecNeg)),
+                ),
+            ),
+        )
+        val prePopulatedCombo = prePopulatedReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        assertEquals(dislikedCombo.score, prePopulatedCombo.score, 1e-6)
+        assertTrue(baselineContext.embeddingsByGarmentId.isEmpty())
+        assertTrue(trainedContext.embeddingsByGarmentId.isEmpty())
+    }
+
+    @Test
+    fun viewmodelReactsToTasteModel() = runTest {
+        val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
+        val candidateFp16 = Float16Codec.encodeEmbedding(candidateVec)
+        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val closetEmbeddings = listOf(
+            GarmentEmbedding("b_blk_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.85f))),
+            GarmentEmbedding("b_nvy_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.80f))),
+            GarmentEmbedding("s_white_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.75f))),
+            GarmentEmbedding("s_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.70f))),
+        )
+        val repo = FakeScannerRepository(
+            initialGarments = closet,
+            initialEmbeddings = closetEmbeddings,
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialWoreCount = 0,
+            initialTasteModel = null,
+        )
+        val gateway = FakeStoreScannerGateway()
+        val uri = Uri.parse("content://picker/bandit_react_tee")
+        val teePreset = CategoryDefaults.findBySubCategory("Solid Crewneck Tee")!!
+        gateway.analysisByUri[uri] = Result.success(
+            EphemeralGarmentAnalysis(
+                primaryColor = ColorBucket.WHITE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.WHITE, ColorBucket.OFF_WHITE_CREAM, ColorBucket.LIGHT_GRAY),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = teePreset,
+                embeddingFp16 = candidateFp16,
+                normalizedEmbedding = candidateVec,
+                suggestedPattern = GarmentPattern.SOLID,
+                suggestedFabric = FabricClass.COTTON_KNIT,
+                suggestedFit = GarmentFit.REGULAR,
+                suggestedSlot = GarmentSlot.TOP,
+                autoTagged = true,
+                modelStatus = MlModelAvailability.READY_AUTO_TAGGED,
+                previewCutoutWebpBytes = StoreScannerFixtures.inMemoryWebpBytes(),
+            ),
+        )
+
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            clockMs = { 1_000_000L },
+        )
+        advanceUntilIdle()
+
+        vm.onImageSelected(uri)
+        advanceUntilIdle()
+
+        val baselineReport = vm.uiState.value.report!!
+        val baselineTop = baselineReport.topComboPreviews.first()
+        assertEquals(50.0, baselineTop.personalScore, 1e-6)
+
+        val trainCandidate = vm.uiState.value.draft!!.toCandidateGarment()
+        val trainContext = ScoringContext.fromProfiles(
+            lane = OccasionLane.COLLEGE,
+            weather = repo.getWeather()!!,
+            nowEpochMs = 1_000_000L,
+            profiles = StoreScannerFixtures.defaultColorProfiles(),
+            embeddingsByGarmentId = closetEmbeddings.associateBy { it.garmentId } +
+                (trainCandidate.id to GarmentEmbedding(trainCandidate.id, candidateFp16)),
+        )
+        val targetBottom = closet.first { it.id == "b_blk_1" }
+        val targetFootwear = closet.first { it.id == "s_white_1" }
+        val altBottom = closet.first { it.id == "b_olive" }
+        val altFootwear = closet.first { it.id == "s_white_2" }
+        val trainFeatures = PersonalTasteBandit.extractFeatures(
+            top = trainCandidate,
+            bottom = targetBottom,
+            footwear = targetFootwear,
+            context = trainContext,
+        )
+        val altFeatures = PersonalTasteBandit.extractFeatures(
+            top = trainCandidate,
+            bottom = altBottom,
+            footwear = altFootwear,
+            context = trainContext,
+        )
+
+        var positiveModel = UserTasteModelState.initial()
+        var negativeModel = UserTasteModelState.initial()
+        repeat(20) {
+            positiveModel = PersonalTasteBandit.update(positiveModel, trainFeatures, OutfitRatingLevel.LOVE.reward)
+        }
+        repeat(10) {
+            negativeModel = PersonalTasteBandit.update(negativeModel, trainFeatures, OutfitRatingLevel.PASS.reward)
+            negativeModel = PersonalTasteBandit.update(negativeModel, altFeatures, OutfitRatingLevel.PASS.reward)
+        }
+
+        // Reactive taste model update recomputes report without rescanning
+        repo.tasteModelFlow.value = positiveModel
+        advanceUntilIdle()
+        val positiveReport = vm.uiState.value.report!!
+        val positiveTop = positiveReport.topComboPreviews.first()
+        assertTrue("Expected personalScore > 50, got ${positiveTop.personalScore}", positiveTop.personalScore > 50.0)
+
+        repo.tasteModelFlow.value = negativeModel
+        advanceUntilIdle()
+        val negativeReport = vm.uiState.value.report!!
+        val negativeTop = negativeReport.topComboPreviews.first()
+        assertTrue("Expected personalScore < 50, got ${negativeTop.personalScore}", negativeTop.personalScore < 50.0)
+        assertTrue("Expected positive score (${positiveTop.score}) > negative (${negativeTop.score})", positiveTop.score > negativeTop.score)
+        assertTrue("Expected negative score (${negativeTop.score}) < baseline (${baselineTop.score})", negativeTop.score < baselineTop.score)
+
+        // Zero persistence or disk side effects from scanning or taste-model simulation
+        assertEquals(0, repo.saveTasteModelCalls)
+        assertEquals(0, repo.recordRatingCalls)
+        assertEquals(0, repo.upsertGarmentCalls)
+        assertEquals(0, repo.saveEmbeddingCalls)
+        assertEquals(closet, repo.getAllGarments())
+        assertEquals(closetEmbeddings, repo.getAllEmbeddings())
+        assertTrue(repo.getAllPairEdges().isEmpty())
+        assertEquals(negativeModel, repo.getUserTasteModel())
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
     }
 }

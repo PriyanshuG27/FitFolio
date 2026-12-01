@@ -19,8 +19,10 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.TasteGraphEngine
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.feature.scanner.di.StoreScannerGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,6 +55,7 @@ private data class ScannerClosetSnapshot(
     val profiles: List<UserColorProfile>,
     val weather: WeatherContext,
     val totalWoreCount: Int,
+    val tasteModel: UserTasteModelState? = null,
 )
 
 @HiltViewModel
@@ -96,19 +99,24 @@ class StoreScannerViewModel internal constructor(
     private var analyzeJob: Job? = null
 
     private val wardrobeSnapshotFlow = combine(
-        repository.observeGarments(),
-        repository.observePairEdges(),
-        repository.observeColorProfiles(),
-        repository.observeWeather(),
-        repository.observeTotalWoreCount(),
-    ) { garments, edges, profiles, weather, totalWore ->
-        ScannerClosetSnapshot(
-            garments = garments,
-            edges = edges,
-            profiles = profiles,
-            weather = weather ?: WeatherContext(),
-            totalWoreCount = totalWore,
-        )
+        combine(
+            repository.observeGarments(),
+            repository.observePairEdges(),
+            repository.observeColorProfiles(),
+            repository.observeWeather(),
+            repository.observeTotalWoreCount(),
+        ) { garments, edges, profiles, weather, totalWore ->
+            ScannerClosetSnapshot(
+                garments = garments,
+                edges = edges,
+                profiles = profiles,
+                weather = weather ?: WeatherContext(),
+                totalWoreCount = totalWore,
+            )
+        },
+        repository.observeUserTasteModel(),
+    ) { snapshot, tasteModel ->
+        snapshot.copy(tasteModel = tasteModel)
     }
 
     init {
@@ -151,6 +159,12 @@ class StoreScannerViewModel internal constructor(
                         profiles = snapshot.profiles,
                         pairEdges = snapshot.edges,
                         totalLoggedWears = snapshot.totalWoreCount,
+                        embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+                        preferenceFeedbackCount = maxOf(
+                            TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
+                            snapshot.tasteModel?.updateCount ?: 0,
+                        ),
+                        banditState = snapshot.tasteModel,
                     )
                     simulator.simulate(
                         candidate = activeDraft.toCandidateGarment(),

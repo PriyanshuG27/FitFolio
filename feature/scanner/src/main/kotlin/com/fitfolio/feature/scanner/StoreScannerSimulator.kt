@@ -62,12 +62,18 @@ class StoreScannerSimulator(
     ): StoreScanSimulationReport {
         val startNs = System.nanoTime()
         val availableCloset = closet.filter { it.isAvailable && it.id != candidate.id }
+        val effectiveContext = buildEffectiveScoringContext(
+            candidate = candidate,
+            candidateNormalizedEmbedding = candidateNormalizedEmbedding,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = scoringContext,
+        )
 
         val lockResult = scoringEngine.solveLockedItem(
             closet = availableCloset,
             request = LockItemRequest(
                 lockedGarments = listOf(candidate),
-                context = scoringContext,
+                context = effectiveContext,
                 topK = Int.MAX_VALUE,
                 diverse = false,
                 ignoreAllCooldowns = true,
@@ -181,6 +187,51 @@ class StoreScannerSimulator(
                 .thenBy { it.garment.id },
         )
         return true to matches
+    }
+
+    private fun buildEffectiveScoringContext(
+        candidate: Garment,
+        candidateNormalizedEmbedding: FloatArray?,
+        closetEmbeddings: List<GarmentEmbedding>,
+        scoringContext: ScoringContext,
+    ): ScoringContext {
+        val validCandidateVector = candidateNormalizedEmbedding?.takeIf {
+            it.size == Float16Codec.EMBEDDING_DIMENSIONS && it.all { value -> value.isFinite() }
+        }
+        val needsCandidateEmbedding = validCandidateVector != null &&
+            candidate.id !in scoringContext.embeddingsByGarmentId
+        val hasMissingClosetEmbedding = closetEmbeddings.any {
+            it.garmentId !in scoringContext.embeddingsByGarmentId
+        }
+        if (!needsCandidateEmbedding && !hasMissingClosetEmbedding) {
+            return scoringContext
+        }
+
+        val mergedEmbeddings = LinkedHashMap<String, GarmentEmbedding>(
+            scoringContext.embeddingsByGarmentId.size + closetEmbeddings.size + 1,
+        )
+        mergedEmbeddings.putAll(scoringContext.embeddingsByGarmentId)
+
+        if (needsCandidateEmbedding && validCandidateVector != null) {
+            mergedEmbeddings[candidate.id] = GarmentEmbedding(
+                garmentId = candidate.id,
+                vectorFp16 = Float16Codec.encodeEmbedding(validCandidateVector),
+            )
+        }
+
+        for (entry in closetEmbeddings) {
+            if (entry.garmentId in scoringContext.embeddingsByGarmentId) continue
+            if (entry.garmentId == candidate.id && needsCandidateEmbedding) continue
+            val existing = mergedEmbeddings[entry.garmentId]
+            if (existing == null ||
+                (existing.vectorFp16.size != Float16Codec.EMBEDDING_BYTE_SIZE &&
+                    entry.vectorFp16.size == Float16Codec.EMBEDDING_BYTE_SIZE)
+            ) {
+                mergedEmbeddings[entry.garmentId] = entry
+            }
+        }
+
+        return scoringContext.copy(embeddingsByGarmentId = mergedEmbeddings)
     }
 
     companion object {

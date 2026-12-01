@@ -25,6 +25,7 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.feature.scanner.di.StoreScannerGateway
@@ -51,6 +52,7 @@ internal class FakeScannerRepository(
         fetchedAtEpochMs = 1_000L,
     ),
     initialWoreCount: Int = 10,
+    initialTasteModel: UserTasteModelState? = null,
 ) : WardrobeRepository {
 
     val garmentsFlow = MutableStateFlow(initialGarments)
@@ -59,6 +61,15 @@ internal class FakeScannerRepository(
     val weatherFlow = MutableStateFlow(initialWeather)
     val colorProfilesFlow = MutableStateFlow(initialColorProfiles)
     val woreCountFlow = MutableStateFlow(initialWoreCount)
+    val tasteModelFlow = MutableStateFlow(initialTasteModel)
+    var saveTasteModelCalls: Int = 0
+        private set
+    var upsertGarmentCalls: Int = 0
+        private set
+    var saveEmbeddingCalls: Int = 0
+        private set
+    var recordRatingCalls: Int = 0
+        private set
 
     override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
     override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> =
@@ -72,6 +83,7 @@ internal class FakeScannerRepository(
         garmentsFlow.value.firstOrNull { it.id == id }
 
     override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {
+        upsertGarmentCalls++
         garmentsFlow.value = garmentsFlow.value.filterNot { it.id == garment.id } + garment
         if (embeddingFp16 != null) {
             embeddings.removeAll { it.garmentId == garment.id }
@@ -90,6 +102,7 @@ internal class FakeScannerRepository(
 
     override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = embeddings.toList()
     override suspend fun saveEmbedding(embedding: GarmentEmbedding) {
+        saveEmbeddingCalls++
         embeddings.removeAll { it.garmentId == embedding.garmentId }
         embeddings.add(embedding)
     }
@@ -122,6 +135,31 @@ internal class FakeScannerRepository(
     override suspend fun getTripPack(id: String): TripPack? = null
     override suspend fun saveTripPack(tripPack: TripPack) {}
     override suspend fun deleteTripPack(id: String) {}
+
+    override fun observeUserTasteModel(): Flow<UserTasteModelState?> = tasteModelFlow
+    override suspend fun getUserTasteModel(): UserTasteModelState? = tasteModelFlow.value
+    override suspend fun saveUserTasteModel(state: UserTasteModelState) {
+        saveTasteModelCalls++
+        tasteModelFlow.value = state
+    }
+
+    override suspend fun recordOutfitRating(
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String?,
+        lane: OccasionLane,
+        tempC: Double?,
+        ratingValue: Double?,
+        pairRewardDelta: Double,
+        updatedTasteModel: UserTasteModelState?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        recordRatingCalls++
+    }
 }
 
 internal class FakeStoreScannerGateway : StoreScannerGateway {
