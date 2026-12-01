@@ -11,14 +11,19 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.GenerationStats
 import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitLog
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
 import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.scoring.PersonalTasteBandit
 import com.fitfolio.core.scoring.TasteGraphEngine
 import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.SwapPreference
@@ -74,6 +79,7 @@ data class MorningFeedUiState(
     val activeWildcardFilter: WildcardContextResult? = null,
     val isApplyingWildcard: Boolean = false,
     val swapComparisonsByOutfitKey: Map<String, SwappedLookPin> = emptyMap(),
+    val ratedOutfitsByKey: Map<String, OutfitRatingLevel> = emptyMap(),
 )
 
 private data class FeedControlsState(
@@ -95,6 +101,14 @@ private data class FeedControlsState(
     val activeWildcardFilter: WildcardContextResult? = null,
     val isApplyingWildcard: Boolean = false,
     val pinnedSwaps: List<SwappedLookPin> = emptyList(),
+    val optimisticRatingsByKey: Map<String, OutfitRatingLevel?> = emptyMap(),
+)
+
+private data class FeedTasteSnapshot(
+    val edges: List<PairEdge>,
+    val profiles: List<UserColorProfile>,
+    val tasteModel: UserTasteModelState?,
+    val recentLogs: List<OutfitLog>,
 )
 
 private data class FeedClosetSnapshot(
@@ -104,6 +118,8 @@ private data class FeedClosetSnapshot(
     val weather: WeatherContext,
     val totalWoreCount: Int,
     val embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
+    val tasteModel: UserTasteModelState? = null,
+    val persistedRatingsByKey: Map<String, OutfitRatingLevel> = emptyMap(),
 )
 
 @HiltViewModel
@@ -136,6 +152,7 @@ class MorningFeedViewModel internal constructor(
     private val controls = MutableStateFlow(FeedControlsState(selectedLane = initialLane))
     private var latestSnapshot: FeedClosetSnapshot? = null
     private var latestContext: ScoringContext? = null
+    private var latestPersistedRatings: Map<String, OutfitRatingLevel> = emptyMap()
     private var citySearchJob: Job? = null
 
     init {
@@ -157,27 +174,46 @@ class MorningFeedViewModel internal constructor(
         }
     }
 
-    private val closetSnapshotFlow = combine(
-        repository.observeGarments(),
+    private val tasteSnapshotFlow = combine(
         repository.observePairEdges(),
         repository.observeColorProfiles(),
+        repository.observeUserTasteModel(),
+        repository.observeRecentLogs(RECENT_LOGS_LIMIT),
+    ) { edges, profiles, tasteModel, recentLogs ->
+        FeedTasteSnapshot(
+            edges = edges,
+            profiles = profiles,
+            tasteModel = tasteModel,
+            recentLogs = recentLogs,
+        )
+    }
+
+    private val closetSnapshotFlow = combine(
+        repository.observeGarments(),
+        tasteSnapshotFlow,
         repository.observeWeather(),
         repository.observeTotalWoreCount(),
-    ) { garments, edges, profiles, weather, totalWore ->
-        val embeddings = if (neuralScorer?.isModelLoaded == true && garments.isNotEmpty()) {
-            runCatching {
+    ) { garments, taste, weather, totalWore ->
+        val embeddings = if (garments.isNotEmpty()) {
+            try {
                 repository.getAllEmbeddings().associateBy { it.garmentId }
-            }.getOrDefault(emptyMap())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyMap()
+            }
         } else {
             emptyMap()
         }
         FeedClosetSnapshot(
             garments = garments,
-            edges = edges,
-            profiles = profiles,
+            edges = taste.edges,
+            profiles = taste.profiles,
             weather = weather ?: WeatherContext(),
             totalWoreCount = totalWore,
             embeddingsByGarmentId = embeddings,
+            tasteModel = taste.tasteModel,
+            persistedRatingsByKey = reconstructPersistedRatings(taste.recentLogs),
         )
     }
 
@@ -193,17 +229,10 @@ class MorningFeedViewModel internal constructor(
         selectedLocationFlow,
     ) { snapshot, ctrl, location ->
         latestSnapshot = snapshot
+        latestPersistedRatings = snapshot.persistedRatingsByKey
         val now = clockMs()
         val wildcard = ctrl.activeWildcardFilter
-        val effectiveWeather = if (wildcard != null) {
-            snapshot.weather.copy(
-                tempC = wildcard.targetTempC ?: snapshot.weather.tempC,
-                apparentTempC = wildcard.targetTempC ?: snapshot.weather.apparentTempC,
-                precipProb = wildcard.precipProb ?: snapshot.weather.precipProb,
-            )
-        } else {
-            snapshot.weather
-        }
+        val effectiveWeather = applyWildcardWeather(snapshot.weather, wildcard)
         val scoringContext = ScoringContext.fromProfiles(
             lane = ctrl.selectedLane,
             weather = effectiveWeather,
@@ -212,7 +241,11 @@ class MorningFeedViewModel internal constructor(
             pairEdges = snapshot.edges,
             totalLoggedWears = snapshot.totalWoreCount,
             embeddingsByGarmentId = snapshot.embeddingsByGarmentId,
-            preferenceFeedbackCount = TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
+            preferenceFeedbackCount = maxOf(
+                TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
+                snapshot.tasteModel?.updateCount ?: 0,
+            ),
+            banditState = snapshot.tasteModel,
         )
         latestContext = scoringContext
 
@@ -248,6 +281,10 @@ class MorningFeedViewModel internal constructor(
         } else {
             null
         }
+        val mergedRatings = reconcileRatings(
+            persisted = snapshot.persistedRatingsByKey,
+            optimistic = ctrl.optimisticRatingsByKey,
+        )
 
         MorningFeedUiState(
             selectedLane = ctrl.selectedLane,
@@ -278,6 +315,7 @@ class MorningFeedViewModel internal constructor(
             activeWildcardFilter = ctrl.activeWildcardFilter,
             isApplyingWildcard = ctrl.isApplyingWildcard,
             swapComparisonsByOutfitKey = swapComparisons,
+            ratedOutfitsByKey = mergedRatings,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -662,6 +700,88 @@ class MorningFeedViewModel internal constructor(
         }
     }
 
+    fun onRateOutfit(outfit: OutfitCandidate, rating: OutfitRatingLevel) {
+        val ctrl = controls.value
+        if (ctrl.isSubmittingFeedback) return
+
+        val key = outfitKey(outfit)
+        val hadOptimisticEntry = ctrl.optimisticRatingsByKey.containsKey(key)
+        val previousOptimisticValue = ctrl.optimisticRatingsByKey[key]
+        val previousRating = if (hadOptimisticEntry) {
+            previousOptimisticValue
+        } else {
+            latestPersistedRatings[key]
+        }
+        val nextRating: OutfitRatingLevel? = if (previousRating == rating) null else rating
+
+        controls.update {
+            it.copy(
+                isSubmittingFeedback = true,
+                optimisticRatingsByKey = it.optimisticRatingsByKey + (key to nextRating),
+                feedbackBanner = null,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val now = clockMs()
+                val snapshot = latestSnapshot
+                val activeCtrl = controls.value
+                val lane = activeCtrl.selectedLane
+                val weather = snapshot?.weather ?: repository.getWeather() ?: WeatherContext()
+                val updatedTasteModel = if (nextRating != null) {
+                    val currentState = repository.getUserTasteModel()
+                        ?: snapshot?.tasteModel
+                        ?: UserTasteModelState.initial()
+                    val ctx = latestContext ?: buildScoringContext(
+                        snapshot = snapshot,
+                        ctrl = activeCtrl,
+                        weather = weather,
+                        tasteState = currentState,
+                        nowEpochMs = now,
+                    )
+                    val features = PersonalTasteBandit.extractFeatures(outfit, ctx)
+                    PersonalTasteBandit.update(
+                        state = currentState,
+                        features = features,
+                        reward = nextRating.reward,
+                    )
+                } else {
+                    null
+                }
+
+                OutfitActionHelper.recordOutfitRating(
+                    repository = repository,
+                    outfit = outfit,
+                    lane = lane,
+                    weather = weather,
+                    rating = nextRating,
+                    previousRating = previousRating,
+                    updatedTasteModel = updatedTasteModel,
+                    nowEpochMs = now,
+                )
+                controls.update { current ->
+                    current.copy(isSubmittingFeedback = false)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update { current ->
+                    val rolledBack = if (hadOptimisticEntry) {
+                        current.optimisticRatingsByKey + (key to previousOptimisticValue)
+                    } else {
+                        current.optimisticRatingsByKey - key
+                    }
+                    current.copy(
+                        isSubmittingFeedback = false,
+                        optimisticRatingsByKey = rolledBack,
+                        feedbackBanner = "Could not save outfit rating.",
+                    )
+                }
+            }
+        }
+    }
+
     fun requestStylingTip(outfit: OutfitCandidate) {
         val advisor = edgeAiAdvisor ?: return
         if (!controls.value.edgeAiAvailable) return
@@ -807,6 +927,53 @@ class MorningFeedViewModel internal constructor(
         controls.update { it.copy(feedbackBanner = null) }
     }
 
+    private suspend fun buildScoringContext(
+        snapshot: FeedClosetSnapshot?,
+        ctrl: FeedControlsState,
+        weather: WeatherContext,
+        tasteState: UserTasteModelState?,
+        nowEpochMs: Long,
+    ): ScoringContext {
+        val effectiveWeather = applyWildcardWeather(weather, ctrl.activeWildcardFilter)
+        val edges = snapshot?.edges ?: repository.getAllPairEdges()
+        val profiles = snapshot?.profiles ?: repository.getColorProfiles()
+        val embeddings = snapshot?.embeddingsByGarmentId ?: try {
+            repository.getAllEmbeddings().associateBy { it.garmentId }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+        val totalWoreCount = snapshot?.totalWoreCount ?: repository.getTotalWoreCount()
+        return ScoringContext.fromProfiles(
+            lane = ctrl.selectedLane,
+            weather = effectiveWeather,
+            nowEpochMs = nowEpochMs,
+            profiles = profiles,
+            pairEdges = edges,
+            totalLoggedWears = totalWoreCount,
+            embeddingsByGarmentId = embeddings,
+            preferenceFeedbackCount = maxOf(
+                TasteGraphEngine.estimatePreferenceFeedbackCount(edges),
+                tasteState?.updateCount ?: 0,
+            ),
+            banditState = tasteState,
+        )
+    }
+
+    private fun applyWildcardWeather(
+        weather: WeatherContext,
+        wildcard: WildcardContextResult?,
+    ): WeatherContext = if (wildcard != null) {
+        weather.copy(
+            tempC = wildcard.targetTempC ?: weather.tempC,
+            apparentTempC = wildcard.targetTempC ?: weather.apparentTempC,
+            precipProb = wildcard.precipProb ?: weather.precipProb,
+        )
+    } else {
+        weather
+    }
+
     private fun applyWildcardGarmentFilter(
         garments: List<Garment>,
         wildcard: WildcardContextResult?,
@@ -826,8 +993,53 @@ class MorningFeedViewModel internal constructor(
 
     internal companion object {
         private const val MAX_WILDCARD_QUERY_LENGTH = 160
+        private const val RECENT_LOGS_LIMIT = 200
 
         fun outfitKey(outfit: OutfitCandidate): String = OutfitActionHelper.outfitKey(outfit)
+
+        fun outfitKey(
+            topId: String,
+            bottomId: String,
+            footwearId: String,
+            layerId: String?,
+        ): String = "${topId}_${bottomId}_${footwearId}_${layerId.orEmpty()}"
+
+        internal fun reconstructPersistedRatings(
+            recentLogs: List<OutfitLog>,
+        ): Map<String, OutfitRatingLevel> {
+            if (recentLogs.isEmpty()) return emptyMap()
+            val ratedLogs = recentLogs.filter { it.action == OutfitAction.RATED }
+            if (ratedLogs.isEmpty()) return emptyMap()
+            val reconstructed = LinkedHashMap<String, OutfitRatingLevel>()
+            // Reverse before stable timestamp sort so Room's DESC order resolves tied timestamps oldest -> newest.
+            for (log in ratedLogs.asReversed().sortedBy { it.loggedAtEpochMs }) {
+                val key = outfitKey(log.topId, log.bottomId, log.footwearId, log.layerId)
+                val level = OutfitRatingLevel.fromReward(log.ratingValue)
+                if (level != null) {
+                    reconstructed[key] = level
+                } else {
+                    reconstructed.remove(key)
+                }
+            }
+            return reconstructed
+        }
+
+        internal fun reconcileRatings(
+            persisted: Map<String, OutfitRatingLevel>,
+            optimistic: Map<String, OutfitRatingLevel?>,
+        ): Map<String, OutfitRatingLevel> {
+            if (optimistic.isEmpty()) return persisted
+            val merged = LinkedHashMap<String, OutfitRatingLevel>(persisted.size + optimistic.size)
+            merged.putAll(persisted)
+            for ((key, rating) in optimistic) {
+                if (rating != null) {
+                    merged[key] = rating
+                } else {
+                    merged.remove(key)
+                }
+            }
+            return merged
+        }
 
         fun defaultLaneForTime(nowEpochMs: Long): OccasionLane {
             val calendar = Calendar.getInstance().apply { timeInMillis = nowEpochMs }

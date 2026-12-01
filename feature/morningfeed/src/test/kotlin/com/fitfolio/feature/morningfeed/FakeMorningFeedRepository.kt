@@ -9,12 +9,14 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.TasteGraphEngine
@@ -32,6 +34,9 @@ internal class FakeMorningFeedRepository(
         fetchedAtEpochMs = 1_000L,
     ),
     initialWoreCount: Int = 0,
+    initialTasteModel: UserTasteModelState? = null,
+    initialRecentLogs: List<OutfitLog> = emptyList(),
+    initialEmbeddings: List<GarmentEmbedding> = emptyList(),
 ) : WardrobeRepository {
 
     val garmentsFlow = MutableStateFlow(initialGarments)
@@ -39,12 +44,16 @@ internal class FakeMorningFeedRepository(
     val woreCountFlow = MutableStateFlow(initialWoreCount)
     val weatherFlow = MutableStateFlow(initialWeather)
     val colorProfilesFlow = MutableStateFlow<List<UserColorProfile>>(emptyList())
-    val recentLogsFlow = MutableStateFlow<List<OutfitLog>>(emptyList())
+    val recentLogsFlow = MutableStateFlow<List<OutfitLog>>(initialRecentLogs)
     val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
+    val tasteModelFlow = MutableStateFlow<UserTasteModelState?>(initialTasteModel)
+    val embeddingsFlow = MutableStateFlow<List<GarmentEmbedding>>(initialEmbeddings)
 
     var woreCalls = 0
     var swapCalls = 0
     var neverPairCalls = 0
+    var ratingCalls = 0
+    var failNextRating = false
 
     override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
 
@@ -73,9 +82,14 @@ internal class FakeMorningFeedRepository(
         }
     }
 
-    override suspend fun getGarmentEmbedding(id: String): GarmentEmbedding? = null
-    override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = emptyList()
-    override suspend fun saveEmbedding(embedding: GarmentEmbedding) {}
+    override suspend fun getGarmentEmbedding(id: String): GarmentEmbedding? =
+        embeddingsFlow.value.firstOrNull { it.garmentId == id }
+
+    override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = embeddingsFlow.value
+
+    override suspend fun saveEmbedding(embedding: GarmentEmbedding) {
+        embeddingsFlow.value = embeddingsFlow.value.filterNot { it.garmentId == embedding.garmentId } + embedding
+    }
 
     override suspend fun markDidLaundry() {
         garmentsFlow.value = TasteGraphEngine.markDidLaundry(garmentsFlow.value)
@@ -97,7 +111,8 @@ internal class FakeMorningFeedRepository(
         return pairEdgesFlow.value.firstOrNull { it.itemAId == a && it.itemBId == b }
     }
 
-    override fun observeRecentLogs(limit: Int): Flow<List<OutfitLog>> = recentLogsFlow
+    override fun observeRecentLogs(limit: Int): Flow<List<OutfitLog>> =
+        recentLogsFlow.map { it.take(limit) }
     override fun observeTotalWoreCount(): Flow<Int> = woreCountFlow
     override suspend fun getTotalWoreCount(): Int = woreCountFlow.value
 
@@ -251,6 +266,75 @@ internal class FakeMorningFeedRepository(
 
     override suspend fun deleteTripPack(id: String) {
         tripPacksFlow.value = tripPacksFlow.value.filterNot { it.id == id }
+    }
+
+    override fun observeUserTasteModel(): Flow<UserTasteModelState?> = tasteModelFlow
+
+    override suspend fun getUserTasteModel(): UserTasteModelState? = tasteModelFlow.value
+
+    override suspend fun saveUserTasteModel(state: UserTasteModelState) {
+        tasteModelFlow.value = state
+    }
+
+    override suspend fun recordOutfitRating(
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String?,
+        lane: OccasionLane,
+        tempC: Double?,
+        ratingValue: Double?,
+        pairRewardDelta: Double,
+        updatedTasteModel: UserTasteModelState?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        if (failNextRating) {
+            failNextRating = false
+            throw IllegalStateException("Simulated rating persistence failure")
+        }
+        if (ratingValue != null) {
+            require(ratingValue.isFinite() && ratingValue in -1.0..1.0) {
+                "ratingValue must be finite and in [-1.0, 1.0], got $ratingValue"
+            }
+        }
+        require(pairRewardDelta.isFinite()) {
+            "pairRewardDelta must be finite, got $pairRewardDelta"
+        }
+        ratingCalls += 1
+        if (pairRewardDelta != 0.0) {
+            pairEdgesFlow.value = TasteGraphEngine.recordOutfitRating(
+                edges = pairEdgesFlow.value,
+                topId = topId,
+                bottomId = bottomId,
+                footwearId = footwearId,
+                layerId = layerId,
+                reward = pairRewardDelta,
+                nowEpochMs = nowEpochMs,
+            )
+        }
+        val log = OutfitLog(
+            id = "rate_${ratingCalls}_$nowEpochMs",
+            topId = topId,
+            bottomId = bottomId,
+            footwearId = footwearId,
+            layerId = layerId,
+            lane = lane,
+            tempC = tempC,
+            action = OutfitAction.RATED,
+            swappedSlot = null,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            loggedAtEpochMs = nowEpochMs,
+            ratingValue = ratingValue,
+        )
+        recentLogsFlow.value = listOf(log) + recentLogsFlow.value
+        if (updatedTasteModel != null) {
+            tasteModelFlow.value = updatedTasteModel
+        }
     }
 }
 

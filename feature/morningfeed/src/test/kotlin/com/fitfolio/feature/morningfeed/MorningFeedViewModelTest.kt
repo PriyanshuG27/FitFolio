@@ -1,21 +1,29 @@
 package com.fitfolio.feature.morningfeed
 
+import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.NeuralOutfitPrediction
 import com.fitfolio.core.model.NeuralOutfitTuple
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitLog
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StylingTipResult
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
 import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.scoring.TasteGraphEngine
 import com.fitfolio.core.weather.WeatherLocation
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.core.weather.WeatherSyncResult
@@ -353,6 +361,287 @@ class MorningFeedViewModelTest {
         advanceUntilIdle()
         assertEquals(OccasionLane.DATE, vm.uiState.value.selectedLane)
         assertTrue(vm.uiState.value.outfits.none { it.footwear.id == "s_suede" })
+    }
+
+    @Test
+    fun rateOutfitPersistsAndToggles() = runTest {
+        val seed = MorningFeedFixtures.seedCloset().map {
+            it.copy(wearsSinceWash = 1, totalWears = 4, cooldownUntilEpochMs = 0L)
+        }
+        val repo = FakeMorningFeedRepository(initialGarments = seed)
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val outfit = vm.uiState.value.outfits.first()
+        val key = MorningFeedViewModel.outfitKey(outfit)
+        assertTrue(vm.uiState.value.ratedOutfitsByKey.isEmpty())
+        assertNull(repo.getUserTasteModel())
+
+        // 1. Tap LOVE -> updates UI, LinUCB updateCount=1, pair affinity = +0.27, no laundry/wear mutation
+        vm.onRateOutfit(outfit, OutfitRatingLevel.LOVE)
+        advanceUntilIdle()
+        assertEquals(OutfitRatingLevel.LOVE, vm.uiState.value.ratedOutfitsByKey[key])
+        assertEquals(1, repo.ratingCalls)
+        assertEquals(0, repo.getTotalWoreCount())
+        assertEquals(1, repo.getUserTasteModel()?.updateCount)
+        val (abA, abB) = PairEdge.canonicalKey(outfit.top.id, outfit.bottom.id)
+        assertEquals(
+            TasteGraphEngine.RATING_PAIR_SCALE * OutfitRatingLevel.LOVE.reward,
+            repo.getPairEdge(abA, abB)!!.affinityScore,
+            1e-6,
+        )
+        assertEquals(0, repo.getPairEdge(abA, abB)!!.pairWearCount)
+        assertTrue(repo.garmentsFlow.value.all { it.wearsSinceWash == 1 && it.totalWears == 4 && it.cooldownUntilEpochMs == 0L })
+
+        // 2. Change rating to PASS -> updates LinUCB updateCount=2, delta reverses LOVE and applies PASS without veto
+        vm.onRateOutfit(outfit, OutfitRatingLevel.PASS)
+        advanceUntilIdle()
+        assertEquals(OutfitRatingLevel.PASS, vm.uiState.value.ratedOutfitsByKey[key])
+        assertEquals(2, repo.getUserTasteModel()?.updateCount)
+        val passEdge = repo.getPairEdge(abA, abB)!!
+        assertFalse(passEdge.vetoed)
+        assertEquals(
+            TasteGraphEngine.RATING_PAIR_SCALE * OutfitRatingLevel.PASS.reward,
+            passEdge.affinityScore,
+            1e-6,
+        )
+
+        // 3. Tap PASS again -> toggles OFF without inflating updateCount and reverses pair affinity to 0.0
+        vm.onRateOutfit(outfit, OutfitRatingLevel.PASS)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.ratedOutfitsByKey[key])
+        assertEquals(2, repo.getUserTasteModel()?.updateCount)
+        assertEquals(0.0, repo.getPairEdge(abA, abB)!!.affinityScore, 1e-6)
+        val latestLog = repo.recentLogsFlow.value.first()
+        assertEquals(OutfitAction.RATED, latestLog.action)
+        assertNull(latestLog.ratingValue)
+
+        // 4. Rate GOOD and verify persisted rating survives ViewModel reload
+        vm.onRateOutfit(outfit, OutfitRatingLevel.GOOD)
+        advanceUntilIdle()
+        val reloadedVm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 2_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { reloadedVm.uiState.collect {} }
+        advanceUntilIdle()
+        assertEquals(OutfitRatingLevel.GOOD, reloadedVm.uiState.value.ratedOutfitsByKey[key])
+        assertTrue(repo.garmentsFlow.value.all { it.wearsSinceWash == 1 && it.totalWears == 4 && it.cooldownUntilEpochMs == 0L })
+    }
+
+    @Test
+    fun linUcbReranksWithEmbeddings() = runTest {
+        val embA = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it < 384) 1f else 0f }))
+        val embB = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it >= 384) 1f else 0f }))
+        val embC = Float16Codec.encodeEmbedding(Float16Codec.l2Normalize(FloatArray(768) { if (it % 2 == 0) 1f else 0f }))
+
+        val bottom = MorningFeedFixtures.garment(
+            id = "b_eval",
+            name = "Beige Chinos",
+            slot = GarmentSlot.BOTTOM,
+            primaryColor = ColorBucket.BEIGE_KHAKI,
+            formality = 3,
+        )
+        val shoe = MorningFeedFixtures.garment(
+            id = "s_eval",
+            name = "White Sneaker",
+            slot = GarmentSlot.FOOTWEAR,
+            primaryColor = ColorBucket.WHITE,
+            formality = 3,
+        )
+        val topA = MorningFeedFixtures.garment(
+            id = "t_a1",
+            name = "Navy Oxford A",
+            slot = GarmentSlot.TOP,
+            subCategory = "Oxford Button-Down",
+            primaryColor = ColorBucket.NAVY,
+            formality = 3,
+            fabric = FabricClass.OXFORD_POPLIN,
+        )
+        val topB = MorningFeedFixtures.garment(
+            id = "t_b1",
+            name = "Navy Oxford B",
+            slot = GarmentSlot.TOP,
+            subCategory = "Oxford Button-Down",
+            primaryColor = ColorBucket.NAVY,
+            formality = 3,
+            fabric = FabricClass.OXFORD_POPLIN,
+        )
+
+        // Train with neuralScorer = null so embeddings must still be loaded for PersonalTasteBandit
+        val trainRepo = FakeMorningFeedRepository(
+            initialGarments = listOf(topA, topB, bottom, shoe),
+            initialWoreCount = 30,
+            initialEmbeddings = listOf(
+                GarmentEmbedding("t_a1", embA),
+                GarmentEmbedding("t_b1", embB),
+                GarmentEmbedding("b_eval", embC),
+                GarmentEmbedding("s_eval", embC),
+            ),
+        )
+        val trainVm = MorningFeedViewModel(
+            repository = trainRepo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+            neuralScorer = null,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { trainVm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val outfitA = trainVm.uiState.value.outfits.first { it.top.id == "t_a1" }
+        val outfitB = trainVm.uiState.value.outfits.first { it.top.id == "t_b1" }
+        trainVm.onRateOutfit(outfitA, OutfitRatingLevel.LOVE)
+        advanceUntilIdle()
+        trainVm.onRateOutfit(outfitB, OutfitRatingLevel.PASS)
+        advanceUntilIdle()
+
+        val learnedTaste = requireNotNull(trainRepo.getUserTasteModel())
+        assertEquals(2, learnedTaste.updateCount)
+        assertTrue((0 until 24).any { learnedTaste.weights[it] != 0f })
+
+        // Brand-new unseen garments with identical deterministic rules & zero pair edges
+        val unseenA = topA.copy(id = "t_a2", name = "Unseen Oxford A")
+        val unseenB = topB.copy(id = "t_b2", name = "Unseen Oxford B")
+        val evalRepo = FakeMorningFeedRepository(
+            initialGarments = listOf(unseenA, unseenB, bottom, shoe),
+            initialWoreCount = 30,
+            initialTasteModel = learnedTaste,
+            initialEmbeddings = listOf(
+                GarmentEmbedding("t_a2", embA),
+                GarmentEmbedding("t_b2", embB),
+                GarmentEmbedding("b_eval", embC),
+                GarmentEmbedding("s_eval", embC),
+            ),
+        )
+        val evalVm = MorningFeedViewModel(
+            repository = evalRepo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 2_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+            neuralScorer = null,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { evalVm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val ranked = evalVm.uiState.value.outfits
+        val scoredA = ranked.first { it.top.id == "t_a2" }
+        val scoredB = ranked.first { it.top.id == "t_b2" }
+        assertTrue(scoredA.personalScore > 50.0)
+        assertTrue(scoredB.personalScore < 50.0)
+        assertTrue(scoredA.score > scoredB.score)
+        assertEquals("t_a2", ranked.first().top.id)
+    }
+
+    @Test
+    fun rateOutfitRollbackOnError() = runTest {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val outfit = vm.uiState.value.outfits.first()
+        val key = MorningFeedViewModel.outfitKey(outfit)
+        repo.failNextRating = true
+        vm.onRateOutfit(outfit, OutfitRatingLevel.LOVE)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.ratedOutfitsByKey[key])
+        assertFalse(vm.uiState.value.isSubmittingFeedback)
+        assertEquals("Could not save outfit rating.", vm.uiState.value.feedbackBanner)
+
+        // Succeed with GOOD, then fail on LOVE -> rolls back to GOOD
+        vm.onRateOutfit(outfit, OutfitRatingLevel.GOOD)
+        advanceUntilIdle()
+        assertEquals(OutfitRatingLevel.GOOD, vm.uiState.value.ratedOutfitsByKey[key])
+
+        repo.failNextRating = true
+        vm.onRateOutfit(outfit, OutfitRatingLevel.LOVE)
+        advanceUntilIdle()
+        assertEquals(OutfitRatingLevel.GOOD, vm.uiState.value.ratedOutfitsByKey[key])
+        assertEquals("Could not save outfit rating.", vm.uiState.value.feedbackBanner)
+    }
+
+    @Test
+    fun persistedLogsReconstructLatest() = runTest {
+        val seed = MorningFeedFixtures.seedCloset()
+        val logsDescWithTies = listOf(
+            // Newest -> oldest (Room DESC order), including tied timestamps
+            OutfitLog(
+                id = "l4",
+                topId = "t_nvy",
+                bottomId = "b_bge",
+                footwearId = "s_wht",
+                layerId = null,
+                lane = OccasionLane.COLLEGE,
+                action = OutfitAction.RATED,
+                loggedAtEpochMs = 2_000L,
+                ratingValue = OutfitRatingLevel.LOVE.reward,
+            ),
+            OutfitLog(
+                id = "l3",
+                topId = "t_blk",
+                bottomId = "b_bge",
+                footwearId = "s_wht",
+                layerId = null,
+                lane = OccasionLane.COLLEGE,
+                action = OutfitAction.RATED,
+                loggedAtEpochMs = 1_500L,
+                ratingValue = null,
+            ),
+            OutfitLog(
+                id = "l2",
+                topId = "t_blk",
+                bottomId = "b_bge",
+                footwearId = "s_wht",
+                layerId = null,
+                lane = OccasionLane.COLLEGE,
+                action = OutfitAction.RATED,
+                loggedAtEpochMs = 1_500L,
+                ratingValue = OutfitRatingLevel.PASS.reward,
+            ),
+            OutfitLog(
+                id = "l1",
+                topId = "t_nvy",
+                bottomId = "b_bge",
+                footwearId = "s_wht",
+                layerId = null,
+                lane = OccasionLane.COLLEGE,
+                action = OutfitAction.RATED,
+                loggedAtEpochMs = 1_000L,
+                ratingValue = OutfitRatingLevel.MEH.reward,
+            ),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = seed,
+            initialRecentLogs = logsDescWithTies,
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 3_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val toggledKey = MorningFeedViewModel.outfitKey("t_blk", "b_bge", "s_wht", null)
+        val survivingKey = MorningFeedViewModel.outfitKey("t_nvy", "b_bge", "s_wht", null)
+        assertNull(vm.uiState.value.ratedOutfitsByKey[toggledKey])
+        assertEquals(OutfitRatingLevel.LOVE, vm.uiState.value.ratedOutfitsByKey[survivingKey])
     }
 
     private class FakeWeatherRepository(

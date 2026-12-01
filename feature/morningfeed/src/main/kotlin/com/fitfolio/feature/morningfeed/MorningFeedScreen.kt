@@ -1,16 +1,19 @@
 package com.fitfolio.feature.morningfeed
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,7 +44,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,11 +59,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
 import com.fitfolio.core.ui.components.AtelierTopHeader
-import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.OutfitCandidateCard
@@ -71,9 +76,7 @@ import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.pressableScale
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.absoluteValue
-import kotlin.math.roundToInt
 
 @Composable
 fun MorningFeedRoute(
@@ -121,6 +124,7 @@ fun MorningFeedRoute(
         onApplyWildcardFilter = viewModel::applyWildcardFilter,
         onClearWildcardFilter = viewModel::clearWildcardFilter,
         onRateSwap = viewModel::rateSwap,
+        onRateOutfit = viewModel::onRateOutfit,
     )
 }
 
@@ -147,7 +151,7 @@ fun MorningFeedScreen(
     onSelectPresetCity: ((String) -> Unit)? = null,
     onCitySearchQueryChange: ((String) -> Unit)? = null,
     onSelectSearchedCity: ((Int) -> Unit)? = null,
-    onOpenStoreScanner: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenStoreScanner: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onInstantSwapSuggestion: ((OutfitCandidate, GarmentSlot, String) -> Unit)? = null,
     onRequestStylingTip: ((OutfitCandidate) -> Unit)? = null,
@@ -155,46 +159,33 @@ fun MorningFeedScreen(
     onApplyWildcardFilter: (() -> Unit)? = null,
     onClearWildcardFilter: (() -> Unit)? = null,
     onRateSwap: ((OutfitCandidate, Boolean) -> Unit)? = null,
+    onRateOutfit: ((OutfitCandidate, OutfitRatingLevel) -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val showWildcardToggle = uiState.edgeAiAvailable &&
+        onWildcardQueryChange != null &&
+        onApplyWildcardFilter != null
+    var showWildcardDrawer by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            val stats = uiState.stats
-            val subtitle = if (stats != null && uiState.totalGarments > 0) {
-                val latency = String.format(Locale.US, "%.1f ms", stats.elapsedMs)
-                "${uiState.selectedLane.displayName} • ${stats.passed} clean in $latency"
+            val subtitle = if (uiState.totalGarments > 0) {
+                val count = uiState.outfits.size
+                if (count > 0) {
+                    "${uiState.selectedLane.displayName} • $count curated ${if (count == 1) "look" else "looks"}"
+                } else {
+                    "${uiState.selectedLane.displayName} • Curated looks"
+                }
             } else {
-                "5 daily lanes • Local wardrobe engine"
+                "5 daily lanes • Curated wardrobe"
             }
             AtelierTopHeader(
                 eyebrow = "FITFOLIO",
                 title = "Today's Outfits",
                 subtitle = subtitle,
                 actions = {
-                    Surface(
-                        onClick = onOpenStoreScanner,
-                        shape = CircleShape,
-                        color = semantic.bronzeSoft,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 36.dp)
-                            .pressableScale(pressedScale = 0.95f),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Buy Check",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                     WeatherPill(
                         weather = uiState.weather,
                         onClick = onOpenWeatherSheet,
@@ -226,24 +217,78 @@ fun MorningFeedScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            OccasionLaneSelector(
-                selectedLane = uiState.selectedLane,
-                onSelectLane = onSelectLane,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-            )
+            val isWildcardActive = showWildcardDrawer || uiState.activeWildcardFilter != null
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showWildcardToggle) {
+                    Surface(
+                        selected = isWildcardActive,
+                        onClick = { showWildcardDrawer = !showWildcardDrawer },
+                        shape = CircleShape,
+                        color = if (isWildcardActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isWildcardActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .pressableScale(pressedScale = 0.95f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                                contentDescription = "AI context filter",
+                                tint = if (isWildcardActive) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    semantic.bronzeAccent
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                OccasionLaneSelector(
+                    selectedLane = uiState.selectedLane,
+                    onSelectLane = onSelectLane,
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
             if (uiState.edgeAiAvailable && onWildcardQueryChange != null && onApplyWildcardFilter != null) {
-                EdgeAiWildcardFilterBar(
-                    query = uiState.wildcardQuery,
-                    isApplying = uiState.isApplyingWildcard,
-                    hasActiveFilter = uiState.activeWildcardFilter != null,
-                    onQueryChange = onWildcardQueryChange,
-                    onApply = onApplyWildcardFilter,
-                    onClear = { onClearWildcardFilter?.invoke() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                )
+                AnimatedVisibility(
+                    visible = showWildcardDrawer || uiState.activeWildcardFilter != null,
+                    enter = fadeIn(tween(180)) + expandVertically(),
+                    exit = fadeOut(tween(150)) + shrinkVertically(),
+                ) {
+                    EdgeAiWildcardFilterBar(
+                        query = uiState.wildcardQuery,
+                        isApplying = uiState.isApplyingWildcard,
+                        hasActiveFilter = uiState.activeWildcardFilter != null,
+                        onQueryChange = onWildcardQueryChange,
+                        onApply = onApplyWildcardFilter,
+                        onClear = {
+                            showWildcardDrawer = false
+                            onClearWildcardFilter?.invoke()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                    )
+                }
             }
 
             AtelierNoticeBanner(
@@ -317,6 +362,7 @@ fun MorningFeedScreen(
                         onInstantSwapSuggestion = onInstantSwapSuggestion,
                         onRequestStylingTip = onRequestStylingTip,
                         onRateSwap = onRateSwap,
+                        onRateOutfit = onRateOutfit,
                     )
                 }
             }
@@ -373,6 +419,7 @@ private fun LookbookFeedContent(
     onInstantSwapSuggestion: ((OutfitCandidate, GarmentSlot, String) -> Unit)?,
     onRequestStylingTip: ((OutfitCandidate) -> Unit)?,
     onRateSwap: ((OutfitCandidate, Boolean) -> Unit)?,
+    onRateOutfit: ((OutfitCandidate, OutfitRatingLevel) -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val semantic = FitFolioThemeTokens.semantic
@@ -460,6 +507,8 @@ private fun LookbookFeedContent(
                         laneHint = uiState.selectedLane,
                         swapComparison = uiState.swapComparisonsByOutfitKey[key],
                         onRateSwap = onRateSwap?.let { rate -> { better -> rate(outfit, better) } },
+                        currentRating = uiState.ratedOutfitsByKey[key],
+                        onRateOutfit = onRateOutfit?.let { rate -> { level -> rate(outfit, level) } },
                         modifier = Modifier.graphicsLayer {
                             val scale = 1f - (pageOffset * 0.04f)
                             scaleX = scale
@@ -471,121 +520,39 @@ private fun LookbookFeedContent(
             }
         }
 
-        // Pagination dots + "Show different look" shuffle row + quick jump look index
+        // Subtle pagination dots below the card
         if (outfits.size > 1) {
             item(key = "lookbook_dots") {
-                Column(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val visibleDots = outfits.size.coerceAtMost(8)
-                        val activeDot = pagerState.currentPage.coerceAtMost(visibleDots - 1)
-                        repeat(visibleDots) { index ->
-                            val selected = index == activeDot
-                            val dotWidth by animateDpAsState(
-                                targetValue = if (selected) 20.dp else 6.dp,
-                                animationSpec = tween(200),
-                                label = "dotW",
-                            )
-                            val dotColor by animateColorAsState(
-                                targetValue = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outline
-                                },
-                                animationSpec = tween(200),
-                                label = "dotColor",
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = dotColor,
-                                modifier = Modifier
-                                    .width(dotWidth)
-                                    .height(6.dp),
-                            ) {}
-                        }
-                    }
-
-                    Surface(
-                        onClick = {
-                            val next = (pagerState.currentPage + 1) % outfits.size
-                            scope.launch { pagerState.animateScrollToPage(next) }
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.pressableScale(pressedScale = 0.96f),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_swap),
-                                contentDescription = null,
-                                tint = semantic.bronzeAccent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "Show different look",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-
-                    // Horizontal look index jump pills (no duplicate garment name text)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        outfits.forEachIndexed { index, candidate ->
-                            val selected = index == pagerState.currentPage
-                            Surface(
-                                onClick = {
-                                    scope.launch { pagerState.animateScrollToPage(index) }
-                                },
-                                shape = CircleShape,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    semantic.studioCard
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                                modifier = Modifier.pressableScale(pressedScale = 0.95f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    ColorDot(colorBucket = candidate.top.primaryColor, size = 10.dp)
-                                    ColorDot(colorBucket = candidate.bottom.primaryColor, size = 10.dp)
-                                    Text(
-                                        text = "#${index + 1} • ${candidate.score.roundToInt()}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
+                    val visibleDots = outfits.size.coerceAtMost(8)
+                    val activeDot = pagerState.currentPage.coerceAtMost(visibleDots - 1)
+                    repeat(visibleDots) { index ->
+                        val selected = index == activeDot
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (selected) 20.dp else 6.dp,
+                            animationSpec = tween(200),
+                            label = "dotW",
+                        )
+                        val dotColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
+                            animationSpec = tween(200),
+                            label = "dotColor",
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = dotColor,
+                            modifier = Modifier
+                                .width(dotWidth)
+                                .height(6.dp),
+                        ) {}
                     }
                 }
             }
