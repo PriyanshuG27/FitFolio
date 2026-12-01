@@ -351,10 +351,10 @@ object PersonalTasteBandit {
             var layerDistSq = 0f
 
             for (d in 0 until PROJECTED_VISUAL_DIM) {
-                val tv = if (hasTop) topVec!![d] else 0f
-                val bv = if (hasBottom) bottomVec!![d] else 0f
-                val fv = if (hasFootwear) footwearVec!![d] else 0f
-                val lv = if (hasLayerVec) layerVec!![d] else 0f
+                val tv = if (hasTop) topVec[d] else 0f
+                val bv = if (hasBottom) bottomVec[d] else 0f
+                val fv = if (hasFootwear) footwearVec[d] else 0f
+                val lv = if (hasLayerVec) layerVec[d] else 0f
                 val uv = if (layer != null) lv else tv
 
                 if (poolCount > 0) {
@@ -409,7 +409,7 @@ object PersonalTasteBandit {
                     (if (hasTop) (top.formality / 5f) * sqrt(topDistSq) else 0f) +
                         (if (hasBottom) (bottom.formality / 5f) * sqrt(bottomDistSq) else 0f) +
                         (if (hasFootwear) (footwear.formality / 5f) * sqrt(footwearDistSq) else 0f) +
-                        (if (hasLayerVec) (layer!!.formality / 5f) * sqrt(layerDistSq) else 0f)
+                        (if (hasLayerVec) (layer.formality / 5f) * sqrt(layerDistSq) else 0f)
                 out[IDX_CONTRAST_START + 7] = weightedSpreadSum * invPresentCount
             }
 
