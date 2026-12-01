@@ -1,37 +1,36 @@
 package com.fitfolio.feature.wardrobe.detail
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,7 +39,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,13 +58,19 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
-import com.fitfolio.core.ui.R as CoreUiR
+import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierPillChip
+import com.fitfolio.core.ui.components.AtelierStudioCard
+import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.StockCountStepper
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
 
 private enum class DetailPaletteTarget {
     PRIMARY,
@@ -114,7 +117,7 @@ fun GarmentDetailRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GarmentDetailScreen(
     uiState: GarmentDetailUiState,
@@ -140,35 +143,39 @@ fun GarmentDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     var paletteTarget by remember { mutableStateOf<DetailPaletteTarget?>(null) }
+    val semantic = FitFolioThemeTokens.semantic
 
     BackHandler(enabled = uiState.isSaving) {}
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text(uiState.garment?.subCategory ?: "Garment Details") },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBackClick,
-                        enabled = !uiState.isSaving,
-                    ) {
-                        Icon(
-                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_back),
-                            contentDescription = "Back",
-                        )
-                    }
-                },
+            AtelierTopHeader(
+                eyebrow = uiState.garment?.slot?.displayName() ?: "GARMENT",
+                title = uiState.garment?.subCategory ?: "Garment Details",
+                onBackClick = onBackClick,
+                backEnabled = !uiState.isSaving,
                 actions = {
                     if (uiState.garment != null) {
-                        IconButton(
+                        Surface(
                             onClick = onRequestDelete,
                             enabled = !uiState.isSaving,
+                            shape = CircleShape,
+                            color = semantic.studioCard,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .size(42.dp)
+                                .pressableScale(enabled = !uiState.isSaving, pressedScale = 0.92f),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete garment",
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete garment",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                     }
                 },
@@ -176,17 +183,27 @@ fun GarmentDetailScreen(
         },
         bottomBar = {
             if (uiState.garment != null) {
-                Surface(tonalElevation = 3.dp, shadowElevation = 6.dp) {
+                Surface(
+                    color = semantic.studioCard.copy(alpha = 0.97f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 8.dp,
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         OutlinedButton(
                             onClick = onBuildOutfitWithThis,
                             enabled = !uiState.isSaving,
-                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pressableScale(enabled = !uiState.isSaving),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
@@ -199,7 +216,11 @@ fun GarmentDetailScreen(
                         Button(
                             onClick = onSaveChanges,
                             enabled = !uiState.isSaving,
-                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pressableScale(enabled = !uiState.isSaving),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
@@ -222,7 +243,7 @@ fun GarmentDetailScreen(
                         .padding(innerPadding),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator()
+                    AtelierPulseIndicator()
                 }
             }
 
@@ -237,7 +258,7 @@ fun GarmentDetailScreen(
                 ) {
                     Text("Garment not found", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = onBackClick) {
+                    Button(onClick = onBackClick, shape = CircleShape) {
                         Text("Back to Closet")
                     }
                 }
@@ -250,65 +271,34 @@ fun GarmentDetailScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    if (uiState.statusMessage != null) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = uiState.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = onDismissStatus,
-                                    modifier = Modifier.size(24.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Dismiss",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    AtelierNoticeBanner(
+                        text = uiState.statusMessage,
+                        onDismiss = onDismissStatus,
+                    )
 
                     CutoutImage(
                         imageCutoutPath = garment.imageCutoutPath,
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
+                        cornerRadius = 24.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp),
+                            .height(246.dp),
                     )
 
-                    ElevatedCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = if (uiState.isInLaundry) {
-                                FitFolioThemeTokens.semantic.laundryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                        ),
+                    AtelierStudioCard(
+                        containerColor = if (uiState.isInLaundry) {
+                            semantic.laundryContainer
+                        } else {
+                            semantic.studioCard
+                        },
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -320,6 +310,7 @@ fun GarmentDetailScreen(
                                         "Clean & In Rotation"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
+                                    color = if (uiState.isInLaundry) semantic.laundryContent else MaterialTheme.colorScheme.onSurface,
                                 )
                                 val rotationSummary = if (garment.wearLimit <= 0) {
                                     "Logged ${garment.totalWears} total wears • Unlimited clean cycle"
@@ -329,13 +320,18 @@ fun GarmentDetailScreen(
                                 Text(
                                     text = rotationSummary,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (uiState.isInLaundry) {
+                                        semantic.laundryContent.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                             if (uiState.isInLaundry || garment.wearsSinceWash > 0) {
                                 FilledTonalButton(
                                     onClick = onCleanNow,
                                     enabled = !uiState.isSaving,
+                                    shape = CircleShape,
                                 ) {
                                     Text("Clean Now")
                                 }
@@ -348,6 +344,7 @@ fun GarmentDetailScreen(
                         onValueChange = onUpdateName,
                         label = { Text("Garment label") },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -359,107 +356,144 @@ fun GarmentDetailScreen(
                         wearLimit = garment.wearLimit,
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        FilterChip(
-                            selected = true,
-                            onClick = { paletteTarget = DetailPaletteTarget.PRIMARY },
-                            leadingIcon = { ColorDot(garment.primaryColor, size = 14.dp) },
-                            label = { Text("Primary: ${garment.primaryColor.displayName()}") },
-                            modifier = Modifier.weight(1f),
-                        )
-                        FilterChip(
-                            selected = garment.secondaryColor != null,
-                            onClick = { paletteTarget = DetailPaletteTarget.SECONDARY },
-                            leadingIcon = garment.secondaryColor?.let {
-                                { ColorDot(it, size = 14.dp) }
-                            },
-                            label = {
-                                Text("2nd: ${garment.secondaryColor?.displayName() ?: "None"}")
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    Text("Fit", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GarmentFit.entries.forEach { fit ->
-                            FilterChip(
-                                selected = garment.fit == fit,
-                                onClick = { onUpdateFit(fit) },
-                                label = { Text(fit.displayName()) },
+                    AtelierStudioCard(containerColor = semantic.studioCard) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "COLOR PROFILE",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.bronzeAccent,
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AtelierPillChip(
+                                    label = "Primary: ${garment.primaryColor.displayName()}",
+                                    selected = true,
+                                    onClick = { paletteTarget = DetailPaletteTarget.PRIMARY },
+                                    leadingIcon = { ColorDot(garment.primaryColor, size = 14.dp) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AtelierPillChip(
+                                    label = "2nd: ${garment.secondaryColor?.displayName() ?: "None"}",
+                                    selected = garment.secondaryColor != null,
+                                    onClick = { paletteTarget = DetailPaletteTarget.SECONDARY },
+                                    leadingIcon = garment.secondaryColor?.let {
+                                        { ColorDot(it, size = 14.dp) }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
 
-                    Text("Pattern", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GarmentPattern.entries.forEach { pattern ->
-                            FilterChip(
-                                selected = garment.pattern == pattern,
-                                onClick = { onUpdatePattern(pattern) },
-                                label = { Text(pattern.displayName()) },
+                    AtelierStudioCard(containerColor = semantic.studioCard) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "STYLING ATTRIBUTES",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.bronzeAccent,
                             )
-                        }
-                    }
 
-                    Text("Warmth", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WarmthTier.entries.forEach { warmth ->
-                            FilterChip(
-                                selected = garment.warmth == warmth,
-                                onClick = { onUpdateWarmth(warmth) },
-                                label = { Text(warmth.displayName()) },
-                            )
-                        }
-                    }
+                            Text("Fit", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                GarmentFit.entries.forEach { fit ->
+                                    AtelierPillChip(
+                                        label = fit.displayName(),
+                                        selected = garment.fit == fit,
+                                        onClick = { onUpdateFit(fit) },
+                                    )
+                                }
+                            }
 
-                    Text("Formality (1–5)", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        (1..5).forEach { level ->
-                            FilterChip(
-                                selected = garment.formality == level,
-                                onClick = { onUpdateFormality(level) },
-                                label = { Text("$level") },
-                            )
-                        }
-                    }
+                            Text("Pattern", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                GarmentPattern.entries.forEach { pattern ->
+                                    AtelierPillChip(
+                                        label = pattern.displayName(),
+                                        selected = garment.pattern == pattern,
+                                        onClick = { onUpdatePattern(pattern) },
+                                    )
+                                }
+                            }
 
-                    Text("Occasion Lanes", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OccasionLane.entries.forEach { lane ->
-                            FilterChip(
-                                selected = lane in garment.occasions,
-                                onClick = { onToggleOccasion(lane) },
-                                label = { Text(lane.displayName) },
-                            )
-                        }
-                    }
+                            Text("Warmth", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                WarmthTier.entries.forEach { warmth ->
+                                    AtelierPillChip(
+                                        label = warmth.displayName(),
+                                        selected = garment.warmth == warmth,
+                                        onClick = { onUpdateWarmth(warmth) },
+                                    )
+                                }
+                            }
 
-                    if (garment.slot == GarmentSlot.FOOTWEAR) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Versatile bridge sneaker (levels 2–4)")
-                            Switch(
-                                checked = garment.isVersatileBridge,
-                                onCheckedChange = { onToggleVersatileBridge() },
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Rain-sensitive (suede / canvas)")
-                            Switch(
-                                checked = garment.rainSensitive,
-                                onCheckedChange = { onToggleRainSensitive() },
-                            )
+                            Text("Formality (1–5)", style = MaterialTheme.typography.labelLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                (1..5).forEach { level ->
+                                    AtelierPillChip(
+                                        label = "$level",
+                                        selected = garment.formality == level,
+                                        onClick = { onUpdateFormality(level) },
+                                    )
+                                }
+                            }
+
+                            Text("Occasion Lanes", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OccasionLane.entries.forEach { lane ->
+                                    AtelierPillChip(
+                                        label = lane.displayName,
+                                        selected = lane in garment.occasions,
+                                        onClick = { onToggleOccasion(lane) },
+                                    )
+                                }
+                            }
+
+                            if (garment.slot == GarmentSlot.FOOTWEAR) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Versatile bridge sneaker (levels 2–4)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = garment.isVersatileBridge,
+                                        onCheckedChange = { onToggleVersatileBridge() },
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Rain-sensitive (suede / canvas)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = garment.rainSensitive,
+                                        onCheckedChange = { onToggleRainSensitive() },
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -490,13 +524,23 @@ fun GarmentDetailScreen(
     if (uiState.showDeleteConfirmation && garment != null) {
         AlertDialog(
             onDismissRequest = onDismissDelete,
-            title = { Text("Delete garment?") },
+            containerColor = MaterialTheme.colorScheme.background,
+            title = {
+                Text(
+                    text = "Delete garment?",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+            },
             text = {
-                Text("This permanently removes \"${garment.name}\", its local cutout image, and pairwise history.")
+                Text(
+                    text = "This permanently removes \"${garment.name}\", its local cutout image, and pairwise history.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             },
             confirmButton = {
                 Button(
                     onClick = onConfirmDelete,
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,

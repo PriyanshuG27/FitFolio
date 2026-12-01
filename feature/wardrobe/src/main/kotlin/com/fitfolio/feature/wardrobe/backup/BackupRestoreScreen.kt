@@ -3,10 +3,14 @@ package com.fitfolio.feature.wardrobe.backup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,25 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -42,6 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitfolio.core.ui.R as CoreUiR
+import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierStudioCard
+import com.fitfolio.core.ui.components.AtelierTopHeader
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
 
 @Composable
 fun BackupRestoreRoute(
@@ -86,7 +90,6 @@ fun BackupRestoreRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupRestoreScreen(
     uiState: BackupRestoreUiState,
@@ -98,24 +101,17 @@ fun BackupRestoreScreen(
     modifier: Modifier = Modifier,
     onBackClick: (() -> Unit)? = null,
 ) {
+    val semantic = FitFolioThemeTokens.semantic
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("Local Backup & Restore") },
-                navigationIcon = {
-                    if (onBackClick != null) {
-                        IconButton(
-                            onClick = onBackClick,
-                            enabled = !uiState.isBusy,
-                        ) {
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_back),
-                                contentDescription = "Back",
-                            )
-                        }
-                    }
-                },
+            AtelierTopHeader(
+                eyebrow = "ZERO-CLOUD VAULT",
+                title = "Local Backup & Restore",
+                onBackClick = onBackClick,
+                backEnabled = !uiState.isBusy,
             )
         },
     ) { innerPadding ->
@@ -124,71 +120,80 @@ fun BackupRestoreScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (uiState.statusMessage != null) {
-                StatusNoticeBanner(
-                    text = uiState.statusMessage,
-                    isError = false,
-                    onDismiss = onDismissMessages,
-                )
-            }
-            if (uiState.errorMessage != null) {
-                StatusNoticeBanner(
-                    text = uiState.errorMessage,
-                    isError = true,
-                    onDismiss = onDismissMessages,
-                )
-            }
+            AtelierNoticeBanner(
+                text = uiState.statusMessage,
+                isError = false,
+                onDismiss = onDismissMessages,
+            )
+            AtelierNoticeBanner(
+                text = uiState.errorMessage,
+                isError = true,
+                onDismiss = onDismissMessages,
+            )
 
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
+            AtelierStudioCard(
+                containerColor = semantic.studioCard,
+                contentPadding = PaddingValues(18.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_backup),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Text(
-                            text = "100% On-Device Privacy",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = semantic.cutoutStage,
+                            border = BorderStroke(1.dp, semantic.cutoutBorder),
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_backup),
+                                    contentDescription = null,
+                                    tint = semantic.bronzeAccent,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "PRIVACY GUARANTEE",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.bronzeAccent,
+                            )
+                            Text(
+                                text = "100% On-Device Privacy",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
                     }
                     Text(
                         text = "Android Auto Backup cloud sync is disabled so your garment photos, wear history, and taste graph never leave this device. Use 1-tap local ZIP backups to migrate or keep an offline copy.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = "Current closet: ${uiState.garmentCount} garments • ${uiState.totalLoggedWears} logged wears",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = semantic.bronzeSoft,
+                    ) {
+                        Text(
+                            text = "Current closet: ${uiState.garmentCount} garments • ${uiState.totalLoggedWears} logged wears",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
 
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
+            AtelierStudioCard(
+                containerColor = semantic.studioCard,
+                contentPadding = PaddingValues(18.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Export Closet ZIP",
                         style = MaterialTheme.typography.titleMedium,
@@ -201,7 +206,11 @@ fun BackupRestoreScreen(
                     Button(
                         onClick = onExportClick,
                         enabled = !uiState.isBusy,
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .pressableScale(enabled = !uiState.isBusy),
                     ) {
                         if (uiState.isExporting) {
                             CircularProgressIndicator(
@@ -218,16 +227,11 @@ fun BackupRestoreScreen(
                 }
             }
 
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
+            AtelierStudioCard(
+                containerColor = semantic.studioCard,
+                contentPadding = PaddingValues(18.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Restore From ZIP",
                         style = MaterialTheme.typography.titleMedium,
@@ -240,7 +244,12 @@ fun BackupRestoreScreen(
                     OutlinedButton(
                         onClick = onRestoreClick,
                         enabled = !uiState.isBusy,
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .pressableScale(enabled = !uiState.isBusy),
                     ) {
                         if (uiState.isRestoring) {
                             CircularProgressIndicator(
@@ -256,14 +265,20 @@ fun BackupRestoreScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
     if (uiState.pendingRestoreUri != null) {
         AlertDialog(
             onDismissRequest = onDismissRestoreConfirm,
-            title = { Text("Replace current wardrobe?") },
+            containerColor = MaterialTheme.colorScheme.background,
+            title = {
+                Text(
+                    text = "Replace current wardrobe?",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+            },
             text = {
                 Text(
                     "Restoring this ZIP backup will verify its checksums and replace your current garments, cutouts, wear logs, and taste graph.",
@@ -272,6 +287,7 @@ fun BackupRestoreScreen(
             confirmButton = {
                 Button(
                     onClick = onConfirmRestore,
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
@@ -286,53 +302,5 @@ fun BackupRestoreScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun StatusNoticeBanner(
-    text: String,
-    isError: Boolean,
-    onDismiss: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = if (isError) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.secondaryContainer
-        },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val contentColor = if (isError) {
-                MaterialTheme.colorScheme.onErrorContainer
-            } else {
-                MaterialTheme.colorScheme.onSecondaryContainer
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                color = contentColor,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(24.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Dismiss",
-                    tint = contentColor,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
     }
 }

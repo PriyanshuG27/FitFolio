@@ -7,16 +7,23 @@ import com.fitfolio.core.model.GenerationResult
 import com.fitfolio.core.model.GenerationStats
 import com.fitfolio.core.model.LockItemRequest
 import com.fitfolio.core.model.LockItemResult
+import com.fitfolio.core.model.NeuralCompatibilityScorer
+import com.fitfolio.core.model.NeuralOutfitPrediction
+import com.fitfolio.core.model.NeuralOutfitTuple
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.ScoringMode
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.VetoReason
+import com.fitfolio.core.model.WeakestPieceDiagnosis
 import java.util.EnumMap
+import java.util.IdentityHashMap
 import kotlin.math.round
 
 /**
  * Pure-Kotlin combinatorial wardrobe scoring engine covering Stage 1 hard vetoes,
- * Stage 2 `S_rules`, Stage 4 pairwise taste graph + UCB1 Untried Match radar,
+ * Stage 2 `S_rules`, optional Stage 3 neural compatibility & MID weakest-piece diagnosis
+ * (hard-capped at <= 30% ensemble weight), Stage 4 pairwise taste graph + UCB1 Untried Match radar,
  * greedy MMR diversity reranking, Lock-One-Item solving, and Swap-One-Piece re-scoring.
  *
  * Designed for `< 30 ms` evaluation across 15,000+ outfit combinations on JVM/Android.
@@ -24,7 +31,15 @@ import kotlin.math.round
 class OutfitScoringEngine(
     private val ucb1Alpha: Double = TasteGraphEngine.DEFAULT_UCB1_ALPHA,
     private val ucb1Beta: Double = TasteGraphEngine.DEFAULT_UCB1_BETA,
+    private val neuralScorer: NeuralCompatibilityScorer? = null,
+    private val neuralBatchLimit: Int = DEFAULT_NEURAL_BATCH_LIMIT,
 ) {
+    init {
+        require(neuralBatchLimit >= 0) {
+            "neuralBatchLimit must be >= 0, got $neuralBatchLimit"
+        }
+    }
+
     /**
      * Checks Stage 1 hard vetoes on a tuple `(top, bottom, footwear, layer?)`.
      * Returns `null` if all rules pass, or the first failing [VetoReason].
@@ -68,7 +83,8 @@ class OutfitScoringEngine(
     }
 
     /**
-     * Evaluates Stage 2 `S_rules` and Stage 4 personal/UCB1 scores for a single outfit tuple.
+     * Evaluates Stage 2 `S_rules`, optional Stage 3 neural compatibility & MID diagnosis,
+     * and Stage 4 personal/UCB1 scores for a single outfit tuple.
      */
     fun scoreOutfit(
         top: Garment,
@@ -77,10 +93,34 @@ class OutfitScoringEngine(
         layer: Garment? = null,
         context: ScoringContext,
         neuralScore: Double? = null,
+        neuralPrediction: NeuralOutfitPrediction? = null,
+        neuralScorer: NeuralCompatibilityScorer? = this.neuralScorer,
+        closetForDiagnosis: Iterable<Garment>? = null,
     ): OutfitCandidate {
         val faceArray = buildFaceModifierArray(context)
         val edgeIndex = PairEdgeIndex.build(context.pairEdges)
-        return scoreInternal(
+
+        val resolvedPrediction: NeuralOutfitPrediction? = when {
+            neuralPrediction != null && neuralPrediction.modelLoaded -> neuralPrediction
+            neuralPrediction != null -> null
+            neuralScore != null -> null
+            context.mode == ScoringMode.HYBRID_TASTE &&
+                neuralScorer != null &&
+                neuralScorer.isModelLoaded ->
+                neuralScorer.scoreOutfit(
+                    outfit = NeuralOutfitTuple(top = top, bottom = bottom, footwear = footwear, layer = layer),
+                    embeddingsByGarmentId = context.embeddingsByGarmentId,
+                )?.takeIf { it.modelLoaded }
+            else -> null
+        }
+
+        val effectiveNeuralScore = when {
+            neuralScore != null -> neuralScore.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+            resolvedPrediction != null -> resolvedPrediction.neuralScore.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+            else -> null
+        }
+
+        val candidate = scoreInternal(
             top = top,
             bottom = bottom,
             footwear = footwear,
@@ -92,8 +132,24 @@ class OutfitScoringEngine(
             bottomDenseId = edgeIndex.denseIdOf(bottom.id),
             footwearDenseId = edgeIndex.denseIdOf(footwear.id),
             layerDenseId = if (layer != null) edgeIndex.denseIdOf(layer.id) else -1,
-            neuralScore = neuralScore,
+            neuralScore = effectiveNeuralScore,
         )
+
+        if (resolvedPrediction == null || context.mode != ScoringMode.HYBRID_TASTE) {
+            return candidate
+        }
+
+        val closetList = closetForDiagnosis?.let { it as? List<Garment> ?: it.toList() }.orEmpty()
+        val diagnosis = buildWeakestPieceDiagnosis(
+            candidate = candidate,
+            slotMismatchProbs = resolvedPrediction.slotMismatchProbs,
+            fullCloset = closetList,
+            context = context,
+            excludeGarmentIds = emptySet(),
+            skipCooldownMask = 0,
+            neuralScorer = neuralScorer,
+        )
+        return if (diagnosis != null) candidate.copy(weakestPieceDiagnosis = diagnosis) else candidate
     }
 
     /**
@@ -103,6 +159,9 @@ class OutfitScoringEngine(
         items: List<Garment>,
         context: ScoringContext,
         neuralScore: Double? = null,
+        neuralPrediction: NeuralOutfitPrediction? = null,
+        neuralScorer: NeuralCompatibilityScorer? = this.neuralScorer,
+        closetForDiagnosis: Iterable<Garment>? = null,
     ): OutfitCandidate {
         require(items.size == 3 || items.size == 4) {
             "Outfit tuple must contain 3 or 4 items, got ${items.size}"
@@ -114,26 +173,32 @@ class OutfitScoringEngine(
             layer = if (items.size == 4) items[3] else null,
             context = context,
             neuralScore = neuralScore,
+            neuralPrediction = neuralPrediction,
+            neuralScorer = neuralScorer,
+            closetForDiagnosis = closetForDiagnosis,
         )
     }
 
     /**
      * Exhaustively evaluates every `(Top, Bottom, Footwear, Optional Layer)` tuple from [garments],
-     * applies Stage 1 vetoes + Stage 2/4 scoring + optional greedy MMR diversity reranking.
+     * applies Stage 1 vetoes + Stage 2/4 scoring + optional Stage 3 neural scoring & MID diagnosis
+     * + optional greedy MMR diversity reranking.
      */
     fun generateOutfits(
         garments: Iterable<Garment>,
         context: ScoringContext,
         topK: Int = 15,
         diverse: Boolean = true,
+        neuralScorer: NeuralCompatibilityScorer? = this.neuralScorer,
     ): GenerationResult {
         val startNs = System.nanoTime()
+        val closetList = garments as? List<Garment> ?: garments.toList()
         val tops = ArrayList<Garment>()
         val bottoms = ArrayList<Garment>()
         val footwears = ArrayList<Garment>()
         val layers = ArrayList<Garment>()
 
-        for (g in garments) {
+        for (g in closetList) {
             when (g.slot) {
                 GarmentSlot.TOP -> tops.add(g)
                 GarmentSlot.BOTTOM -> bottoms.add(g)
@@ -157,6 +222,10 @@ class OutfitScoringEngine(
             diverse = diverse,
             skipCooldownMask = 0,
             startNs = startNs,
+            fullCloset = closetList,
+            excludeGarmentIds = emptySet(),
+            neuralScorer = neuralScorer,
+            enableWeakestPieceDiagnosis = true,
         )
     }
 
@@ -166,8 +235,10 @@ class OutfitScoringEngine(
     fun solveLockedItem(
         closet: Iterable<Garment>,
         request: LockItemRequest,
+        neuralScorer: NeuralCompatibilityScorer? = this.neuralScorer,
     ): LockItemResult {
         val startNs = System.nanoTime()
+        val closetList = closet as? List<Garment> ?: closet.toList()
         var lockedTop: Garment? = null
         var lockedBottom: Garment? = null
         var lockedFootwear: Garment? = null
@@ -192,7 +263,7 @@ class OutfitScoringEngine(
         if (lockedFootwear != null) footwears.add(lockedFootwear)
 
         val excluded = request.excludeGarmentIds
-        for (g in closet) {
+        for (g in closetList) {
             if (g.id in excluded) continue
             when (g.slot) {
                 GarmentSlot.TOP -> if (lockedTop == null) tops.add(g)
@@ -210,7 +281,12 @@ class OutfitScoringEngine(
         }
 
         var skipCooldownMask = 0
-        if (request.ignoreLockedItemCooldown) {
+        if (request.ignoreAllCooldowns) {
+            skipCooldownMask = Stage1VetoChecker.SLOT_TOP_BIT or
+                Stage1VetoChecker.SLOT_BOTTOM_BIT or
+                Stage1VetoChecker.SLOT_FOOTWEAR_BIT or
+                Stage1VetoChecker.SLOT_LAYER_BIT
+        } else if (request.ignoreLockedItemCooldown) {
             if (lockedTop != null) skipCooldownMask = skipCooldownMask or Stage1VetoChecker.SLOT_TOP_BIT
             if (lockedBottom != null) skipCooldownMask = skipCooldownMask or Stage1VetoChecker.SLOT_BOTTOM_BIT
             if (lockedFootwear != null) skipCooldownMask = skipCooldownMask or Stage1VetoChecker.SLOT_FOOTWEAR_BIT
@@ -227,6 +303,10 @@ class OutfitScoringEngine(
             diverse = request.diverse,
             skipCooldownMask = skipCooldownMask,
             startNs = startNs,
+            fullCloset = closetList,
+            excludeGarmentIds = excluded,
+            neuralScorer = neuralScorer,
+            enableWeakestPieceDiagnosis = true,
         )
 
         return LockItemResult(
@@ -248,6 +328,29 @@ class OutfitScoringEngine(
         context: ScoringContext,
         topK: Int = 10,
         excludeGarmentIds: Set<String> = emptySet(),
+        neuralScorer: NeuralCompatibilityScorer? = this.neuralScorer,
+    ): List<OutfitCandidate> = swapSlotCandidatesInternal(
+        outfit = outfit,
+        slotToSwap = slotToSwap,
+        closet = closet,
+        context = context,
+        topK = topK,
+        excludeGarmentIds = excludeGarmentIds,
+        skipCooldownMask = 0,
+        neuralScorer = neuralScorer,
+        enableWeakestPieceDiagnosis = false,
+    )
+
+    private fun swapSlotCandidatesInternal(
+        outfit: OutfitCandidate,
+        slotToSwap: GarmentSlot,
+        closet: Iterable<Garment>,
+        context: ScoringContext,
+        topK: Int,
+        excludeGarmentIds: Set<String>,
+        skipCooldownMask: Int,
+        neuralScorer: NeuralCompatibilityScorer?,
+        enableWeakestPieceDiagnosis: Boolean,
     ): List<OutfitCandidate> {
         val startNs = System.nanoTime()
         val rejectedId = when (slotToSwap) {
@@ -296,10 +399,34 @@ class OutfitScoringEngine(
             context = context,
             topK = topK,
             diverse = false,
-            skipCooldownMask = 0,
+            skipCooldownMask = skipCooldownMask,
             startNs = startNs,
+            fullCloset = emptyList(),
+            excludeGarmentIds = excludeGarmentIds,
+            neuralScorer = neuralScorer,
+            enableWeakestPieceDiagnosis = enableWeakestPieceDiagnosis,
         )
         return result.outfits
+    }
+
+    private class RawScoreAccumulator(initialCapacity: Int) {
+        var rules = DoubleArray(initialCapacity)
+        var personals = DoubleArray(initialCapacity)
+        var novelties = DoubleArray(initialCapacity)
+        var size = 0
+
+        fun add(rule: Double, personal: Double, novelty: Double) {
+            if (size == rules.size) {
+                val nextCap = maxOf(16, rules.size * 2)
+                rules = rules.copyOf(nextCap)
+                personals = personals.copyOf(nextCap)
+                novelties = novelties.copyOf(nextCap)
+            }
+            rules[size] = rule
+            personals[size] = personal
+            novelties[size] = novelty
+            size++
+        }
     }
 
     private fun evaluateGrid(
@@ -312,6 +439,10 @@ class OutfitScoringEngine(
         diverse: Boolean,
         skipCooldownMask: Int,
         startNs: Long,
+        fullCloset: List<Garment>,
+        excludeGarmentIds: Set<String>,
+        neuralScorer: NeuralCompatibilityScorer?,
+        enableWeakestPieceDiagnosis: Boolean,
     ): GenerationResult {
         val vetoCounts = IntArray(VetoReason.entries.size)
         if (tops.isEmpty() || bottoms.isEmpty() || footwears.isEmpty() || layerChoices.isEmpty()) {
@@ -327,6 +458,17 @@ class OutfitScoringEngine(
             )
         }
 
+        val activeNeuralScorer = if (
+            context.mode == ScoringMode.HYBRID_TASTE &&
+            neuralScorer != null &&
+            neuralScorer.isModelLoaded &&
+            neuralBatchLimit > 0
+        ) {
+            neuralScorer
+        } else {
+            null
+        }
+
         val faceModifiers = buildFaceModifierArray(context)
         val edgeIndex = PairEdgeIndex.build(context.pairEdges)
 
@@ -339,7 +481,9 @@ class OutfitScoringEngine(
         }
 
         val totalCandidates = tops.size * bottoms.size * footwears.size * layerChoices.size
-        val passed = ArrayList<OutfitCandidate>(minOf(totalCandidates, 1024))
+        val passedCap = minOf(totalCandidates, 1024)
+        val passed = ArrayList<OutfitCandidate>(passedCap)
+        val rawAcc = if (activeNeuralScorer != null) RawScoreAccumulator(passedCap) else null
 
         for (ti in tops.indices) {
             val top = tops[ti]
@@ -384,6 +528,7 @@ class OutfitScoringEngine(
                                     footwearDenseId = fd,
                                     layerDenseId = ld,
                                     neuralScore = null,
+                                    rawAccumulator = rawAcc,
                                 ),
                             )
                         }
@@ -392,13 +537,89 @@ class OutfitScoringEngine(
             }
         }
 
+        var diagnosisPreds: IdentityHashMap<OutfitCandidate, NeuralOutfitPrediction>? = null
+        if (activeNeuralScorer != null && rawAcc != null && passed.isNotEmpty()) {
+            // Sort indices descending by pre-neural score while keeping raw component alignment.
+            val indices = Array(passed.size) { it }
+            indices.sortWith { ia, ib -> passed[ib].score.compareTo(passed[ia].score) }
+
+            val sortedPassed = ArrayList<OutfitCandidate>(passed.size)
+            val sortedRules = DoubleArray(passed.size)
+            val sortedPersonals = DoubleArray(passed.size)
+            val sortedNovelties = DoubleArray(passed.size)
+            for (pos in indices.indices) {
+                val orig = indices[pos]
+                sortedPassed.add(passed[orig])
+                sortedRules[pos] = rawAcc.rules[orig]
+                sortedPersonals[pos] = rawAcc.personals[orig]
+                sortedNovelties[pos] = rawAcc.novelties[orig]
+            }
+
+            val batchCount = minOf(sortedPassed.size, neuralBatchLimit)
+            val tuples = List(batchCount) { idx ->
+                val c = sortedPassed[idx]
+                NeuralOutfitTuple(top = c.top, bottom = c.bottom, footwear = c.footwear, layer = c.layer)
+            }
+            val predictions = activeNeuralScorer.scoreOutfits(tuples, context.embeddingsByGarmentId)
+            val predCount = minOf(batchCount, predictions.size)
+            for (idx in 0 until predCount) {
+                val pred = predictions[idx] ?: continue
+                if (!pred.modelLoaded) continue
+                val clampedNeural = pred.neuralScore.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: continue
+                val blended = TasteGraphEngine.blendScores(
+                    ruleScore = sortedRules[idx],
+                    personalScore = sortedPersonals[idx],
+                    noveltyScore = sortedNovelties[idx],
+                    neuralScore = clampedNeural,
+                    totalLoggedWears = context.totalLoggedWears + context.preferenceFeedbackCount,
+                    mode = context.mode,
+                )
+                val updated = sortedPassed[idx].copy(
+                    score = roundDecimals(blended, 100.0),
+                    neuralScore = roundDecimals(clampedNeural, 100.0),
+                )
+                sortedPassed[idx] = updated
+                if (enableWeakestPieceDiagnosis && hasMismatchAboveThreshold(updated, pred.slotMismatchProbs)) {
+                    val map = diagnosisPreds ?: IdentityHashMap<OutfitCandidate, NeuralOutfitPrediction>()
+                        .also { diagnosisPreds = it }
+                    map[updated] = pred
+                }
+            }
+
+            passed.clear()
+            passed.addAll(sortedPassed)
+        }
+
         passed.sortWith { a, b -> b.score.compareTo(a.score) }
 
-        val finalList = when {
+        val selectedList = when {
             topK <= 0 -> emptyList()
             diverse -> DiversityReranker.selectDiverseTopK(passed, topK = topK)
             passed.size <= topK -> passed
             else -> passed.subList(0, topK).toList()
+        }
+
+        val preds = diagnosisPreds
+        val finalList = if (enableWeakestPieceDiagnosis && preds != null && selectedList.isNotEmpty()) {
+            selectedList.map { candidate ->
+                val pred = preds[candidate]
+                if (pred == null) {
+                    candidate
+                } else {
+                    val diagnosis = buildWeakestPieceDiagnosis(
+                        candidate = candidate,
+                        slotMismatchProbs = pred.slotMismatchProbs,
+                        fullCloset = fullCloset,
+                        context = context,
+                        excludeGarmentIds = excludeGarmentIds,
+                        skipCooldownMask = skipCooldownMask,
+                        neuralScorer = activeNeuralScorer,
+                    )
+                    if (diagnosis != null) candidate.copy(weakestPieceDiagnosis = diagnosis) else candidate
+                }
+            }
+        } else {
+            selectedList
         }
 
         val vetoMap = EnumMap<VetoReason, Int>(VetoReason::class.java)
@@ -435,6 +656,7 @@ class OutfitScoringEngine(
         footwearDenseId: Int,
         layerDenseId: Int,
         neuralScore: Double?,
+        rawAccumulator: RawScoreAccumulator? = null,
     ): OutfitCandidate {
         val cScore = Stage2RuleScorer.scoreColor(top, bottom, footwear, layer)
         val sScore = Stage2RuleScorer.scoreSilhouette(top, bottom, footwear, layer, context.lane)
@@ -473,12 +695,15 @@ class OutfitScoringEngine(
             beta = ucb1Beta,
         )
 
+        rawAccumulator?.add(rawRuleTotal, personalScore, noveltyScore)
+
+        val clampedNeural = neuralScore?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
         val blended = TasteGraphEngine.blendScores(
             ruleScore = rawRuleTotal,
             personalScore = personalScore,
             noveltyScore = noveltyScore,
-            neuralScore = neuralScore,
-            totalLoggedWears = context.totalLoggedWears,
+            neuralScore = clampedNeural,
+            totalLoggedWears = context.totalLoggedWears + context.preferenceFeedbackCount,
             mode = context.mode,
         )
 
@@ -495,7 +720,7 @@ class OutfitScoringEngine(
             faceScore = roundDecimals(faceScore, 10.0),
             personalScore = roundDecimals(personalScore, 100.0),
             noveltyBonus = roundDecimals(noveltyScore, 100.0),
-            neuralScore = neuralScore?.let { roundDecimals(it, 100.0) },
+            neuralScore = clampedNeural?.let { roundDecimals(it, 100.0) },
             untriedMatch = UntriedMatchMetadata(
                 isUntried = isUntried,
                 pairWearCount = topBottomWears,
@@ -504,6 +729,82 @@ class OutfitScoringEngine(
             ),
             weakestPieceDiagnosis = null,
         )
+    }
+
+    private fun hasMismatchAboveThreshold(
+        candidate: OutfitCandidate,
+        slotMismatchProbs: Map<GarmentSlot, Double>,
+    ): Boolean = findWeakestSlot(candidate, slotMismatchProbs) != null
+
+    private fun findWeakestSlot(
+        candidate: OutfitCandidate,
+        slotMismatchProbs: Map<GarmentSlot, Double>,
+    ): Pair<GarmentSlot, Double>? {
+        if (slotMismatchProbs.isEmpty()) return null
+        var bestSlot: GarmentSlot? = null
+        var bestProb = MISMATCH_PROBABILITY_THRESHOLD
+        val presentSlots = if (candidate.layer != null) {
+            listOf(GarmentSlot.FOOTWEAR, GarmentSlot.LAYER, GarmentSlot.TOP, GarmentSlot.BOTTOM)
+        } else {
+            listOf(GarmentSlot.FOOTWEAR, GarmentSlot.TOP, GarmentSlot.BOTTOM)
+        }
+        for (slot in presentSlots) {
+            val prob = slotMismatchProbs[slot] ?: continue
+            if (!prob.isFinite()) continue
+            if (prob > bestProb) {
+                bestProb = prob
+                bestSlot = slot
+            }
+        }
+        return if (bestSlot != null) bestSlot to bestProb else null
+    }
+
+    private fun buildWeakestPieceDiagnosis(
+        candidate: OutfitCandidate,
+        slotMismatchProbs: Map<GarmentSlot, Double>,
+        fullCloset: List<Garment>,
+        context: ScoringContext,
+        excludeGarmentIds: Set<String>,
+        skipCooldownMask: Int,
+        neuralScorer: NeuralCompatibilityScorer?,
+    ): WeakestPieceDiagnosis? {
+        val (weakestSlot, prob) = findWeakestSlot(candidate, slotMismatchProbs) ?: return null
+        val suggestedSwapIds = if (fullCloset.isEmpty()) {
+            emptyList()
+        } else {
+            val swapTopK = if (weakestSlot == GarmentSlot.LAYER) 3 else 2
+            swapSlotCandidatesInternal(
+                outfit = candidate,
+                slotToSwap = weakestSlot,
+                closet = fullCloset,
+                context = context,
+                topK = swapTopK,
+                excludeGarmentIds = excludeGarmentIds,
+                skipCooldownMask = skipCooldownMask,
+                neuralScorer = neuralScorer,
+                enableWeakestPieceDiagnosis = false,
+            ).mapNotNull { swapped ->
+                when (weakestSlot) {
+                    GarmentSlot.TOP -> swapped.top.id
+                    GarmentSlot.BOTTOM -> swapped.bottom.id
+                    GarmentSlot.FOOTWEAR -> swapped.footwear.id
+                    GarmentSlot.LAYER -> swapped.layer?.id
+                }
+            }.distinct().take(2)
+        }
+        return WeakestPieceDiagnosis(
+            slot = weakestSlot,
+            mismatchProbability = prob.coerceIn(0.0, 1.0),
+            message = diagnosisMessageForSlot(weakestSlot),
+            suggestedSwapIds = suggestedSwapIds,
+        )
+    }
+
+    private fun diagnosisMessageForSlot(slot: GarmentSlot): String = when (slot) {
+        GarmentSlot.FOOTWEAR -> "Strong base — swap these shoes?"
+        GarmentSlot.TOP -> "Strong base — swap this top?"
+        GarmentSlot.BOTTOM -> "Strong base — swap these bottoms?"
+        GarmentSlot.LAYER -> "Strong base — swap this layer?"
     }
 
     private fun buildFaceModifierArray(context: ScoringContext): DoubleArray {
@@ -520,6 +821,9 @@ class OutfitScoringEngine(
         round(value * scale) / scale
 
     companion object {
+        const val MISMATCH_PROBABILITY_THRESHOLD: Double = 0.65
+        const val DEFAULT_NEURAL_BATCH_LIMIT: Int = 1_000
+
         /** Default shared instance for convenient pure-Kotlin invocation without DI wiring. */
         val Default: OutfitScoringEngine = OutfitScoringEngine()
 
@@ -541,25 +845,50 @@ class OutfitScoringEngine(
             layer: Garment? = null,
             context: ScoringContext,
             neuralScore: Double? = null,
-        ): OutfitCandidate = Default.scoreOutfit(top, bottom, footwear, layer, context, neuralScore)
+            neuralPrediction: NeuralOutfitPrediction? = null,
+            neuralScorer: NeuralCompatibilityScorer? = null,
+            closetForDiagnosis: Iterable<Garment>? = null,
+        ): OutfitCandidate = Default.scoreOutfit(
+            top = top,
+            bottom = bottom,
+            footwear = footwear,
+            layer = layer,
+            context = context,
+            neuralScore = neuralScore,
+            neuralPrediction = neuralPrediction,
+            neuralScorer = neuralScorer,
+            closetForDiagnosis = closetForDiagnosis,
+        )
 
         fun scoreOutfit(
             items: List<Garment>,
             context: ScoringContext,
             neuralScore: Double? = null,
-        ): OutfitCandidate = Default.scoreOutfit(items, context, neuralScore)
+            neuralPrediction: NeuralOutfitPrediction? = null,
+            neuralScorer: NeuralCompatibilityScorer? = null,
+            closetForDiagnosis: Iterable<Garment>? = null,
+        ): OutfitCandidate = Default.scoreOutfit(
+            items = items,
+            context = context,
+            neuralScore = neuralScore,
+            neuralPrediction = neuralPrediction,
+            neuralScorer = neuralScorer,
+            closetForDiagnosis = closetForDiagnosis,
+        )
 
         fun generateOutfits(
             garments: Iterable<Garment>,
             context: ScoringContext,
             topK: Int = 15,
             diverse: Boolean = true,
-        ): GenerationResult = Default.generateOutfits(garments, context, topK, diverse)
+            neuralScorer: NeuralCompatibilityScorer? = null,
+        ): GenerationResult = Default.generateOutfits(garments, context, topK, diverse, neuralScorer)
 
         fun solveLockedItem(
             closet: Iterable<Garment>,
             request: LockItemRequest,
-        ): LockItemResult = Default.solveLockedItem(closet, request)
+            neuralScorer: NeuralCompatibilityScorer? = null,
+        ): LockItemResult = Default.solveLockedItem(closet, request, neuralScorer)
 
         fun swapSlotCandidates(
             outfit: OutfitCandidate,
@@ -568,7 +897,15 @@ class OutfitScoringEngine(
             context: ScoringContext,
             topK: Int = 10,
             excludeGarmentIds: Set<String> = emptySet(),
-        ): List<OutfitCandidate> =
-            Default.swapSlotCandidates(outfit, slotToSwap, closet, context, topK, excludeGarmentIds)
+            neuralScorer: NeuralCompatibilityScorer? = null,
+        ): List<OutfitCandidate> = Default.swapSlotCandidates(
+            outfit = outfit,
+            slotToSwap = slotToSwap,
+            closet = closet,
+            context = context,
+            topK = topK,
+            excludeGarmentIds = excludeGarmentIds,
+            neuralScorer = neuralScorer,
+        )
     }
 }

@@ -1,0 +1,263 @@
+package com.fitfolio.feature.packing
+
+import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.EdgeAiAdvisor
+import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.Garment
+import com.fitfolio.core.model.GarmentEmbedding
+import com.fitfolio.core.model.GarmentFit
+import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitLog
+import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.StylingTipResult
+import com.fitfolio.core.model.TripPack
+import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.model.WildcardContextRequest
+import com.fitfolio.core.model.WildcardContextResult
+import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.scoring.SetCoverPackingSolver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PackingViewModelAndScreenTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun solveSaveLoadAndDeleteTripPack() = runTest {
+        val repo = FakePackingRepository(seedPackingCloset())
+        val vm = PackingViewModel(
+            repository = repo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.UNAVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.edgeAiAvailable)
+
+        vm.updateTitle("Kyoto\r\nAutumn_" + "z".repeat(90))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.title.contains('\n'))
+        assertEquals(80, vm.uiState.value.title.length)
+        vm.updateTitle("Kyoto Autumn")
+        vm.updateDays(3)
+        vm.updateTargetTempC(18.0)
+        vm.updatePrecipProb(10.0)
+        vm.updateLaneCount(OccasionLane.COLLEGE, 2)
+        vm.updateLaneCount(OccasionLane.REGULAR, 1)
+        vm.updateLaneCount(OccasionLane.GYM, 1)
+        vm.generatePlan()
+        advanceUntilIdle()
+
+        val plan = vm.uiState.value.plan
+        assertNotNull(plan)
+        assertTrue(plan!!.garments.isNotEmpty())
+        assertTrue(plan.coveredOutfitsByLane[OccasionLane.GYM]?.isNotEmpty() == true)
+        assertTrue(plan.estimatedBagSlots > 0)
+
+        val firstId = plan.garments.first().id
+        vm.toggleGarmentChecked(firstId)
+        advanceUntilIdle()
+        assertTrue(firstId in vm.uiState.value.checkedGarmentIds)
+
+        vm.saveCurrentPlan()
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.savedPacks.size)
+        val saved = vm.uiState.value.savedPacks.single()
+        assertEquals("Kyoto Autumn", saved.title)
+        assertEquals(3, saved.days)
+
+        // Mutate state then reload saved pack
+        vm.updateTitle("Different Trip")
+        vm.loadSavedPack(saved)
+        advanceUntilIdle()
+        assertEquals("Kyoto Autumn", vm.uiState.value.title)
+        assertEquals(saved.id, vm.uiState.value.loadedPackId)
+        assertEquals(saved.garmentIds.toSet(), vm.uiState.value.plan!!.garments.map { it.id }.toSet())
+
+        vm.deleteSavedPack(saved.id)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.savedPacks.isEmpty())
+        assertNull(vm.uiState.value.loadedPackId)
+    }
+
+    @Test
+    fun edgeAiWildcardParserPopulatesInputsWhenAvailable() = runTest {
+        val repo = FakePackingRepository(seedPackingCloset())
+        val vm = PackingViewModel(
+            repository = repo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.AVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.edgeAiAvailable)
+        vm.updateWildcardPrompt("4 cold rainy days in London with 2 regular and 2 dates")
+        vm.parseWildcardOccasion()
+        advanceUntilIdle()
+
+        assertEquals(4, vm.uiState.value.days)
+        assertEquals(12.0, vm.uiState.value.targetTempC, 1e-6)
+        assertEquals(80.0, vm.uiState.value.precipProb, 1e-6)
+        assertEquals(2, vm.uiState.value.laneCounts[OccasionLane.REGULAR])
+        assertEquals(2, vm.uiState.value.laneCounts[OccasionLane.DATE])
+        assertNotNull(vm.uiState.value.plan)
+        // Rainy >50% must exclude rain-sensitive suede loafers
+        assertTrue(vm.uiState.value.plan!!.garments.none { it.id == "s_suede" })
+    }
+}
+
+internal class FakeEdgeAiAdvisor(
+    private val capability: EdgeAiCapability,
+) : EdgeAiAdvisor {
+    override suspend fun checkCapability(): EdgeAiCapability = capability
+
+    override suspend fun parseWildcardContext(request: WildcardContextRequest): WildcardContextResult =
+        WildcardContextResult(
+            lane = OccasionLane.REGULAR,
+            targetTempC = 12.0,
+            precipProb = 80.0,
+            requestedDays = 4,
+            laneCounts = mapOf(
+                OccasionLane.REGULAR to 2,
+                OccasionLane.DATE to 2,
+            ),
+            summary = "Parsed 4 rainy days at 12°C",
+            usedEdgeAi = true,
+        )
+
+    override suspend fun generateStylingTip(outfit: OutfitCandidate, context: ScoringContext): StylingTipResult? = null
+}
+
+internal class FakePackingRepository(initialGarments: List<Garment>) : WardrobeRepository {
+    private val garmentsFlow = MutableStateFlow(initialGarments)
+    private val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
+
+    override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
+    override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> = garmentsFlow
+    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
+    override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
+    override suspend fun getGarmentById(id: String, nowEpochMs: Long): Garment? = garmentsFlow.value.firstOrNull { it.id == id }
+    override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {}
+    override suspend fun deleteGarment(id: String) {}
+    override suspend fun updateStockCount(id: String, stockCount: Int) {}
+    override suspend fun getGarmentEmbedding(id: String): GarmentEmbedding? = null
+    override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = emptyList()
+    override suspend fun saveEmbedding(embedding: GarmentEmbedding) {}
+    override suspend fun markDidLaundry() {}
+    override suspend fun markCleanNow(garmentId: String) {}
+    override suspend fun expireFinishedCooldowns(nowEpochMs: Long) {}
+    override fun observePairEdges(): Flow<List<PairEdge>> = MutableStateFlow(emptyList())
+    override suspend fun getAllPairEdges(): List<PairEdge> = emptyList()
+    override suspend fun getPairEdge(itemId1: String, itemId2: String): PairEdge? = null
+    override fun observeRecentLogs(limit: Int): Flow<List<OutfitLog>> = emptyFlow()
+    override fun observeTotalWoreCount(): Flow<Int> = MutableStateFlow(0)
+    override suspend fun getTotalWoreCount(): Int = 0
+    override suspend fun recordWoreThis(topId: String, bottomId: String, footwearId: String, layerId: String?, lane: OccasionLane, tempC: Double?, ruleScore: Double?, neuralScore: Double?, personalScore: Double?, nowEpochMs: Long) {}
+    override suspend fun recordSwapOnePiece(topId: String, bottomId: String, footwearId: String, layerId: String?, swappedSlot: GarmentSlot, lane: OccasionLane, tempC: Double?, ruleScore: Double?, neuralScore: Double?, personalScore: Double?, keptPairBonus: Double, nowEpochMs: Long) {}
+    override suspend fun recordNeverPair(itemId1: String, itemId2: String, topId: String?, bottomId: String?, footwearId: String?, layerId: String?, lane: OccasionLane?, tempC: Double?, ruleScore: Double?, neuralScore: Double?, personalScore: Double?, nowEpochMs: Long) {}
+    override fun observeColorProfiles(): Flow<List<UserColorProfile>> = MutableStateFlow(emptyList())
+    override suspend fun getColorProfiles(): List<UserColorProfile> = emptyList()
+    override suspend fun upsertColorProfiles(profiles: List<UserColorProfile>) {}
+    override fun observeWeather(): Flow<WeatherContext?> = MutableStateFlow(null)
+    override suspend fun getWeather(): WeatherContext? = null
+    override suspend fun saveWeather(weather: WeatherContext) {}
+    override fun observeTripPacks(): Flow<List<TripPack>> = tripPacksFlow
+    override suspend fun getTripPack(id: String): TripPack? = tripPacksFlow.value.firstOrNull { it.id == id }
+    override suspend fun saveTripPack(tripPack: TripPack) {
+        tripPacksFlow.value = tripPacksFlow.value.filterNot { it.id == tripPack.id } + tripPack
+    }
+    override suspend fun deleteTripPack(id: String) {
+        tripPacksFlow.value = tripPacksFlow.value.filterNot { it.id == id }
+    }
+}
+
+internal fun seedPackingCloset(): List<Garment> = listOf(
+    packingGarment("t_blk", "Black Crew Tee", GarmentSlot.TOP, ColorBucket.BLACK, formality = 2),
+    packingGarment("t_nvy", "Navy Oxford", GarmentSlot.TOP, ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN),
+    packingGarment("b_bge", "Beige Trousers", GarmentSlot.BOTTOM, ColorBucket.BEIGE_KHAKI, formality = 3, fabric = FabricClass.CHINO_TWILL),
+    packingGarment("b_dn", "Dark Jeans", GarmentSlot.BOTTOM, ColorBucket.DARK_DENIM, formality = 3, fabric = FabricClass.DENIM),
+    packingGarment("s_wht", "White Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.WHITE, formality = 3, isBridge = true),
+    packingGarment("s_suede", "Suede Loafer", GarmentSlot.FOOTWEAR, ColorBucket.BROWN_TAN, formality = 4, fabric = FabricClass.LEATHER_SUEDE, rainSensitive = true),
+    packingGarment("l_olv", "Olive Shacket", GarmentSlot.LAYER, ColorBucket.OLIVE, formality = 3, warmth = WarmthTier.MID),
+    packingGarment("t_gym", "Gym Tee", GarmentSlot.TOP, ColorBucket.CHARCOAL, formality = 1, fabric = FabricClass.POLY_ATHLETIC, occasions = setOf(OccasionLane.GYM)),
+    packingGarment("b_gym", "Gym Shorts", GarmentSlot.BOTTOM, ColorBucket.BLACK, formality = 1, fabric = FabricClass.POLY_ATHLETIC, occasions = setOf(OccasionLane.GYM)),
+    packingGarment("s_gym", "Running Shoe", GarmentSlot.FOOTWEAR, ColorBucket.WHITE, formality = 1, fabric = FabricClass.POLY_ATHLETIC, occasions = setOf(OccasionLane.GYM)),
+)
+
+private fun packingGarment(
+    id: String,
+    name: String,
+    slot: GarmentSlot,
+    color: ColorBucket,
+    formality: Int = 3,
+    fabric: FabricClass = FabricClass.COTTON_KNIT,
+    warmth: WarmthTier = WarmthTier.LIGHT,
+    occasions: Set<OccasionLane> = setOf(
+        OccasionLane.COLLEGE,
+        OccasionLane.REGULAR,
+        OccasionLane.DATE,
+        OccasionLane.OUTING,
+    ),
+    isBridge: Boolean = false,
+    rainSensitive: Boolean = false,
+): Garment = Garment(
+    id = id,
+    name = name,
+    slot = slot,
+    subCategory = name,
+    primaryColor = color,
+    lightnessTier = color.defaultLightness,
+    formality = formality,
+    fit = GarmentFit.REGULAR,
+    pattern = GarmentPattern.SOLID,
+    fabric = fabric,
+    warmth = warmth,
+    occasions = occasions,
+    isVersatileBridge = isBridge,
+    rainSensitive = rainSensitive,
+)

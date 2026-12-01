@@ -78,7 +78,7 @@ data class Garment(
 }
 
 /**
- * Separate 512-dim float16 vision embedding payload so [Garment] keeps clean value semantics
+ * Separate 768-dim float16 vision embedding payload so [Garment] keeps clean value semantics
  * and stays lightweight on the combinatorial scoring hot path.
  */
 data class GarmentEmbedding(

@@ -7,10 +7,29 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.fitfolio.core.ml.ingestion.MlModelAvailability
+import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.model.CategoryDefaults
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.GarmentFit
+import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.feature.wardrobe.add.AddGarmentScreen
+import com.fitfolio.feature.wardrobe.add.AddGarmentStage
+import com.fitfolio.feature.wardrobe.add.AddGarmentUiState
+import com.fitfolio.feature.wardrobe.add.CaptureIngestionMode
+import com.fitfolio.feature.wardrobe.add.DraftGarmentReview
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreScreen
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreViewModel
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailScreen
@@ -19,6 +38,8 @@ import com.fitfolio.feature.wardrobe.grid.WardrobeGridScreen
 import com.fitfolio.feature.wardrobe.grid.WardrobeGridViewModel
 import com.fitfolio.feature.wardrobe.lock.LockItemBuilderScreen
 import com.fitfolio.feature.wardrobe.lock.LockItemBuilderViewModel
+import com.fitfolio.feature.wardrobe.settings.SettingsScreen
+import com.fitfolio.feature.wardrobe.settings.SettingsUiState
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +60,7 @@ class Wardrobe1DScreensTest {
     fun gridScreenRenders() {
         val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
         val vm = WardrobeGridViewModel(repository = repo, clockMs = { 1_000_000L })
+        var scanClicked = false
 
         composeRule.setContent {
             val state by vm.uiState.collectAsState()
@@ -55,6 +77,7 @@ class Wardrobe1DScreensTest {
                     onDidLaundry = vm::markDidLaundry,
                     onCleanNow = vm::markCleanNow,
                     onDismissStatus = vm::dismissStatusMessage,
+                    onOpenStoreScanner = { scanClicked = true },
                 )
             }
         }
@@ -66,6 +89,8 @@ class Wardrobe1DScreensTest {
         composeRule.onNodeWithText("3x").assertIsDisplayed()
         composeRule.onNodeWithText("Did Laundry (1)").assertIsDisplayed()
         composeRule.onAllNodesWithText("Clean Now").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("Scan").performClick()
+        assertTrue(scanClicked)
     }
 
     @Test
@@ -226,5 +251,267 @@ class Wardrobe1DScreensTest {
             composeRule.onAllNodesWithText("Replace current wardrobe?").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Replace & Restore").assertIsDisplayed()
+    }
+
+    @Test
+    fun addGarmentPhase2CaptureAndReviewElementsRender() {
+        var selectedMode: CaptureIngestionMode? = null
+        var downloadRequested = false
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = AddGarmentStage.CAPTURE_OR_PICK,
+                        modelsStatus = MlModelsStatus(visionReady = false, outfitSplitterReady = false),
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                    onSelectCaptureMode = { selectedMode = it },
+                    onDownloadModelsOnWifi = { downloadRequested = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Single Item").assertIsDisplayed()
+        composeRule.onNodeWithText("Outfit Split (1-4)").performClick()
+        assertTrue(selectedMode == CaptureIngestionMode.OUTFIT_PHOTO)
+        composeRule.onNodeWithText("Download Models").performClick()
+        assertTrue(downloadRequested)
+    }
+
+    @Test
+    fun addGarmentReviewAutoTaggedBadgeAndCustomSubcategoryRender() {
+        val preset = CategoryDefaults.findBySubCategory("Oversized/Boxy Tee")!!
+        val draft = DraftGarmentReview(
+            garmentId = "g_auto",
+            imageCutoutPath = "",
+            detectedPrimaryColor = ColorBucket.BLACK,
+            detectedLightnessTier = LightnessTier.DARK,
+            top3ColorCandidates = listOf(ColorBucket.BLACK, ColorBucket.CHARCOAL, ColorBucket.NAVY),
+            selectedPrimaryColor = ColorBucket.BLACK,
+            selectedSecondaryColor = null,
+            selectedLightnessTier = LightnessTier.DARK,
+            selectedPreset = preset,
+            availablePresets = CategoryDefaults.all,
+            selectedSlot = GarmentSlot.TOP,
+            name = "Black Oversized/Boxy Tee",
+            hasCustomName = false,
+            stockCount = 1,
+            selectedFit = GarmentFit.RELAXED_OVERSIZED,
+            selectedPattern = GarmentPattern.SOLID,
+            selectedWarmth = WarmthTier.LIGHT,
+            selectedFabric = FabricClass.COTTON_KNIT,
+            selectedFormality = 2,
+            selectedOccasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+            isVersatileBridge = false,
+            rainSensitive = false,
+            customSubCategory = preset.subCategory,
+            autoTagged = true,
+            modelStatus = MlModelAvailability.READY_AUTO_TAGGED,
+            subcategoryConfidence = 0.91f,
+            detectedRegionHint = GarmentSlot.TOP,
+        )
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = AddGarmentStage.REVIEW,
+                        reviewQueue = listOf(draft),
+                        currentReviewIndex = 0,
+                        showMoreAttributes = true,
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Auto-tagged via FashionSigLIP").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Region: Top").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Custom Subcategory").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Fabric").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreenRendersPhase3Entries() {
+        var faceClicked = false
+        var packClicked = false
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                SettingsScreen(
+                    uiState = SettingsUiState(
+                        modelsStatus = MlModelsStatus(lumenCutoutEnabled = false, edgeAiEnabled = true),
+                        edgeAiCapability = EdgeAiCapability.AVAILABLE,
+                        autoScanColorCount = 20,
+                        manualOverrideColorCount = 2,
+                        savedTripPackCount = 1,
+                    ),
+                    onBackClick = {},
+                    onOpenFaceScan = { faceClicked = true },
+                    onOpenColorCalibration = {},
+                    onOpenTripPacking = { packClicked = true },
+                    onToggleLumenCutout = {},
+                    onToggleEdgeAi = {},
+                    onDownloadLumenCutout = {},
+                    onDownloadCoreVision = {},
+                    onDownloadFaceLandmarker = {},
+                    onCancelDownloads = {},
+                    onDeleteModels = {},
+                    onDismissStatus = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Phase 3 Tools & Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Face Re-scan").performClick()
+        assertTrue(faceClicked)
+        composeRule.onNodeWithText("Open Trip Packing").performClick()
+        assertTrue(packClicked)
+        composeRule.onNodeWithText("Lumen Cutout High-Res").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Edge-AI (AICore)").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun addGarmentLowConfidenceEdgeAiFallbackButtonRenders() {
+        var fallbackClicked = false
+
+        val lowConfDraft = DraftGarmentReview(
+            garmentId = "g_low_ui",
+            imageCutoutPath = "",
+            detectedPrimaryColor = ColorBucket.NAVY,
+            detectedLightnessTier = LightnessTier.DARK,
+            top3ColorCandidates = listOf(ColorBucket.NAVY, ColorBucket.BLACK, ColorBucket.CHARCOAL),
+            selectedPrimaryColor = ColorBucket.NAVY,
+            selectedSecondaryColor = null,
+            selectedLightnessTier = LightnessTier.DARK,
+            selectedPreset = CategoryDefaults.findBySubCategory("Solid Crewneck Tee")!!,
+            availablePresets = CategoryDefaults.all,
+            selectedSlot = GarmentSlot.TOP,
+            name = "Navy Tee",
+            hasCustomName = false,
+            stockCount = 1,
+            selectedFit = GarmentFit.REGULAR,
+            selectedPattern = GarmentPattern.SOLID,
+            selectedWarmth = WarmthTier.LIGHT,
+            selectedFabric = FabricClass.COTTON_KNIT,
+            selectedFormality = 2,
+            selectedOccasions = setOf(OccasionLane.REGULAR),
+            isVersatileBridge = false,
+            rainSensitive = false,
+            autoTagged = true,
+            subcategoryConfidence = 0.04f,
+        )
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = AddGarmentStage.REVIEW,
+                        reviewQueue = listOf(lowConfDraft),
+                        currentReviewIndex = 0,
+                        edgeAiAvailable = true,
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                    onRequestEdgeAiTagFallback = { fallbackClicked = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Low Confidence — Ask Edge-AI to Tag").performScrollTo().performClick()
+        assertTrue(fallbackClicked)
+    }
+
+    @Test
+    fun gridSettingsIconOpensSettings() {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { 1_000_000L })
+        var settingsClicked = false
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                WardrobeGridScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenGarmentDetail = {},
+                    onOpenLockBuilder = {},
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectLaneFilter = vm::selectLaneFilter,
+                    onToggleLaundryOnly = vm::toggleLaundryOnly,
+                    onClearFilters = vm::clearFilters,
+                    onDidLaundry = vm::markDidLaundry,
+                    onCleanNow = vm::markCleanNow,
+                    onDismissStatus = vm::dismissStatusMessage,
+                    onOpenSettings = { settingsClicked = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Settings").performClick()
+        assertTrue(settingsClicked)
     }
 }

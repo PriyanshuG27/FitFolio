@@ -16,9 +16,25 @@ object TasteGraphEngine {
     const val FIVE_DAYS_MS: Long = 5L * 24L * 60L * 60L * 1000L
     const val WORE_AFFINITY_DELTA: Double = 0.25
     const val SWAP_AFFINITY_DELTA: Double = -0.35
+    const val SWAP_BETTER_AFFINITY_DELTA: Double = 0.45
+    const val SWAP_BETTER_KEPT_BONUS: Double = 0.15
+    const val SWAP_CONFIRMED_REJECT_DELTA: Double = -0.25
+    const val SWAP_ORIGINAL_RESTORE_DELTA: Double = 0.70
+    const val SWAP_REJECTED_CANDIDATE_DELTA: Double = -0.35
     const val UNTRIED_RULE_FLOOR: Double = 75.0
     const val DEFAULT_UCB1_ALPHA: Double = 25.0
     const val DEFAULT_UCB1_BETA: Double = 40.0
+    const val MAX_NEURAL_WEIGHT: Double = 0.30
+
+    /**
+     * Converts rated edge count in the pairwise taste graph into a smooth cold-start ramp signal
+     * so swap ratings ("Looks Better" / "Original Better") immediately personalize recommendations
+     * even before 10 wears are logged.
+     */
+    fun estimatePreferenceFeedbackCount(edges: List<PairEdge>): Int {
+        val ratedEdges = edges.count { kotlin.math.abs(it.affinityScore) > 1e-6 || it.pairWearCount > 0 }
+        return (ratedEdges * 3).coerceAtMost(30)
+    }
 
     /**
      * Computes `S_personal` in `[0.0, 100.0]` from the average `affinityScore` across all
@@ -110,7 +126,8 @@ object TasteGraphEngine {
             return ruleScore
         }
         val t = ((totalLoggedWears - 10).coerceIn(0, 20)) / 20.0
-        return if (neuralScore == null) {
+        val clampedNeural = neuralScore?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+        return if (clampedNeural == null) {
             val wRules = 0.85 * (1.0 - t) + 0.65 * t
             val wPersonal = 0.35 * t
             val wNovelty = 0.15 * (1.0 - t)
@@ -118,10 +135,10 @@ object TasteGraphEngine {
                 .coerceIn(0.0, 100.0)
         } else {
             val wRules = 0.60 * (1.0 - t) + 0.35 * t
-            val wNeural = 0.30
+            val wNeural = MAX_NEURAL_WEIGHT
             val wPersonal = 0.35 * t
             val wNovelty = 0.10 * (1.0 - t)
-            (wRules * ruleScore + wNeural * neuralScore + wPersonal * personalScore + wNovelty * noveltyScore)
+            (wRules * ruleScore + wNeural * clampedNeural + wPersonal * personalScore + wNovelty * noveltyScore)
                 .coerceIn(0.0, 100.0)
         }
     }
@@ -281,6 +298,139 @@ object TasteGraphEngine {
             }
         }
         return map.values.toList()
+    }
+
+    /**
+     * Applies user comparison rating after swapping a piece (`Looks Better` vs `Original Better`):
+     * - [preferSwapped] == `true`: boosts all swapped outfit pairs (`+0.45` new slot, `+0.15` kept)
+     *   and reinforces rejection on the replaced slot's pairings (`-0.25`).
+     * - [preferSwapped] == `false`: restores the original slot's pairings (`+0.70`, recovering initial
+     *   `-0.35` penalty plus `+0.35` net bonus) and downweights the tried replacement pairs (`-0.35`).
+     */
+    fun recordSwapPreference(
+        edges: List<PairEdge>,
+        originalOutfit: OutfitCandidate,
+        swappedOutfit: OutfitCandidate,
+        swappedSlot: GarmentSlot,
+        preferSwapped: Boolean,
+        nowEpochMs: Long,
+    ): List<PairEdge> = recordSwapPreference(
+        edges = edges,
+        originalTopId = originalOutfit.top.id,
+        originalBottomId = originalOutfit.bottom.id,
+        originalFootwearId = originalOutfit.footwear.id,
+        originalLayerId = originalOutfit.layer?.id,
+        swappedTopId = swappedOutfit.top.id,
+        swappedBottomId = swappedOutfit.bottom.id,
+        swappedFootwearId = swappedOutfit.footwear.id,
+        swappedLayerId = swappedOutfit.layer?.id,
+        swappedSlot = swappedSlot,
+        preferSwapped = preferSwapped,
+        nowEpochMs = nowEpochMs,
+    )
+
+    fun recordSwapPreference(
+        edges: List<PairEdge>,
+        originalTopId: String,
+        originalBottomId: String,
+        originalFootwearId: String,
+        originalLayerId: String? = null,
+        swappedTopId: String,
+        swappedBottomId: String,
+        swappedFootwearId: String,
+        swappedLayerId: String? = null,
+        swappedSlot: GarmentSlot,
+        preferSwapped: Boolean,
+        nowEpochMs: Long,
+    ): List<PairEdge> {
+        val origIds = listOfNotNull(originalTopId, originalBottomId, originalFootwearId, originalLayerId).distinct()
+        val swapIds = listOfNotNull(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId).distinct()
+        val origSlotId = slotItemId(originalTopId, originalBottomId, originalFootwearId, originalLayerId, swappedSlot)
+        val swapSlotId = slotItemId(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId, swappedSlot)
+
+        val deltaByKey = LinkedHashMap<Pair<String, String>, Double>()
+        if (preferSwapped) {
+            for (i in swapIds.indices) {
+                for (j in i + 1 until swapIds.size) {
+                    val a = swapIds[i]
+                    val b = swapIds[j]
+                    val delta = if (a == swapSlotId || b == swapSlotId) {
+                        SWAP_BETTER_AFFINITY_DELTA
+                    } else {
+                        SWAP_BETTER_KEPT_BONUS
+                    }
+                    val key = PairEdge.canonicalKey(a, b)
+                    deltaByKey[key] = (deltaByKey[key] ?: 0.0) + delta
+                }
+            }
+            if (origSlotId != null && origSlotId != swapSlotId) {
+                for (i in origIds.indices) {
+                    for (j in i + 1 until origIds.size) {
+                        val a = origIds[i]
+                        val b = origIds[j]
+                        if (a == origSlotId || b == origSlotId) {
+                            val key = PairEdge.canonicalKey(a, b)
+                            deltaByKey[key] = (deltaByKey[key] ?: 0.0) + SWAP_CONFIRMED_REJECT_DELTA
+                        }
+                    }
+                }
+            }
+        } else {
+            if (origSlotId != null) {
+                for (i in origIds.indices) {
+                    for (j in i + 1 until origIds.size) {
+                        val a = origIds[i]
+                        val b = origIds[j]
+                        if (a == origSlotId || b == origSlotId) {
+                            val key = PairEdge.canonicalKey(a, b)
+                            deltaByKey[key] = (deltaByKey[key] ?: 0.0) + SWAP_ORIGINAL_RESTORE_DELTA
+                        }
+                    }
+                }
+            }
+            if (swapSlotId != null && swapSlotId != origSlotId) {
+                for (i in swapIds.indices) {
+                    for (j in i + 1 until swapIds.size) {
+                        val a = swapIds[i]
+                        val b = swapIds[j]
+                        if (a == swapSlotId || b == swapSlotId) {
+                            val key = PairEdge.canonicalKey(a, b)
+                            deltaByKey[key] = (deltaByKey[key] ?: 0.0) + SWAP_REJECTED_CANDIDATE_DELTA
+                        }
+                    }
+                }
+            }
+        }
+
+        val map = edges.toCanonicalMutableMap()
+        for ((key, delta) in deltaByKey) {
+            if (delta == 0.0) continue
+            val existing = map[key]
+            val nextAffinity = ((existing?.affinityScore ?: 0.0) + delta)
+                .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
+            map[key] = PairEdge(
+                itemAId = key.first,
+                itemBId = key.second,
+                affinityScore = nextAffinity,
+                pairWearCount = existing?.pairWearCount ?: 0,
+                vetoed = existing?.vetoed ?: false,
+                updatedAtEpochMs = nowEpochMs,
+            )
+        }
+        return map.values.toList()
+    }
+
+    private fun slotItemId(
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String?,
+        slot: GarmentSlot,
+    ): String? = when (slot) {
+        GarmentSlot.TOP -> topId
+        GarmentSlot.BOTTOM -> bottomId
+        GarmentSlot.FOOTWEAR -> footwearId
+        GarmentSlot.LAYER -> layerId
     }
 
     /**

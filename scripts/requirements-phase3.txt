@@ -1,0 +1,9 @@
+# Phase 3 PC ML Asset Builder Dependencies (Python 3.13+)
+# Required for deterministic synthetic training & pure-Python TFLite Schema v3 FlatBuffers export:
+torch>=2.6.0
+numpy>=2.0.0
+flatbuffers>=24.0.0
+
+# Optional for offline SHIFT15M / Polyvore image embedding extraction:
+pillow>=11.0.0
+open-clip-torch>=2.29.0

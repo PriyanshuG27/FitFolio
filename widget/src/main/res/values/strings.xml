@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fitfolio_widget_name">FitFolio Today\'s Outfit</string>
+    <string name="fitfolio_widget_description">Shows today\'s weather-filtered outfit with 1-tap Shuffle and Wore It logging.</string>
+</resources>

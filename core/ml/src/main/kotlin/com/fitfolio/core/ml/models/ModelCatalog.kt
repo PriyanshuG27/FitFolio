@@ -1,0 +1,139 @@
+package com.fitfolio.core.ml.models
+
+import java.util.Locale
+
+enum class ModelKind {
+    FASHION_SIGLIP_Q4F16,
+    FASHION_SIGLIP_INT8,
+    SEGFORMER_B0_CLOTHES,
+    LUMEN_CUTOUT,
+    FACE_LANDMARKER,
+}
+
+data class ModelVariantChecksum(
+    val expectedSizeBytes: Long,
+    val sha256Hex: String,
+) {
+    init {
+        require(expectedSizeBytes > 0L) { "expectedSizeBytes must be > 0" }
+        require(SHA256_REGEX.matches(sha256Hex)) { "Invalid SHA-256 hex: $sha256Hex" }
+    }
+
+    fun sha256Bytes(): ByteArray = decodeHex(sha256Hex)
+
+    companion object {
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+
+        fun decodeHex(hex: String): ByteArray {
+            val clean = hex.trim().lowercase(Locale.ROOT)
+            require(SHA256_REGEX.matches(clean)) { "Invalid SHA-256 hex: $hex" }
+            return ByteArray(32) { idx ->
+                clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            }
+        }
+    }
+}
+
+data class ModelSpec(
+    val kind: ModelKind,
+    val displayName: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val primaryChecksum: ModelVariantChecksum,
+    val acceptedPreStagedVariants: List<ModelVariantChecksum> = emptyList(),
+    val isChecksumVerified: Boolean = true,
+) {
+    val allAcceptedChecksums: List<ModelVariantChecksum> =
+        listOf(primaryChecksum) + acceptedPreStagedVariants
+}
+
+/**
+ * Pinned Hugging Face model artifacts and verified SHA-256 checksums for Phase 2 & Phase 3.
+ */
+object ModelCatalog {
+    const val MAX_MODEL_DOWNLOAD_BYTES = 120L * 1024L * 1024L
+
+    const val MARQO_REVISION = "c56244cc94f92419e8369fa71efdaf403b124ce8"
+    const val XENOVA_SEGFORMER_REVISION = "a2489ea8e7ec1ee912190546bad31a4906ccca76"
+    const val LUMEN_CUTOUT_REVISION = "857cd3bd0918c17abf4690d265dc36f51cf01931"
+    const val FACE_LANDMARKER_REVISION = "cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1"
+
+    val FASHION_SIGLIP_Q4F16 = ModelSpec(
+        kind = ModelKind.FASHION_SIGLIP_Q4F16,
+        displayName = "Marqo FashionSigLIP Vision (Q4F16)",
+        fileName = "vision_model_q4f16.onnx",
+        downloadUrl = "https://huggingface.co/Marqo/marqo-fashionSigLIP/resolve/$MARQO_REVISION/onnx/vision_model_q4f16.onnx",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 53_686_874L,
+            sha256Hex = "988c55937d35228f860bcc90742940ec3efe8d00054518249f6c82b66e1b4a7c",
+        ),
+    )
+
+    val FASHION_SIGLIP_INT8 = ModelSpec(
+        kind = ModelKind.FASHION_SIGLIP_INT8,
+        displayName = "Marqo FashionSigLIP Vision (INT8)",
+        fileName = "vision_model_int8.onnx",
+        downloadUrl = "https://huggingface.co/Marqo/marqo-fashionSigLIP/resolve/$MARQO_REVISION/onnx/vision_model_int8.onnx",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 93_973_410L,
+            sha256Hex = "dae6e934667af50590c3d0ca69c7b14edc71f4df1b4f670e5ba6bc623495b691",
+        ),
+    )
+
+    val SEGFORMER_B0_CLOTHES = ModelSpec(
+        kind = ModelKind.SEGFORMER_B0_CLOTHES,
+        displayName = "SegFormer B0 Clothes Splitter (INT8)",
+        fileName = "segformer_b0_clothes_int8.onnx",
+        downloadUrl = "https://huggingface.co/Xenova/segformer_b0_clothes/resolve/$XENOVA_SEGFORMER_REVISION/onnx/model_quantized.onnx",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 4_384_537L,
+            sha256Hex = "4f9d3e4fcf3e0b677ee0cf9810ebccdc7f478f9c69a60d38267bad598799ef73",
+        ),
+        acceptedPreStagedVariants = listOf(
+            ModelVariantChecksum(
+                expectedSizeBytes = 4_133_711L,
+                sha256Hex = "90a0f0cc5896dea3f9217cbed784933153dc6aed5f1585de57b27f9352012fb0",
+            ),
+        ),
+    )
+
+    val LUMEN_CUTOUT = ModelSpec(
+        kind = ModelKind.LUMEN_CUTOUT,
+        displayName = "Lumen Cutout High-Res (INT8 LiteRT)",
+        fileName = "lumen_cutout_1024_int8.tflite",
+        downloadUrl = "https://huggingface.co/subhashhhhhh/lumen-cutout/resolve/$LUMEN_CUTOUT_REVISION/lumen_cutout_1024_int8.tflite",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 63_641_984L,
+            sha256Hex = "fd14395fb39086a7299767108c3395248c90f913e5bca9f091c80ebf286b6eb3",
+        ),
+    )
+
+    val FACE_LANDMARKER = ModelSpec(
+        kind = ModelKind.FACE_LANDMARKER,
+        displayName = "MediaPipe Face Landmarker (478-pt)",
+        fileName = "face_landmarker.task",
+        downloadUrl = "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/resolve/$FACE_LANDMARKER_REVISION/face_landmarker.task",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 3_758_596L,
+            sha256Hex = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+        ),
+    )
+
+    private val byKind: Map<ModelKind, ModelSpec> = mapOf(
+        ModelKind.FASHION_SIGLIP_Q4F16 to FASHION_SIGLIP_Q4F16,
+        ModelKind.FASHION_SIGLIP_INT8 to FASHION_SIGLIP_INT8,
+        ModelKind.SEGFORMER_B0_CLOTHES to SEGFORMER_B0_CLOTHES,
+        ModelKind.LUMEN_CUTOUT to LUMEN_CUTOUT,
+        ModelKind.FACE_LANDMARKER to FACE_LANDMARKER,
+    )
+
+    fun specFor(kind: ModelKind): ModelSpec = byKind.getValue(kind)
+
+    fun isAllowedHuggingFaceHost(host: String): Boolean {
+        val normalized = host.trim().lowercase(Locale.ROOT)
+        return normalized == "huggingface.co" ||
+            normalized == "hf.co" ||
+            normalized.endsWith(".huggingface.co") ||
+            normalized.endsWith(".hf.co")
+    }
+}

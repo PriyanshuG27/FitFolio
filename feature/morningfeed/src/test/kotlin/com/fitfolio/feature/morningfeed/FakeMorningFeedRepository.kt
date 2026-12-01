@@ -171,6 +171,43 @@ internal class FakeMorningFeedRepository(
         )
     }
 
+    var swapPreferenceCalls: Int = 0
+
+    override suspend fun recordSwapPreference(
+        originalTopId: String,
+        originalBottomId: String,
+        originalFootwearId: String,
+        originalLayerId: String?,
+        swappedTopId: String,
+        swappedBottomId: String,
+        swappedFootwearId: String,
+        swappedLayerId: String?,
+        swappedSlot: GarmentSlot,
+        preferSwapped: Boolean,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        swapPreferenceCalls += 1
+        pairEdgesFlow.value = TasteGraphEngine.recordSwapPreference(
+            edges = pairEdgesFlow.value,
+            originalTopId = originalTopId,
+            originalBottomId = originalBottomId,
+            originalFootwearId = originalFootwearId,
+            originalLayerId = originalLayerId,
+            swappedTopId = swappedTopId,
+            swappedBottomId = swappedBottomId,
+            swappedFootwearId = swappedFootwearId,
+            swappedLayerId = swappedLayerId,
+            swappedSlot = swappedSlot,
+            preferSwapped = preferSwapped,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
     override suspend fun recordNeverPair(
         itemId1: String,
         itemId2: String,

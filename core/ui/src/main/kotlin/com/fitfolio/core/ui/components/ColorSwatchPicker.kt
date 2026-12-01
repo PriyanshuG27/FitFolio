@@ -1,5 +1,6 @@
 package com.fitfolio.core.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,12 +22,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -41,10 +42,13 @@ import androidx.compose.ui.unit.dp
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorGroup
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
 
 /**
- * Crisp perceptual swatch dot with hairline border so white/cream/black remain distinct
- * against `#F7F7F5` and `#141414` surfaces.
+ * Crisp perceptual swatch dot with hairline stone border so white/cream/black remain distinct
+ * against warm alabaster and espresso surfaces.
  */
 @Composable
 fun ColorDot(
@@ -62,7 +66,7 @@ fun ColorDot(
 }
 
 /**
- * 1-tap swatch chip representing one bucket in the 20-Color Fashion Vocabulary.
+ * 1-tap swatch capsule representing one bucket in the 20-Color Fashion Vocabulary.
  */
 @Composable
 fun ColorSwatchChip(
@@ -71,31 +75,48 @@ fun ColorSwatchChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FilterChip(
-        selected = selected,
+    Surface(
         onClick = onClick,
-        modifier = modifier,
-        leadingIcon = {
-            ColorDot(colorBucket = colorBucket, size = 16.dp)
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            FitFolioThemeTokens.semantic.studioCard
         },
-        trailingIcon = if (selected) {
-            {
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .pressableScale(pressedScale = 0.95f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            ColorDot(colorBucket = colorBucket, size = 15.dp)
+            Text(
+                text = colorBucket.displayName(),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+            )
+            if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(14.dp),
                 )
             }
-        } else {
-            null
-        },
-        label = {
-            Text(
-                text = colorBucket.displayName(),
-                maxLines = 1,
-            )
-        },
-    )
+        }
+    }
 }
 
 /**
@@ -177,6 +198,7 @@ fun FullColorPaletteBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
             modifier = Modifier
@@ -191,16 +213,24 @@ fun FullColorPaletteBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "20-COLOR VOCABULARY",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = FitFolioThemeTokens.semantic.bronzeAccent,
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
                 if (allowClear && selectedColor != null) {
                     OutlinedButton(
                         onClick = {
                             onSelectColor(null)
                             onDismiss()
                         },
+                        shape = CircleShape,
                     ) {
                         Text("Clear")
                     }

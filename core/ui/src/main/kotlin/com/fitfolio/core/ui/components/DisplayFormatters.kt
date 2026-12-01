@@ -6,6 +6,9 @@ import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.SkinDepth
+import com.fitfolio.core.model.Undertone
+import com.fitfolio.core.model.ValueContrast
 import com.fitfolio.core.model.WarmthTier
 
 fun ColorBucket.displayName(): String = when (this) {
@@ -75,4 +78,22 @@ fun FabricClass.displayName(): String = when (this) {
     FabricClass.CANVAS -> "Canvas"
     FabricClass.WOOL -> "Wool"
     FabricClass.LEATHER_DRESS -> "Dress Leather"
+}
+
+fun SkinDepth.displayName(): String = when (this) {
+    SkinDepth.LIGHT -> "Light"
+    SkinDepth.MEDIUM -> "Medium"
+    SkinDepth.DEEP -> "Deep"
+}
+
+fun Undertone.displayName(): String = when (this) {
+    Undertone.WARM -> "Warm"
+    Undertone.COOL -> "Cool"
+    Undertone.NEUTRAL -> "Neutral"
+}
+
+fun ValueContrast.displayName(): String = when (this) {
+    ValueContrast.LOW -> "Low Contrast"
+    ValueContrast.MEDIUM -> "Medium Contrast"
+    ValueContrast.HIGH -> "High Contrast"
 }

@@ -19,6 +19,9 @@ interface UserColorProfileDao {
     @Query("SELECT * FROM user_color_profile WHERE color_bucket = :bucket LIMIT 1")
     suspend fun getByColor(bucket: ColorBucket): UserColorProfileEntity?
 
+    @Query("SELECT * FROM user_color_profile WHERE source = :source")
+    suspend fun getBySource(source: ColorProfileSource): List<UserColorProfileEntity>
+
     @Upsert
     suspend fun upsert(entity: UserColorProfileEntity)
 
@@ -27,4 +30,10 @@ interface UserColorProfileDao {
 
     @Query("DELETE FROM user_color_profile WHERE source = :source")
     suspend fun deleteBySource(source: ColorProfileSource)
+
+    @Query("DELETE FROM user_color_profile WHERE color_bucket = :bucket")
+    suspend fun deleteByBucket(bucket: ColorBucket)
+
+    @Query("DELETE FROM user_color_profile")
+    suspend fun deleteAll()
 }

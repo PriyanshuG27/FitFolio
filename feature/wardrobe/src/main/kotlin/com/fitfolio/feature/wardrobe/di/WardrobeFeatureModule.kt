@@ -24,6 +24,7 @@ interface GarmentIngestionGateway {
     fun createCameraCaptureTarget(): CameraTempFileHelper.CameraCaptureTarget
     fun deleteTempFile(file: File?)
     suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>>
+    suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> = emptyList()
     suspend fun discardCutout(imageCutoutPath: String)
 }
 
@@ -42,6 +43,9 @@ class HiltGarmentIngestionGateway(
 
     override suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>> =
         processor.processBatch(sourceUris)
+
+    override suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> =
+        processor.processOutfitPhoto(sourceUri)
 
     override suspend fun discardCutout(imageCutoutPath: String) {
         processor.discardCutout(imageCutoutPath)

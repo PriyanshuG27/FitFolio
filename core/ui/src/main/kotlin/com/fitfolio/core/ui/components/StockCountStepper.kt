@@ -1,15 +1,17 @@
 package com.fitfolio.core.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -19,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
 
 /**
  * Stepper for multi-pack staple stock count (e.g., 4x identical black crewneck tees),
@@ -34,15 +38,13 @@ fun StockCountStepper(
     wearLimit: Int = 1,
 ) {
     val clamped = stockCount.coerceIn(min, max)
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    val semantic = FitFolioThemeTokens.semantic
+    AtelierStudioCard(
+        modifier = modifier,
+        containerColor = semantic.studioCard,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -70,32 +72,53 @@ fun StockCountStepper(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilledTonalIconButton(
+                Surface(
                     onClick = { onStockCountChange((clamped - 1).coerceIn(min, max)) },
                     enabled = clamped > min,
-                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = semantic.cutoutStage,
+                    border = BorderStroke(1.dp, semantic.cutoutBorder),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .pressableScale(enabled = clamped > min, pressedScale = 0.9f),
                 ) {
-                    Text(
-                        text = "-",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "-",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (clamped > min) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        )
+                    }
                 }
                 Text(
                     text = "${clamped}x",
                     style = MaterialTheme.typography.titleMedium,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(min = 34.dp),
+                    modifier = Modifier.widthIn(min = 36.dp),
                 )
-                FilledTonalIconButton(
+                Surface(
                     onClick = { onStockCountChange((clamped + 1).coerceIn(min, max)) },
                     enabled = clamped < max,
-                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .pressableScale(enabled = clamped < max, pressedScale = 0.9f),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Increase stock count",
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Increase stock count",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

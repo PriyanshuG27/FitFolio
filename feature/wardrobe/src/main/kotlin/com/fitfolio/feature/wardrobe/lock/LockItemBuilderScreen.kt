@@ -1,5 +1,6 @@
 package com.fitfolio.feature.wardrobe.lock
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,29 +13,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -43,6 +32,12 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.ui.R as CoreUiR
+import com.fitfolio.core.ui.components.AtelierEmptyState
+import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierPillChip
+import com.fitfolio.core.ui.components.AtelierStudioCard
+import com.fitfolio.core.ui.components.AtelierTopHeader
+import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
@@ -51,6 +46,10 @@ import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.StaggeredEntrance
 import java.util.Locale
 
 @Composable
@@ -85,10 +84,14 @@ fun LockItemBuilderRoute(
         onDismissNeverPair = viewModel::dismissNeverPairDialog,
         onConfirmNeverPair = viewModel::confirmNeverPair,
         onDismissBanner = viewModel::dismissBanner,
+        onRefreshLiveWeather = viewModel::refreshLiveWeather,
+        onSelectPresetCity = viewModel::selectPresetCity,
+        onCitySearchQueryChange = viewModel::updateCitySearchQuery,
+        onSelectSearchedCity = viewModel::selectSearchedCity,
+        onRateSwap = viewModel::rateSwap,
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LockItemBuilderScreen(
     uiState: LockItemBuilderUiState,
@@ -108,25 +111,26 @@ fun LockItemBuilderScreen(
     onConfirmNeverPair: (OutfitCandidate, String, String) -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    onRefreshLiveWeather: (() -> Unit)? = null,
+    onSelectPresetCity: ((String) -> Unit)? = null,
+    onCitySearchQueryChange: ((String) -> Unit)? = null,
+    onSelectSearchedCity: ((Int) -> Unit)? = null,
+    onRateSwap: ((OutfitCandidate, Boolean) -> Unit)? = null,
 ) {
+    val semantic = FitFolioThemeTokens.semantic
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("Lock-One-Item Builder") },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_back),
-                            contentDescription = "Back",
-                        )
-                    }
-                },
+            AtelierTopHeader(
+                eyebrow = "ANCHOR STYLING",
+                title = "Lock-One-Item Builder",
+                onBackClick = onBackClick,
                 actions = {
                     WeatherPill(
                         weather = uiState.weather,
                         onClick = onOpenWeatherSheet,
-                        modifier = Modifier.padding(end = 12.dp),
                     )
                 },
             )
@@ -140,7 +144,7 @@ fun LockItemBuilderScreen(
                         .padding(innerPadding),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator()
+                    AtelierPulseIndicator()
                 }
             }
 
@@ -168,53 +172,20 @@ fun LockItemBuilderScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    if (uiState.feedbackBanner != null) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = uiState.feedbackBanner,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = onDismissBanner,
-                                    modifier = Modifier.size(24.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Dismiss",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    AtelierNoticeBanner(
+                        text = uiState.feedbackBanner,
+                        onDismiss = onDismissBanner,
+                    )
 
-                    ElevatedCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
+                    AtelierStudioCard(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = semantic.studioCard,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        contentPadding = PaddingValues(12.dp),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -222,13 +193,17 @@ fun LockItemBuilderScreen(
                                 imageCutoutPath = locked.imageCutoutPath,
                                 contentDescription = locked.name,
                                 slotFallback = locked.slot,
-                                modifier = Modifier.size(64.dp),
+                                cornerRadius = 14.dp,
+                                modifier = Modifier.size(66.dp),
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
                                 Text(
                                     text = "Locked ${locked.slot.displayName()}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    style = FitFolioEditorialText.eyebrow,
+                                    color = semantic.bronzeAccent,
                                 )
                                 Text(
                                     text = locked.name,
@@ -236,11 +211,19 @@ fun LockItemBuilderScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = "${locked.primaryColor.displayName()} • ${locked.fit.displayName()} • F${locked.formality}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ColorDot(colorBucket = locked.primaryColor, size = 11.dp)
+                                    Text(
+                                        text = "${locked.primaryColor.displayName()} • ${locked.fit.displayName()} • F${locked.formality}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -248,13 +231,13 @@ fun LockItemBuilderScreen(
                     OccasionLaneSelector(
                         selectedLane = uiState.selectedLane,
                         onSelectLane = onSelectLane,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -267,58 +250,57 @@ fun LockItemBuilderScreen(
                             )
                         }
                         if (uiState.lockedInLaundry) {
-                            FilterChip(
+                            AtelierPillChip(
+                                label = "Include in laundry",
                                 selected = uiState.ignoreLockedCooldown,
                                 onClick = onToggleIgnoreCooldown,
-                                label = { Text("Include in laundry") },
                             )
                         }
                     }
 
                     if (uiState.outfits.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(28.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = "No matching completions for ${uiState.selectedLane.displayName}",
-                                style = MaterialTheme.typography.titleMedium,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = uiState.emptyReason
+                            AtelierEmptyState(
+                                eyebrow = uiState.selectedLane.displayName,
+                                title = "No matching completions for ${uiState.selectedLane.displayName}",
+                                body = uiState.emptyReason
                                     ?: "Try switching the occasion lane or adding matching pieces in Closet.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                                primaryLabel = "Back to Closet",
+                                onPrimaryClick = onBackClick,
+                                iconRes = CoreUiR.drawable.ic_fitfolio_layers,
                             )
                         }
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(
+                            itemsIndexed(
                                 items = uiState.outfits,
-                                key = { "${it.top.id}_${it.bottom.id}_${it.footwear.id}_${it.layer?.id.orEmpty()}" },
-                            ) { outfit ->
-                                OutfitCandidateCard(
-                                    outfit = outfit,
-                                    isFeedbackBusy = uiState.isSubmittingFeedback,
-                                    onWoreThis = { onWoreThis(outfit) },
-                                    onSwapOnePiece = { slot -> onOpenSwapSheet(outfit, slot) },
-                                    onNeverPair = { onOpenNeverPair(outfit) },
-                                    onGarmentClick = { garment ->
-                                        if (garment.id != locked.id) {
-                                            onOpenGarmentDetail(garment.id)
-                                        }
-                                    },
-                                )
+                                key = { _, it -> "${it.top.id}_${it.bottom.id}_${it.footwear.id}_${it.layer?.id.orEmpty()}" },
+                            ) { index, outfit ->
+                                val outfitKey = "${outfit.top.id}_${outfit.bottom.id}_${outfit.footwear.id}_${outfit.layer?.id.orEmpty()}"
+                                StaggeredEntrance(key = outfitKey, index = index) {
+                                    OutfitCandidateCard(
+                                        outfit = outfit,
+                                        isFeedbackBusy = uiState.isSubmittingFeedback,
+                                        onWoreThis = { onWoreThis(outfit) },
+                                        onSwapOnePiece = { slot -> onOpenSwapSheet(outfit, slot) },
+                                        onNeverPair = { onOpenNeverPair(outfit) },
+                                        onGarmentClick = { garment ->
+                                            if (garment.id != locked.id) {
+                                                onOpenGarmentDetail(garment.id)
+                                            }
+                                        },
+                                        laneHint = uiState.selectedLane,
+                                        swapComparison = uiState.swapComparisonsByOutfitKey[outfitKey],
+                                        onRateSwap = onRateSwap?.let { rate -> { better -> rate(outfit, better) } },
+                                    )
+                                }
                             }
                         }
                     }
@@ -332,6 +314,17 @@ fun LockItemBuilderScreen(
             currentWeather = uiState.weather,
             onApplyWeather = onApplyWeather,
             onDismiss = onDismissWeatherSheet,
+            cityName = uiState.weatherLocationName,
+            presetCities = uiState.presetCities,
+            citySearchQuery = uiState.citySearchQuery,
+            citySearchResults = uiState.citySearchResults,
+            isRefreshingWeather = uiState.isRefreshingWeather,
+            isSearchingCity = uiState.isSearchingCity,
+            weatherStatusMessage = uiState.weatherStatusMessage,
+            onRefreshLiveWeather = onRefreshLiveWeather,
+            onSelectPresetCity = onSelectPresetCity,
+            onCitySearchQueryChange = onCitySearchQueryChange,
+            onSelectSearchedCity = onSelectSearchedCity,
         )
     }
 

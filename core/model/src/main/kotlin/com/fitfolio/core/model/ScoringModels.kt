@@ -12,9 +12,12 @@ data class ScoringContext(
     val pairEdges: List<PairEdge> = emptyList(),
     val totalLoggedWears: Int = 0,
     val mode: ScoringMode = ScoringMode.HYBRID_TASTE,
+    val embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
+    val preferenceFeedbackCount: Int = 0,
 ) {
     init {
         require(totalLoggedWears >= 0) { "totalLoggedWears must be >= 0, got $totalLoggedWears" }
+        require(preferenceFeedbackCount >= 0) { "preferenceFeedbackCount must be >= 0, got $preferenceFeedbackCount" }
     }
 
     companion object {
@@ -28,6 +31,8 @@ data class ScoringContext(
             pairEdges: List<PairEdge> = emptyList(),
             totalLoggedWears: Int = 0,
             mode: ScoringMode = ScoringMode.HYBRID_TASTE,
+            embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
+            preferenceFeedbackCount: Int = 0,
         ): ScoringContext = ScoringContext(
             lane = lane,
             weather = weather,
@@ -37,6 +42,8 @@ data class ScoringContext(
             pairEdges = pairEdges,
             totalLoggedWears = totalLoggedWears,
             mode = mode,
+            embeddingsByGarmentId = embeddingsByGarmentId,
+            preferenceFeedbackCount = preferenceFeedbackCount,
         )
     }
 }
@@ -52,13 +59,21 @@ data class UntriedMatchMetadata(
 )
 
 /**
- * Phase 3 mismatch diagnosis metadata hook (nullable until Stage 3 VICTOR head runs).
+ * Phase 3 mismatch diagnosis metadata produced when Stage 3 VICTOR[MTL] MID head flags
+ * an outlier slot (`p_i > 0.65`), optionally carrying top-2 instant swap garment IDs.
  */
 data class WeakestPieceDiagnosis(
     val slot: GarmentSlot,
     val mismatchProbability: Double,
     val message: String,
-)
+    val suggestedSwapIds: List<String> = emptyList(),
+) {
+    init {
+        require(mismatchProbability in 0.0..1.0) {
+            "mismatchProbability must be in [0.0, 1.0], got $mismatchProbability"
+        }
+    }
+}
 
 /**
  * Evaluated outfit candidate with full component breakdown.
@@ -127,6 +142,7 @@ data class LockItemRequest(
     val diverse: Boolean = true,
     val excludeGarmentIds: Set<String> = emptySet(),
     val ignoreLockedItemCooldown: Boolean = false,
+    val ignoreAllCooldowns: Boolean = false,
 ) {
     init {
         require(lockedGarments.isNotEmpty()) { "At least 1 garment must be locked" }

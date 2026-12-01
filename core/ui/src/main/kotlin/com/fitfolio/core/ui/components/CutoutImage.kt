@@ -8,12 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -45,8 +45,8 @@ fun resolveSafeCutoutFile(cutoutsDir: File, imageCutoutPath: String): File? {
 }
 
 /**
- * Neutral-stage garment cutout viewer that validates paths strictly inside `filesDir/cutouts/`
- * before delegating to Coil 3.
+ * Warm neutral-studio garment cutout pedestal that validates paths strictly inside
+ * `filesDir/cutouts/` before delegating to Coil 3.
  */
 @Composable
 fun CutoutImage(
@@ -54,8 +54,9 @@ fun CutoutImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     slotFallback: GarmentSlot = GarmentSlot.TOP,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 18.dp,
     contentScale: ContentScale = ContentScale.Fit,
+    showFrame: Boolean = true,
 ) {
     val context = LocalContext.current
     val cutoutsDir = rememberCutoutsDirCompat()
@@ -64,12 +65,26 @@ fun CutoutImage(
     }
     val shape = RoundedCornerShape(cornerRadius)
     val semantic = FitFolioThemeTokens.semantic
+    val studioGradient = remember(semantic.studioCard, semantic.cutoutStage) {
+        Brush.verticalGradient(
+            colors = listOf(
+                semantic.studioCard.copy(alpha = 0.72f),
+                semantic.cutoutStage,
+            ),
+        )
+    }
+
+    val containerModifier = if (showFrame) {
+        modifier
+            .clip(shape)
+            .background(studioGradient)
+            .border(1.dp, semantic.cutoutBorder, shape)
+    } else {
+        modifier.clip(shape)
+    }
 
     Box(
-        modifier = modifier
-            .clip(shape)
-            .background(semantic.cutoutStage)
-            .border(1.dp, semantic.cutoutBorder, shape),
+        modifier = containerModifier,
         contentAlignment = Alignment.Center,
     ) {
         if (safeFile != null) {
@@ -85,7 +100,7 @@ fun CutoutImage(
                 contentScale = contentScale,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(6.dp),
+                    .padding(if (showFrame) 8.dp else 4.dp),
             )
         } else {
             val fallbackIcon = when (slotFallback) {
@@ -97,8 +112,8 @@ fun CutoutImage(
             Icon(
                 painter = painterResource(fallbackIcon),
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(32.dp),
+                tint = semantic.bronzeAccent.copy(alpha = 0.65f),
+                modifier = Modifier.size(30.dp),
             )
         }
     }

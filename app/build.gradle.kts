@@ -1,3 +1,4 @@
+import com.android.build.api.variant.HasHostTests
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -57,6 +58,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -74,14 +78,31 @@ kotlin {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        val sqliteVersion = libs.versions.sqlite.get()
+        (variant as? HasHostTests)?.hostTests?.values?.forEach { hostTest ->
+            hostTest.runtimeConfiguration.resolutionStrategy.dependencySubstitution {
+                substitute(module("androidx.sqlite:sqlite-bundled"))
+                    .using(module("androidx.sqlite:sqlite-bundled-jvm:$sqliteVersion"))
+            }
+        }
+    }
+}
+
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:scoring"))
     implementation(project(":core:database"))
     implementation(project(":core:ml"))
+    implementation(project(":core:weather"))
     implementation(project(":core:ui"))
     implementation(project(":feature:wardrobe"))
     implementation(project(":feature:morningfeed"))
+    implementation(project(":feature:scanner"))
+    implementation(project(":feature:onboarding"))
+    implementation(project(":feature:packing"))
+    implementation(project(":widget"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -102,9 +123,17 @@ dependencies {
 
     implementation(libs.hilt.android)
     implementation(libs.hilt.lifecycle.viewmodel.compose)
+    implementation(libs.work.ktx)
+    implementation(libs.hilt.work)
     ksp(libs.hilt.compiler)
+    ksp(libs.androidx.hilt.compiler)
 
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(libs.work.testing)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

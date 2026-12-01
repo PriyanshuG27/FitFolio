@@ -1,12 +1,15 @@
 package com.fitfolio.core.database.util
 
+import kotlin.math.sqrt
+
 /**
  * Pure-Kotlin IEEE-754 binary16 (float16, little-endian) encoder/decoder for
- * 512-dimensional `Marqo-FashionSigLIP` embeddings stored as 1024-byte Room BLOBs.
+ * 768-dimensional `Marqo-FashionSigLIP` embeddings stored as 1536-byte Room BLOBs,
+ * plus L2 normalization and cosine similarity utilities.
  * Works across all API levels (minSdk 24+) and JVM host tests without `android.util.Half`.
  */
 object Float16Codec {
-    const val EMBEDDING_DIMENSIONS = 512
+    const val EMBEDDING_DIMENSIONS = 768
     const val EMBEDDING_BYTE_SIZE = EMBEDDING_DIMENSIONS * 2
 
     fun encodeEmbedding(vector: FloatArray): ByteArray {
@@ -21,6 +24,54 @@ object Float16Codec {
             "Expected $EMBEDDING_BYTE_SIZE-byte float16 embedding, got ${bytes.size}"
         }
         return decode(bytes)
+    }
+
+    /**
+     * Returns an L2-normalized copy of [vector] using double-precision accumulation.
+     * Returns an all-zero array of the same length when [vector] has zero L2 norm.
+     */
+    fun l2Normalize(vector: FloatArray): FloatArray {
+        if (vector.isEmpty()) return FloatArray(0)
+        var sumSq = 0.0
+        for (value in vector) {
+            require(value.isFinite()) { "Cannot L2-normalize non-finite embedding value: $value" }
+            val d = value.toDouble()
+            sumSq += d * d
+        }
+        if (sumSq <= 0.0) {
+            return FloatArray(vector.size)
+        }
+        val invNorm = 1.0 / sqrt(sumSq)
+        return FloatArray(vector.size) { index ->
+            (vector[index].toDouble() * invNorm).toFloat()
+        }
+    }
+
+    /**
+     * Computes cosine similarity in `[-1f, 1f]` between equal-length vectors [a] and [b].
+     * Returns `0f` when vectors are empty or either has zero L2 norm.
+     */
+    fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
+        require(a.size == b.size) {
+            "Vectors must have equal length for cosine similarity (${a.size} != ${b.size})"
+        }
+        if (a.isEmpty()) return 0f
+        var dot = 0.0
+        var normASq = 0.0
+        var normBSq = 0.0
+        for (i in a.indices) {
+            val av = a[i].toDouble()
+            val bv = b[i].toDouble()
+            require(av.isFinite() && bv.isFinite()) {
+                "Non-finite value at index $i during cosine similarity"
+            }
+            dot += av * bv
+            normASq += av * av
+            normBSq += bv * bv
+        }
+        if (normASq <= 0.0 || normBSq <= 0.0) return 0f
+        val similarity = dot / (sqrt(normASq) * sqrt(normBSq))
+        return similarity.coerceIn(-1.0, 1.0).toFloat()
     }
 
     fun encode(values: FloatArray): ByteArray {

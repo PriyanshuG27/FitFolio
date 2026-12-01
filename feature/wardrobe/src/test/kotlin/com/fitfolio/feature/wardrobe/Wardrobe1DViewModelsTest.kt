@@ -3,17 +3,39 @@ package com.fitfolio.feature.wardrobe
 import android.net.Uri
 import com.fitfolio.core.database.backup.BackupSecurityException
 import com.fitfolio.core.database.backup.BackupValidationException
+import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.ml.models.ModelDownloadState
+import com.fitfolio.core.ml.models.ModelKind
+import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.EdgeAiAdvisor
+import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.StylingTipResult
+import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.model.WildcardContextRequest
+import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.weather.WeatherLocation
+import com.fitfolio.core.weather.WeatherRepository
+import com.fitfolio.core.weather.WeatherSyncResult
+import com.fitfolio.core.weather.WeatherSyncSource
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreViewModel
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailViewModel
 import com.fitfolio.feature.wardrobe.grid.WardrobeGridViewModel
 import com.fitfolio.feature.wardrobe.lock.LockItemBuilderViewModel
+import com.fitfolio.feature.wardrobe.settings.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -33,7 +55,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -224,5 +248,170 @@ class Wardrobe1DViewModelsTest {
         val ioMsg = vm.uiState.value.errorMessage!!
         assertFalse(ioMsg.contains("/storage"))
         assertFalse(ioMsg.contains("secret_path"))
+    }
+
+    @Test
+    fun lockBuilderLiveWeatherSyncAndCitySelection() = runTest {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val fakeWeather = FakeWardrobeWeatherRepository(repo)
+        val vm = LockItemBuilderViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            weatherRepository = fakeWeather,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        vm.loadLockedGarment("t_blk")
+        advanceUntilIdle()
+
+        assertEquals(WeatherLocation.DEFAULT.displayLabel, vm.uiState.value.weatherLocationName)
+        assertTrue(vm.uiState.value.presetCities.contains("Seoul"))
+        assertEquals(22.0, vm.uiState.value.weather.tempC, 1e-6)
+
+        fakeWeather.nextTempC = 11.0
+        vm.selectPresetCity("Seoul")
+        advanceUntilIdle()
+        assertEquals("Seoul", fakeWeather.selectedLocation.value.name)
+        assertEquals(11.0, vm.uiState.value.weather.tempC, 1e-6)
+        assertTrue(vm.uiState.value.weatherStatusMessage?.contains("Seoul") == true)
+
+        val london = WeatherLocation("London", 51.5074, -0.1278, "United Kingdom", "England")
+        fakeWeather.searchResults = listOf(london)
+        vm.updateCitySearchQuery("Lon")
+        advanceUntilIdle()
+        assertEquals(listOf("London, England, United Kingdom"), vm.uiState.value.citySearchResults)
+
+        fakeWeather.nextTempC = 16.0
+        vm.selectSearchedCity(0)
+        advanceUntilIdle()
+        assertEquals("London", fakeWeather.selectedLocation.value.name)
+        assertEquals(16.0, vm.uiState.value.weather.tempC, 1e-6)
+
+        fakeWeather.simulateOffline = true
+        vm.refreshLiveWeather()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.weatherStatusMessage?.contains("Offline") == true)
+    }
+
+    @Test
+    fun settingsViewModelTogglesLumenCutoutAndEdgeAi() = runTest {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        repo.colorProfilesFlow.value = listOf(
+            UserColorProfile(ColorBucket.BLACK, 1.0, com.fitfolio.core.model.ColorProfileSource.USER_OVERRIDE),
+        )
+        val manager = object : ModelManager {
+            private var lumenEnabled = false
+            private var edgeEnabled = true
+            private val _status = MutableStateFlow(MlModelsStatus())
+            override val status: StateFlow<MlModelsStatus> = _status.asStateFlow()
+
+            override fun refreshStatus() {}
+            override fun getActiveVisionModelKind(): ModelKind = ModelKind.FASHION_SIGLIP_Q4F16
+            override fun setActiveVisionModelKind(kind: ModelKind) {}
+            override fun isLumenCutoutEnabled(): Boolean = lumenEnabled
+            override fun setLumenCutoutEnabled(enabled: Boolean) {
+                lumenEnabled = enabled
+                _status.value = _status.value.copy(lumenCutoutEnabled = enabled)
+            }
+            override fun isEdgeAiEnabled(): Boolean = edgeEnabled
+            override fun setEdgeAiEnabled(enabled: Boolean) {
+                edgeEnabled = enabled
+                _status.value = _status.value.copy(edgeAiEnabled = enabled)
+            }
+            override fun isModelPresentOnDisk(kind: ModelKind): Boolean = false
+            override fun resolveVerifiedModelFile(kind: ModelKind, verifyChecksum: Boolean): File? = null
+            override fun enqueueWifiModelDownload(includeOutfitSplitter: Boolean, visionKind: ModelKind): UUID = UUID.randomUUID()
+            override fun enqueueOptionalModelDownload(kinds: Set<ModelKind>): UUID {
+                _status.value = _status.value.copy(downloadState = ModelDownloadState.QUEUED_WIFI)
+                return UUID.randomUUID()
+            }
+            override fun cancelDownloads() {}
+            override fun deleteDownloadedModels() {
+                _status.value = _status.value.copy(lumenCutoutReady = false, faceLandmarkerReady = false)
+            }
+        }
+        val advisor = object : EdgeAiAdvisor {
+            override suspend fun checkCapability(): EdgeAiCapability =
+                if (manager.isEdgeAiEnabled()) EdgeAiCapability.AVAILABLE else EdgeAiCapability.DISABLED_BY_USER
+            override suspend fun parseWildcardContext(request: WildcardContextRequest): WildcardContextResult =
+                WildcardContextResult(lane = request.fallbackLane)
+            override suspend fun generateStylingTip(outfit: OutfitCandidate, context: ScoringContext): StylingTipResult? = null
+        }
+
+        val vm = SettingsViewModel(repo, manager, advisor)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(1, vm.uiState.value.manualOverrideColorCount)
+        assertEquals(EdgeAiCapability.AVAILABLE, vm.uiState.value.edgeAiCapability)
+
+        vm.toggleLumenCutout(true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.modelsStatus.lumenCutoutEnabled)
+
+        vm.toggleEdgeAi(false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.modelsStatus.edgeAiEnabled)
+        assertEquals(EdgeAiCapability.DISABLED_BY_USER, vm.uiState.value.edgeAiCapability)
+
+        vm.downloadLumenCutoutOnWifi()
+        advanceUntilIdle()
+        assertEquals(ModelDownloadState.QUEUED_WIFI, vm.uiState.value.modelsStatus.downloadState)
+    }
+
+    private class FakeWardrobeWeatherRepository(
+        private val repo: FakeWardrobe1DRepository,
+    ) : WeatherRepository {
+        private val _selectedLocation = MutableStateFlow(WeatherLocation.DEFAULT)
+        override val selectedLocation: StateFlow<WeatherLocation> = _selectedLocation.asStateFlow()
+
+        var nextTempC = 22.0
+        var simulateOffline = false
+        var searchResults: List<WeatherLocation> = emptyList()
+
+        override fun observeWeather(): Flow<WeatherContext?> = repo.observeWeather()
+        override fun presetCities(): List<WeatherLocation> = WeatherLocation.CURATED_PRESETS
+        override fun isCacheStale(weather: WeatherContext?, nowEpochMs: Long): Boolean = true
+
+        override suspend fun syncIfStale(forceRefresh: Boolean): WeatherSyncResult {
+            val loc = _selectedLocation.value
+            if (simulateOffline) {
+                val cached = repo.getWeather() ?: WeatherContext(fetchedAtEpochMs = 0L)
+                return WeatherSyncResult(
+                    weather = cached,
+                    location = loc,
+                    source = WeatherSyncSource.OFFLINE_CACHE_FALLBACK,
+                    isStale = true,
+                    errorMessage = "Offline; using cached weather.",
+                )
+            }
+            val fresh = WeatherContext(
+                tempC = nextTempC,
+                apparentTempC = nextTempC,
+                precipProb = 10.0,
+                humidity = 50.0,
+                fetchedAtEpochMs = 1_000_000L,
+            )
+            repo.saveWeather(fresh)
+            return WeatherSyncResult(
+                weather = fresh,
+                location = loc,
+                source = WeatherSyncSource.NETWORK_REFRESHED,
+                isStale = false,
+            )
+        }
+
+        override suspend fun selectLocationAndRefresh(location: WeatherLocation): WeatherSyncResult {
+            _selectedLocation.value = location
+            return syncIfStale(forceRefresh = true)
+        }
+
+        override suspend fun searchCities(query: String): Result<List<WeatherLocation>> =
+            if (simulateOffline) {
+                Result.failure(IllegalStateException("Offline; cannot search cities."))
+            } else {
+                Result.success(searchResults)
+            }
     }
 }

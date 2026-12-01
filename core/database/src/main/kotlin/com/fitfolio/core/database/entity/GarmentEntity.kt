@@ -154,7 +154,7 @@ private fun ByteArray?.contentEqualsNullable(other: ByteArray?): Boolean = when 
 }
 
 /**
- * Lightweight projection omitting the 1 KB `embedding_fp16` BLOB for hot-path daily scoring.
+ * Lightweight projection omitting the 1.5 KB `embedding_fp16` BLOB for hot-path daily scoring.
  */
 data class GarmentRow(
     @ColumnInfo(name = "id") val id: String,
@@ -185,7 +185,7 @@ data class GarmentRow(
 )
 
 /**
- * Projection fetching only garment IDs and cached 512-dim float16 embeddings.
+ * Projection fetching only garment IDs and cached 768-dim float16 embeddings (1536 bytes).
  */
 data class GarmentEmbeddingRow(
     @ColumnInfo(name = "id") val id: String,

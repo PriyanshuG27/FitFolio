@@ -3,5 +3,6 @@
     <string name="app_name">FitFolio</string>
     <string name="nav_morning_feed">Today</string>
     <string name="nav_wardrobe">Closet</string>
+    <string name="nav_scanner">Buy Check</string>
     <string name="nav_backup">Backup</string>
 </resources>

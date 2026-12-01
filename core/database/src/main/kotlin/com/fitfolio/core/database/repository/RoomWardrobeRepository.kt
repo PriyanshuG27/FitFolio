@@ -10,6 +10,8 @@ import com.fitfolio.core.database.mapper.toDomain
 import com.fitfolio.core.database.mapper.toEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
@@ -332,6 +334,130 @@ class RoomWardrobeRepository(
         }
     }
 
+    override suspend fun recordSwapPreference(
+        originalTopId: String,
+        originalBottomId: String,
+        originalFootwearId: String,
+        originalLayerId: String?,
+        swappedTopId: String,
+        swappedBottomId: String,
+        swappedFootwearId: String,
+        swappedLayerId: String?,
+        swappedSlot: GarmentSlot,
+        preferSwapped: Boolean,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        val origIds = collectDistinctOutfitIds(originalTopId, originalBottomId, originalFootwearId, originalLayerId)
+        val swapIds = collectDistinctOutfitIds(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId)
+        val allIds = (origIds + swapIds).distinct()
+        val origSlotId = slotIdFor(originalTopId, originalBottomId, originalFootwearId, originalLayerId, swappedSlot)
+        val swapSlotId = slotIdFor(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId, swappedSlot)
+
+        val deltaByKey = LinkedHashMap<Pair<String, String>, Double>()
+        if (preferSwapped) {
+            for (i in swapIds.indices) {
+                for (j in i + 1 until swapIds.size) {
+                    val a = swapIds[i]
+                    val b = swapIds[j]
+                    val delta = if (a == swapSlotId || b == swapSlotId) {
+                        SWAP_BETTER_AFFINITY_DELTA
+                    } else {
+                        SWAP_BETTER_KEPT_BONUS
+                    }
+                    val key = PairEdge.canonicalKey(a, b)
+                    deltaByKey[key] = (deltaByKey[key] ?: 0.0) + delta
+                }
+            }
+            if (origSlotId != null && origSlotId != swapSlotId) {
+                for (i in origIds.indices) {
+                    for (j in i + 1 until origIds.size) {
+                        val a = origIds[i]
+                        val b = origIds[j]
+                        if (a == origSlotId || b == origSlotId) {
+                            val key = PairEdge.canonicalKey(a, b)
+                            deltaByKey[key] = (deltaByKey[key] ?: 0.0) + SWAP_CONFIRMED_REJECT_DELTA
+                        }
+                    }
+                }
+            }
+        } else {
+            if (origSlotId != null) {
+                for (i in origIds.indices) {
+                    for (j in i + 1 until origIds.size) {
+                        val a = origIds[i]
+                        val b = origIds[j]
+                        if (a == origSlotId || b == origSlotId) {
+                            val key = PairEdge.canonicalKey(a, b)
+                            deltaByKey[key] = (deltaByKey[key] ?: 0.0) + SWAP_ORIGINAL_RESTORE_DELTA
+                        }
+                    }
+                }
+            }
+            if (swapSlotId != null && swapSlotId != origSlotId) {
+                for (i in swapIds.indices) {
+                    for (j in i + 1 until swapIds.size) {
+                        val a = swapIds[i]
+                        val b = swapIds[j]
+                        if (a == swapSlotId || b == swapSlotId) {
+                            val key = PairEdge.canonicalKey(a, b)
+                            deltaByKey[key] = (deltaByKey[key] ?: 0.0) + SWAP_REJECTED_CANDIDATE_DELTA
+                        }
+                    }
+                }
+            }
+        }
+
+        val database = db()
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val pairDao = database.itemPairDao()
+                val existingPairs = pairDao.getPairsForIds(allIds)
+                    .associateBy { it.itemAId to it.itemBId }
+
+                val updatedPairs = deltaByKey.entries.mapNotNull { (key, delta) ->
+                    if (delta == 0.0) return@mapNotNull null
+                    val current = existingPairs[key]
+                    val nextAffinity = ((current?.affinityScore ?: 0.0) + delta)
+                        .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
+                    ItemPairEntity(
+                        itemAId = key.first,
+                        itemBId = key.second,
+                        affinityScore = nextAffinity,
+                        pairWearCount = current?.pairWearCount ?: 0,
+                        vetoed = current?.vetoed ?: false,
+                        updatedAtEpochMs = nowEpochMs,
+                    )
+                }
+                if (updatedPairs.isNotEmpty()) {
+                    pairDao.upsertAll(updatedPairs)
+                }
+
+                database.outfitLogDao().insert(
+                    OutfitLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        topId = if (preferSwapped) swappedTopId else originalTopId,
+                        bottomId = if (preferSwapped) swappedBottomId else originalBottomId,
+                        footwearId = if (preferSwapped) swappedFootwearId else originalFootwearId,
+                        layerId = if (preferSwapped) swappedLayerId else originalLayerId,
+                        lane = lane,
+                        tempC = tempC,
+                        action = OutfitAction.SWAPPED,
+                        swappedSlot = swappedSlot,
+                        ruleScore = ruleScore,
+                        neuralScore = neuralScore,
+                        personalScore = personalScore,
+                        loggedAtEpochMs = nowEpochMs,
+                    ),
+                )
+            }
+        }
+    }
+
     override suspend fun recordNeverPair(
         itemId1: String,
         itemId2: String,
@@ -395,7 +521,59 @@ class RoomWardrobeRepository(
 
     override suspend fun upsertColorProfiles(profiles: List<UserColorProfile>) {
         if (profiles.isEmpty()) return
-        db().userColorProfileDao().upsertAll(profiles.map { it.toEntity() })
+        val database = db()
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val dao = database.userColorProfileDao()
+                val overrideBuckets = dao.getBySource(ColorProfileSource.USER_OVERRIDE)
+                    .mapTo(HashSet()) { it.colorBucket }
+                val allowed = profiles
+                    .filter { it.source == ColorProfileSource.USER_OVERRIDE || it.colorBucket !in overrideBuckets }
+                    .map { it.toEntity() }
+                if (allowed.isNotEmpty()) {
+                    dao.upsertAll(allowed)
+                }
+            }
+        }
+    }
+
+    override suspend fun saveAutoScanColorProfiles(profiles: List<UserColorProfile>) {
+        val database = db()
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val dao = database.userColorProfileDao()
+                val overrideBuckets = dao.getBySource(ColorProfileSource.USER_OVERRIDE)
+                    .mapTo(HashSet()) { it.colorBucket }
+                dao.deleteBySource(ColorProfileSource.AUTO_SCAN)
+                val autoEntities = profiles
+                    .asSequence()
+                    .filter { it.colorBucket !in overrideBuckets }
+                    .distinctBy { it.colorBucket }
+                    .map { it.copy(source = ColorProfileSource.AUTO_SCAN).toEntity() }
+                    .toList()
+                if (autoEntities.isNotEmpty()) {
+                    dao.upsertAll(autoEntities)
+                }
+            }
+        }
+    }
+
+    override suspend fun saveUserColorOverride(colorBucket: ColorBucket, faceModifier: Double) {
+        val overrideProfile = UserColorProfile(
+            colorBucket = colorBucket,
+            faceModifier = faceModifier,
+            source = ColorProfileSource.USER_OVERRIDE,
+        )
+        db().userColorProfileDao().upsert(overrideProfile.toEntity())
+    }
+
+    override suspend fun resetAutoScan(clearOverrides: Boolean) {
+        val dao = db().userColorProfileDao()
+        if (clearOverrides) {
+            dao.deleteAll()
+        } else {
+            dao.deleteBySource(ColorProfileSource.AUTO_SCAN)
+        }
     }
 
     override fun observeWeather(): Flow<WeatherContext?> =
@@ -426,6 +604,19 @@ class RoomWardrobeRepository(
         db().tripPackDao().deleteById(id)
     }
 
+    private fun slotIdFor(
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String?,
+        slot: GarmentSlot,
+    ): String? = when (slot) {
+        GarmentSlot.TOP -> topId
+        GarmentSlot.BOTTOM -> bottomId
+        GarmentSlot.FOOTWEAR -> footwearId
+        GarmentSlot.LAYER -> layerId
+    }
+
     private fun collectDistinctOutfitIds(
         topId: String,
         bottomId: String,
@@ -442,5 +633,10 @@ class RoomWardrobeRepository(
         const val FIVE_DAYS_MS: Long = 5L * 24L * 60L * 60L * 1000L
         const val WORE_AFFINITY_DELTA: Double = 0.25
         const val SWAP_AFFINITY_DELTA: Double = -0.35
+        const val SWAP_BETTER_AFFINITY_DELTA: Double = 0.45
+        const val SWAP_BETTER_KEPT_BONUS: Double = 0.15
+        const val SWAP_CONFIRMED_REJECT_DELTA: Double = -0.25
+        const val SWAP_ORIGINAL_RESTORE_DELTA: Double = 0.70
+        const val SWAP_REJECTED_CANDIDATE_DELTA: Double = -0.35
     }
 }

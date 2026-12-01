@@ -22,12 +22,17 @@ dependencyResolutionManagement {
 
 rootProject.name = "FitFolio"
 
-// Milestone 1A-1D Phase 1 MVP modules
+// Milestone 1A-1D Phase 1 MVP + Phase 2 modules
 include(":app")
 include(":core:model")
 include(":core:scoring")
 include(":core:database")
+include(":core:weather")
 include(":core:ml")
 include(":core:ui")
 include(":feature:wardrobe")
 include(":feature:morningfeed")
+include(":feature:scanner")
+include(":feature:onboarding")
+include(":feature:packing")
+include(":widget")

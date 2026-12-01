@@ -16,6 +16,9 @@ data object MorningFeedKey : FitFolioNavKey
 data object WardrobeKey : FitFolioNavKey
 
 @Serializable
+data object StoreScannerKey : FitFolioNavKey
+
+@Serializable
 data object AddGarmentKey : FitFolioNavKey
 
 @Serializable
@@ -26,3 +29,12 @@ data class LockItemBuilderKey(val garmentId: String) : FitFolioNavKey
 
 @Serializable
 data object BackupRestoreKey : FitFolioNavKey
+
+@Serializable
+data class OnboardingKey(val startInCalibration: Boolean = false) : FitFolioNavKey
+
+@Serializable
+data object PackingKey : FitFolioNavKey
+
+@Serializable
+data object SettingsKey : FitFolioNavKey

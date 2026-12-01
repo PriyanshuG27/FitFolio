@@ -2,29 +2,51 @@ package com.fitfolio.feature.wardrobe
 
 import android.net.Uri
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
+import com.fitfolio.core.ml.ingestion.GarmentIngestionException
 import com.fitfolio.core.ml.ingestion.IngestionResult
+import com.fitfolio.core.ml.ingestion.MlModelAvailability
+import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.ml.models.ModelDownloadState
+import com.fitfolio.core.ml.models.ModelKind
+import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.EdgeAiAdvisor
+import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
+import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.GarmentTagFallbackRequest
+import com.fitfolio.core.model.GarmentTagFallbackSuggestion
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.StylingTipResult
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.model.WildcardContextRequest
+import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.feature.wardrobe.add.AddGarmentStage
 import com.fitfolio.feature.wardrobe.add.AddGarmentViewModel
 import com.fitfolio.feature.wardrobe.add.CameraPermissionState
+import com.fitfolio.feature.wardrobe.add.CaptureIngestionMode
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -32,6 +54,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -43,6 +66,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -210,8 +234,260 @@ class AddGarmentViewModelTest {
         assertTrue(fakeRepository.savedGarments.isEmpty())
     }
 
+    @Test
+    fun `autoTaggingEmbeddingPersistenceAndCustomSubCategory`() = runTest {
+        val embedding = ByteArray(Float16Codec.EMBEDDING_BYTE_SIZE) { (it % 127).toByte() }
+        val flannels = CategoryDefaults.findBySubCategory("Checked/Flannel Shirt")!!
+        val uri = Uri.parse("content://picker/flannel")
+        fakeGateway.resultsByUri[uri] = Result.success(
+            IngestionResult(
+                garmentId = "g_flannel",
+                imageCutoutPath = "g_flannel.webp",
+                primaryColor = ColorBucket.MAROON_BURGUNDY,
+                secondaryColor = ColorBucket.BLACK,
+                top3ColorCandidates = listOf(ColorBucket.MAROON_BURGUNDY, ColorBucket.BLACK, ColorBucket.CHARCOAL),
+                lightnessTier = LightnessTier.DARK,
+                suggestedPreset = flannels,
+                embeddingFp16 = embedding,
+                suggestedPattern = GarmentPattern.BUSY,
+                suggestedFabric = FabricClass.WOOL,
+                suggestedFit = GarmentFit.RELAXED_OVERSIZED,
+                suggestedSlot = GarmentSlot.LAYER,
+                suggestedFormality = 4,
+                suggestedWarmth = WarmthTier.HEAVY,
+                suggestedOccasions = setOf(OccasionLane.OUTING, OccasionLane.DATE),
+                suggestedVersatileBridge = false,
+                suggestedRainSensitive = false,
+                autoTagged = true,
+                subcategoryConfidence = 0.89f,
+                modelStatus = MlModelAvailability.READY_AUTO_TAGGED,
+                detectedRegionHint = GarmentSlot.TOP,
+            ),
+        )
+
+        viewModel.onImagesSelected(listOf(uri))
+        advanceUntilIdle()
+
+        val draft = viewModel.uiState.value.currentDraft!!
+        assertTrue(draft.autoTagged)
+        assertEquals(MlModelAvailability.READY_AUTO_TAGGED, draft.modelStatus)
+        assertEquals(0.89f, draft.subcategoryConfidence, 1e-5f)
+        assertEquals(GarmentSlot.TOP, draft.detectedRegionHint)
+        assertEquals(GarmentSlot.LAYER, draft.selectedSlot)
+        assertEquals(GarmentPattern.BUSY, draft.selectedPattern)
+        assertEquals(FabricClass.WOOL, draft.selectedFabric)
+        assertEquals(GarmentFit.RELAXED_OVERSIZED, draft.selectedFit)
+        assertEquals(WarmthTier.HEAVY, draft.selectedWarmth)
+        assertEquals(4, draft.selectedFormality)
+        assertEquals(setOf(OccasionLane.OUTING, OccasionLane.DATE), draft.selectedOccasions)
+        assertEquals("Checked/Flannel Shirt", draft.customSubCategory)
+
+        // Custom subcategory editing + fabric override update saved garment
+        viewModel.updateCustomSubCategory("Heavy Brushed Flannel")
+        viewModel.updateFabric(FabricClass.OXFORD_POPLIN)
+        assertEquals("Heavy Brushed Flannel", viewModel.uiState.value.currentDraft!!.customSubCategory)
+        assertTrue(viewModel.uiState.value.currentDraft!!.name.contains("Heavy Brushed Flannel"))
+
+        var savedDone = false
+        viewModel.saveCurrentGarment { savedDone = true }
+        advanceUntilIdle()
+
+        assertTrue(savedDone)
+        val saved = fakeRepository.savedGarments.single()
+        assertEquals("Heavy Brushed Flannel", saved.subCategory)
+        assertEquals(FabricClass.OXFORD_POPLIN, saved.fabric)
+        val persistedEmbedding = fakeRepository.savedEmbeddings["g_flannel"]
+        assertNotNull(persistedEmbedding)
+        assertEquals(1536, persistedEmbedding!!.size)
+        assertArrayEquals(embedding, persistedEmbedding)
+    }
+
+    @Test
+    fun `outfitSplitQueueSaveAndDiscardAndWifiModelDownload`() = runTest {
+        val modelManager = FakeModelManager()
+        val vm = AddGarmentViewModel(
+            repository = fakeRepository,
+            ingestionGateway = fakeGateway,
+            clockMs = { 999_000L },
+            modelManager = modelManager,
+        )
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.modelsStatus.allRequiredReady)
+
+        // Trigger Wi-Fi model download
+        vm.downloadModelsOnWifi()
+        advanceUntilIdle()
+        assertEquals(1, modelManager.enqueueCalls)
+        assertEquals(ModelDownloadState.QUEUED_WIFI, vm.uiState.value.modelsStatus.downloadState)
+
+        // Switch to OUTFIT_PHOTO mode
+        vm.selectCaptureMode(CaptureIngestionMode.OUTFIT_PHOTO)
+        assertEquals(CaptureIngestionMode.OUTFIT_PHOTO, vm.uiState.value.captureMode)
+
+        // Failure case surfaces message and stays on CAPTURE_OR_PICK
+        val failUri = Uri.parse("content://picker/fail_outfit")
+        fakeGateway.outfitSplitException = GarmentIngestionException("Outfit Splitter model is not downloaded yet.")
+        vm.onImagesSelected(listOf(failUri))
+        advanceUntilIdle()
+        assertEquals(AddGarmentStage.CAPTURE_OR_PICK, vm.uiState.value.stage)
+        assertTrue(vm.uiState.value.errorMessage?.contains("Outfit Splitter") == true)
+        fakeGateway.outfitSplitException = null
+
+        // Multi-part split result queues 2 items, saves first, discards second
+        val outfitUri = Uri.parse("content://picker/full_outfit")
+        val topPreset = CategoryDefaults.findBySubCategory("Oversized/Boxy Tee")!!
+        val jeansPreset = CategoryDefaults.findBySubCategory("Baggy Jeans")!!
+        val topEmb = ByteArray(1536) { 0x11 }
+        val bottomEmb = ByteArray(1536) { 0x22 }
+        fakeGateway.outfitSplitResults[outfitUri] = listOf(
+            IngestionResult(
+                garmentId = "split_top",
+                imageCutoutPath = "split_top.webp",
+                primaryColor = ColorBucket.WHITE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.WHITE, ColorBucket.OFF_WHITE_CREAM, ColorBucket.LIGHT_GRAY),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = topPreset,
+                embeddingFp16 = topEmb,
+                autoTagged = true,
+                modelStatus = MlModelAvailability.READY_AUTO_TAGGED,
+                detectedRegionHint = GarmentSlot.TOP,
+            ),
+            IngestionResult(
+                garmentId = "split_bottom",
+                imageCutoutPath = "split_bottom.webp",
+                primaryColor = ColorBucket.DARK_DENIM,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.DARK_DENIM, ColorBucket.MID_DENIM, ColorBucket.NAVY),
+                lightnessTier = LightnessTier.DARK,
+                suggestedPreset = jeansPreset,
+                embeddingFp16 = bottomEmb,
+                autoTagged = true,
+                modelStatus = MlModelAvailability.READY_AUTO_TAGGED,
+                detectedRegionHint = GarmentSlot.BOTTOM,
+            ),
+        )
+
+        vm.onImagesSelected(listOf(outfitUri))
+        advanceUntilIdle()
+
+        assertEquals(AddGarmentStage.REVIEW, vm.uiState.value.stage)
+        assertTrue(vm.uiState.value.isOutfitSplitResult)
+        assertEquals(2, vm.uiState.value.reviewQueue.size)
+        assertEquals(0, vm.uiState.value.currentReviewIndex)
+        assertEquals(GarmentSlot.TOP, vm.uiState.value.currentDraft?.detectedRegionHint)
+
+        // Preset change resets customSubCategory & fabric
+        val poloPreset = CategoryDefaults.findBySubCategory("Polo")!!
+        vm.updateCustomSubCategory("Custom Tee")
+        vm.selectCategoryPreset(poloPreset)
+        assertEquals("Polo", vm.uiState.value.currentDraft!!.customSubCategory)
+        assertEquals(poloPreset.fabric, vm.uiState.value.currentDraft!!.selectedFabric)
+
+        var allFinished = false
+        vm.saveCurrentGarment { allFinished = true }
+        advanceUntilIdle()
+
+        assertFalse(allFinished)
+        assertEquals(1, vm.uiState.value.currentReviewIndex)
+        assertEquals(1, vm.uiState.value.savedCount)
+        assertEquals("split_top", fakeRepository.savedGarments.single().id)
+        assertArrayEquals(topEmb, fakeRepository.savedEmbeddings["split_top"])
+
+        vm.discardCurrentAndProceed { allFinished = true }
+        advanceUntilIdle()
+
+        assertTrue(allFinished)
+        assertEquals(AddGarmentStage.CAPTURE_OR_PICK, vm.uiState.value.stage)
+        assertFalse(vm.uiState.value.isOutfitSplitResult)
+        assertEquals(listOf("split_bottom.webp"), fakeGateway.discardedCutouts)
+    }
+
+    @Test
+    fun `lowConfidenceEdgeAiTagFallbackUpdatesDraftWhenUnderThreshold`() = runTest {
+        val advisor = object : EdgeAiAdvisor {
+            override suspend fun checkCapability(): EdgeAiCapability = EdgeAiCapability.AVAILABLE
+            override suspend fun parseWildcardContext(request: WildcardContextRequest): WildcardContextResult =
+                WildcardContextResult(lane = request.fallbackLane)
+            override suspend fun generateStylingTip(outfit: OutfitCandidate, context: ScoringContext): StylingTipResult? = null
+            override suspend fun suggestLowConfidenceTags(request: GarmentTagFallbackRequest): GarmentTagFallbackSuggestion =
+                GarmentTagFallbackSuggestion(
+                    subCategory = "Oxford Button-Down",
+                    slot = GarmentSlot.TOP,
+                    fabric = FabricClass.OXFORD_POPLIN,
+                    fit = GarmentFit.REGULAR,
+                    formality = 4,
+                    warmth = WarmthTier.LIGHT,
+                    pattern = GarmentPattern.SOLID,
+                    occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+                    rationale = "Collar & placket suggest Oxford Button-Down",
+                    usedEdgeAi = true,
+                )
+        }
+        val vm = AddGarmentViewModel(
+            repository = fakeRepository,
+            ingestionGateway = fakeGateway,
+            clockMs = { 999_000L },
+            modelManager = FakeModelManager(),
+            edgeAiAdvisor = advisor,
+        )
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.edgeAiAvailable)
+
+        val uri = Uri.parse("content://picker/low_conf")
+        fakeGateway.resultsByUri[uri] = Result.success(
+            IngestionResult(
+                garmentId = "g_low",
+                imageCutoutPath = "g_low.webp",
+                primaryColor = ColorBucket.PASTEL_BLUE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.PASTEL_BLUE, ColorBucket.WHITE, ColorBucket.LIGHT_GRAY),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Solid Crewneck Tee")!!,
+                autoTagged = true,
+                subcategoryConfidence = 0.05f,
+            ),
+        )
+
+        vm.onImagesSelected(listOf(uri))
+        advanceUntilIdle()
+        vm.requestEdgeAiTagFallback()
+        advanceUntilIdle()
+
+        val updated = vm.uiState.value.currentDraft!!
+        assertEquals("Oxford Button-Down", updated.customSubCategory)
+        assertEquals(FabricClass.OXFORD_POPLIN, updated.selectedFabric)
+        assertEquals(4, updated.selectedFormality)
+        assertTrue(vm.uiState.value.edgeAiTagNotice?.contains("Oxford Button-Down") == true)
+    }
+
+    private class FakeModelManager : ModelManager {
+        private val _status = MutableStateFlow(MlModelsStatus())
+        override val status: StateFlow<MlModelsStatus> = _status.asStateFlow()
+        var enqueueCalls = 0
+
+        override fun refreshStatus() {}
+        override fun getActiveVisionModelKind(): ModelKind = ModelKind.FASHION_SIGLIP_Q4F16
+        override fun setActiveVisionModelKind(kind: ModelKind) {}
+        override fun isModelPresentOnDisk(kind: ModelKind): Boolean = _status.value.allRequiredReady
+        override fun resolveVerifiedModelFile(kind: ModelKind, verifyChecksum: Boolean): File? = null
+        override fun enqueueWifiModelDownload(includeOutfitSplitter: Boolean, visionKind: ModelKind): UUID {
+            enqueueCalls += 1
+            _status.value = _status.value.copy(
+                activeVisionKind = visionKind,
+                downloadState = ModelDownloadState.QUEUED_WIFI,
+                statusMessage = "Waiting for unmetered Wi-Fi.",
+            )
+            return UUID.randomUUID()
+        }
+        override fun cancelDownloads() {}
+        override fun deleteDownloadedModels() {}
+    }
+
     private class FakeIngestionGateway : GarmentIngestionGateway {
         val resultsByUri = LinkedHashMap<Uri, Result<IngestionResult>>()
+        val outfitSplitResults = LinkedHashMap<Uri, List<IngestionResult>>()
+        var outfitSplitException: Throwable? = null
         val deletedTempFiles = mutableListOf<File?>()
         val discardedCutouts = mutableListOf<String>()
 
@@ -227,6 +503,11 @@ class AddGarmentViewModelTest {
         override suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>> =
             sourceUris.map { uri -> resultsByUri[uri] ?: Result.failure(IllegalArgumentException("Missing stub for $uri")) }
 
+        override suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> {
+            outfitSplitException?.let { throw it }
+            return outfitSplitResults[sourceUri] ?: emptyList()
+        }
+
         override suspend fun discardCutout(imageCutoutPath: String) {
             discardedCutouts.add(imageCutoutPath)
         }
@@ -234,6 +515,7 @@ class AddGarmentViewModelTest {
 
     private class FakeWardrobeRepository : WardrobeRepository {
         val savedGarments = mutableListOf<Garment>()
+        val savedEmbeddings = LinkedHashMap<String, ByteArray?>()
         private val garmentsFlow = MutableStateFlow<List<Garment>>(emptyList())
 
         override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
@@ -244,6 +526,7 @@ class AddGarmentViewModelTest {
         override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {
             savedGarments.removeAll { it.id == garment.id }
             savedGarments.add(garment)
+            savedEmbeddings[garment.id] = embeddingFp16
             garmentsFlow.value = savedGarments.toList()
         }
         override suspend fun deleteGarment(id: String) {}

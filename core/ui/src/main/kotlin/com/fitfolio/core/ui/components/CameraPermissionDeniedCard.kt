@@ -4,22 +4,26 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
 
 /**
  * Clean camera permission denied-state UX offering zero-permission System Photo Picker
@@ -40,26 +46,35 @@ fun CameraPermissionDeniedCard(
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ElevatedCard(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
+    val semantic = FitFolioThemeTokens.semantic
+    AtelierStudioCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = semantic.studioCard,
+        contentPadding = PaddingValues(22.dp),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_fitfolio_camera),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = semantic.cutoutStage,
+                    border = BorderStroke(1.dp, semantic.cutoutBorder),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fitfolio_camera),
+                            contentDescription = null,
+                            tint = semantic.bronzeAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
                 Text(
                     text = if (isPermanentlyDenied) {
                         "Camera access is turned off"
@@ -82,7 +97,11 @@ fun CameraPermissionDeniedCard(
 
             Button(
                 onClick = onPickFromGallery,
-                modifier = Modifier.fillMaxWidth(),
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .pressableScale(),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_fitfolio_photo_library),
@@ -95,7 +114,12 @@ fun CameraPermissionDeniedCard(
 
             OutlinedButton(
                 onClick = if (isPermanentlyDenied) onOpenAppSettings else onRequestPermissionAgain,
-                modifier = Modifier.fillMaxWidth(),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .pressableScale(),
             ) {
                 if (isPermanentlyDenied) {
                     Icon(

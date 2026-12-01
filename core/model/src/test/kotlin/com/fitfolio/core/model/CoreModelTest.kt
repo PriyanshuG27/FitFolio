@@ -123,21 +123,34 @@ class CoreModelTest {
     }
 
     @Test
-    fun `category defaults expose all presets and distinguish Hoodie from Sweatshirt`() {
-        assertTrue(CategoryDefaults.all.size >= 15)
-        val hoodie = CategoryDefaults.findBySubCategory("Hoodie")
-        val sweatshirt = CategoryDefaults.findBySubCategory("Sweatshirt")
-        assertEquals(GarmentFit.RELAXED_OVERSIZED, hoodie?.fit)
-        assertEquals(GarmentFit.REGULAR, sweatshirt?.fit)
-        assertEquals(FabricClass.FLEECE, hoodie?.fabric)
-        assertEquals(WarmthTier.MID, hoodie?.warmth)
+    fun `category defaults expose all 30 Phase 2 presets and distinguish Hoodie from Sweatshirt`() {
+        assertEquals(30, CategoryDefaults.all.size)
+        assertEquals(11, CategoryDefaults.forSlot(GarmentSlot.TOP).size)
+        assertEquals(8, CategoryDefaults.forSlot(GarmentSlot.BOTTOM).size)
+        assertEquals(7, CategoryDefaults.forSlot(GarmentSlot.FOOTWEAR).size)
+        assertEquals(4, CategoryDefaults.forSlot(GarmentSlot.LAYER).size)
 
-        val sneaker = CategoryDefaults.findBySubCategory("Minimalist / Two-Tone Sneaker")
+        val pullHoodie = CategoryDefaults.findBySubCategory("Pullover Hoodie")
+        val zipHoodie = CategoryDefaults.findBySubCategory("Zip Hoodie")
+        val legacyHoodie = CategoryDefaults.findBySubCategory("Hoodie")
+        val sweatshirt = CategoryDefaults.findBySubCategory("Sweatshirt")
+        assertEquals(GarmentFit.RELAXED_OVERSIZED, pullHoodie?.fit)
+        assertEquals(GarmentFit.RELAXED_OVERSIZED, zipHoodie?.fit)
+        assertEquals(GarmentFit.RELAXED_OVERSIZED, legacyHoodie?.fit)
+        assertEquals("Hoodie", legacyHoodie?.subCategory)
+        assertEquals(GarmentFit.REGULAR, sweatshirt?.fit)
+        assertEquals(FabricClass.FLEECE, pullHoodie?.fabric)
+        assertEquals(WarmthTier.MID, pullHoodie?.warmth)
+
+        val sneaker = CategoryDefaults.findBySubCategory("Minimalist Sneaker")
+        val twoToneSneaker = CategoryDefaults.findBySubCategory("Two-Tone Sneaker")
+        val legacySneaker = CategoryDefaults.findBySubCategory("Minimalist / Two-Tone Sneaker")
         assertTrue(sneaker?.isVersatileBridge == true)
+        assertTrue(twoToneSneaker?.isVersatileBridge == true)
+        assertTrue(legacySneaker?.isVersatileBridge == true)
         assertEquals(0, sneaker?.wearLimit)
 
         assertNull(CategoryDefaults.findBySubCategory("Nonexistent Category"))
-        assertTrue(CategoryDefaults.forSlot(GarmentSlot.LAYER).size >= 2)
     }
 
     @Test

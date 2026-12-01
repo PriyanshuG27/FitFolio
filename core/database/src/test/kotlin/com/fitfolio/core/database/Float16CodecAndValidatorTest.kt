@@ -29,12 +29,16 @@ import kotlin.math.sqrt
 class Float16CodecAndValidatorTest {
 
     @Test
-    fun `float16 codec round-trips 512-dim normalized embeddings as 1024 bytes with high precision`() {
+    fun `float16 codec round-trips 768-dim normalized embeddings as 1536 bytes with high precision`() {
+        assertEquals(768, Float16Codec.EMBEDDING_DIMENSIONS)
+        assertEquals(1536, Float16Codec.EMBEDDING_BYTE_SIZE)
+
         val raw = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx ->
             ((idx % 29) - 14) / 14.0f
         }
-        val norm = sqrt(raw.sumOf { (it * it).toDouble() }).toFloat()
-        val normalized = FloatArray(raw.size) { raw[it] / norm }
+        val normalized = Float16Codec.l2Normalize(raw)
+        val normAfter = sqrt(normalized.sumOf { (it * it).toDouble() })
+        assertEquals(1.0, normAfter, 1e-5)
 
         val encoded = Float16Codec.encodeEmbedding(normalized)
         assertEquals(Float16Codec.EMBEDDING_BYTE_SIZE, encoded.size)
@@ -42,24 +46,49 @@ class Float16CodecAndValidatorTest {
         val decoded = Float16Codec.decodeEmbedding(encoded)
         assertEquals(Float16Codec.EMBEDDING_DIMENSIONS, decoded.size)
 
-        var dot = 0.0
-        var normA = 0.0
-        var normB = 0.0
         for (i in normalized.indices) {
             val diff = abs(normalized[i] - decoded[i])
             assertTrue(diff < 1e-3f, "Precision drift too large at index $i: $diff")
-            dot += normalized[i] * decoded[i]
-            normA += normalized[i] * normalized[i]
-            normB += decoded[i] * decoded[i]
         }
-        val cosine = dot / (sqrt(normA) * sqrt(normB))
-        assertTrue(cosine > 0.9999, "Expected cosine > 0.9999, got $cosine")
+        val cosine = Float16Codec.cosineSimilarity(normalized, decoded)
+        assertTrue(cosine > 0.9999f, "Expected cosine > 0.9999, got $cosine")
 
         assertThrows(IllegalArgumentException::class.java) {
-            Float16Codec.encodeEmbedding(FloatArray(511))
+            Float16Codec.encodeEmbedding(FloatArray(767))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            Float16Codec.decodeEmbedding(ByteArray(1022))
+            Float16Codec.decodeEmbedding(ByteArray(1534))
+        }
+    }
+
+    @Test
+    fun `l2Normalize, cosineSimilarity, and generic encode-decode handle arbitrary sizes and edge cases`() {
+        val arbitrary = floatArrayOf(3f, 4f, -5f, 0f)
+        val genericBytes = Float16Codec.encode(arbitrary)
+        assertEquals(8, genericBytes.size)
+        val genericDecoded = Float16Codec.decode(genericBytes)
+        assertEquals(4, genericDecoded.size)
+        for (i in arbitrary.indices) {
+            assertEquals(arbitrary[i], genericDecoded[i], 1e-3f)
+        }
+
+        val unit = Float16Codec.l2Normalize(floatArrayOf(3f, 4f))
+        assertEquals(0.6f, unit[0], 1e-5f)
+        assertEquals(0.8f, unit[1], 1e-5f)
+
+        val zeroNormalized = Float16Codec.l2Normalize(floatArrayOf(0f, 0f, 0f))
+        assertTrue(zeroNormalized.all { it == 0f })
+
+        assertEquals(1f, Float16Codec.cosineSimilarity(floatArrayOf(2f, 0f), floatArrayOf(5f, 0f)), 1e-5f)
+        assertEquals(0f, Float16Codec.cosineSimilarity(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f)), 1e-5f)
+        assertEquals(-1f, Float16Codec.cosineSimilarity(floatArrayOf(1f, -2f), floatArrayOf(-3f, 6f)), 1e-5f)
+        assertEquals(0f, Float16Codec.cosineSimilarity(floatArrayOf(0f, 0f), floatArrayOf(1f, 2f)), 1e-5f)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            Float16Codec.cosineSimilarity(floatArrayOf(1f, 2f), floatArrayOf(1f))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Float16Codec.decode(ByteArray(3))
         }
     }
 

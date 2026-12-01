@@ -31,3 +31,65 @@
 -keepclasseswithmembers class com.fitfolio.navigation.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# Preserve Kotlinx Serialization DTOs in core:database, core:weather & core:ml
+-keepclassmembers class com.fitfolio.core.database.backup.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.fitfolio.core.database.backup.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class com.fitfolio.core.weather.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.fitfolio.core.weather.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class com.fitfolio.core.ml.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.fitfolio.core.ml.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# ONNX Runtime Mobile (QNN + XNNPACK JNI)
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
+# LiteRT 2.4.0 (CompiledModel JNI)
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn com.google.ai.edge.litert.**
+
+# MediaPipe Tasks Vision (FaceLandmarker JNI / Protobuf)
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+
+# Jetpack Glance 1.2.0 (AppWidget Receiver, ActionCallback, & Kotlinx Serialization state)
+-keep class * extends androidx.glance.appwidget.GlanceAppWidget
+-keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+-keep class androidx.glance.** { *; }
+-dontwarn androidx.glance.**
+-keepclassmembers class com.fitfolio.widget.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.fitfolio.widget.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# WorkManager & Hilt WorkerFactory reflection
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.WorkerFactory
+-keep class androidx.hilt.work.** { *; }
+
+# OkHttp / Okio optional JVM/Android platform classes
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

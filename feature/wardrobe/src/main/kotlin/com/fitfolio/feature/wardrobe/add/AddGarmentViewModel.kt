@@ -5,21 +5,33 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
+import com.fitfolio.core.ml.edgeai.DefaultEdgeAiAdvisor
+import com.fitfolio.core.ml.ingestion.GarmentIngestionException
 import com.fitfolio.core.ml.ingestion.IngestionResult
+import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.model.CategoryDefault
+import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.EdgeAiAdvisor
+import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.GarmentTagFallbackRequest
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,28 +47,38 @@ class AddGarmentViewModel private constructor(
     private val ingestionGateway: GarmentIngestionGateway,
     private val clockMs: () -> Long,
     private val cleanupDispatcher: CoroutineDispatcher,
+    private val modelManager: ModelManager?,
+    private val edgeAiAdvisor: EdgeAiAdvisor?,
 ) : ViewModel() {
 
     @Inject
     constructor(
         repository: WardrobeRepository,
         ingestionGateway: GarmentIngestionGateway,
+        modelManager: ModelManager,
+        edgeAiAdvisor: EdgeAiAdvisor,
     ) : this(
         repository = repository,
         ingestionGateway = ingestionGateway,
         clockMs = System::currentTimeMillis,
         cleanupDispatcher = Dispatchers.IO,
+        modelManager = modelManager,
+        edgeAiAdvisor = edgeAiAdvisor,
     )
 
     internal constructor(
         repository: WardrobeRepository,
         ingestionGateway: GarmentIngestionGateway,
         clockMs: () -> Long,
+        modelManager: ModelManager? = null,
+        edgeAiAdvisor: EdgeAiAdvisor? = null,
     ) : this(
         repository = repository,
         ingestionGateway = ingestionGateway,
         clockMs = clockMs,
         cleanupDispatcher = Dispatchers.IO,
+        modelManager = modelManager,
+        edgeAiAdvisor = edgeAiAdvisor,
     )
 
     private val _uiState = MutableStateFlow(AddGarmentUiState())
@@ -67,6 +89,120 @@ class AddGarmentViewModel private constructor(
 
     @Volatile
     private var pendingCaptureFile: File? = null
+
+    private var ingestionJob: Job? = null
+
+    init {
+        if (modelManager != null) {
+            modelManager.refreshStatus()
+            _uiState.update { it.copy(modelsStatus = modelManager.status.value) }
+            viewModelScope.launch {
+                modelManager.status.collect { status ->
+                    _uiState.update { it.copy(modelsStatus = status) }
+                }
+            }
+        }
+        if (edgeAiAdvisor != null) {
+            viewModelScope.launch {
+                val available = runCatching {
+                    edgeAiAdvisor.checkCapability() == EdgeAiCapability.AVAILABLE
+                }.getOrDefault(false)
+                _uiState.update { it.copy(edgeAiAvailable = available) }
+            }
+        }
+    }
+
+    fun requestEdgeAiTagFallback() {
+        val state = _uiState.value
+        val draft = state.currentDraft ?: return
+        val advisor = edgeAiAdvisor ?: return
+        if (!state.edgeAiAvailable || state.isRunningEdgeAiTagFallback) return
+        if (draft.subcategoryConfidence >= DefaultEdgeAiAdvisor.LOW_CONFIDENCE_THRESHOLD) return
+
+        _uiState.update { it.copy(isRunningEdgeAiTagFallback = true, edgeAiTagNotice = null, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val suggestion = advisor.suggestLowConfidenceTags(
+                    GarmentTagFallbackRequest(
+                        primaryColor = draft.selectedPrimaryColor,
+                        detectedSlot = draft.selectedSlot,
+                        candidateSubCategory = draft.customSubCategory,
+                        confidence = draft.subcategoryConfidence,
+                        hintText = draft.name,
+                    ),
+                )
+                if (suggestion == null) {
+                    _uiState.update {
+                        it.copy(
+                            isRunningEdgeAiTagFallback = false,
+                            edgeAiTagNotice = "Edge-AI could not suggest a confident tag override.",
+                        )
+                    }
+                    return@launch
+                }
+                updateCurrentDraft { current ->
+                    val matchedPreset = suggestion.subCategory
+                        ?.let { CategoryDefaults.findBySubCategory(it) }
+                        ?: current.selectedPreset
+                    val nextSub = suggestion.subCategory?.takeIf { it.isNotBlank() } ?: matchedPreset.subCategory
+                    val nextSlot = suggestion.slot ?: matchedPreset.slot
+                    val nextName = if (current.hasCustomName) {
+                        current.name
+                    } else {
+                        sanitizeGarmentNameInput("${current.selectedPrimaryColor.displayName()} $nextSub")
+                    }
+                    current.copy(
+                        selectedPreset = matchedPreset,
+                        selectedSlot = nextSlot,
+                        customSubCategory = nextSub,
+                        name = nextName,
+                        selectedFit = suggestion.fit ?: matchedPreset.fit,
+                        selectedFabric = suggestion.fabric ?: matchedPreset.fabric,
+                        selectedWarmth = suggestion.warmth ?: matchedPreset.warmth,
+                        selectedPattern = suggestion.pattern ?: current.selectedPattern,
+                        selectedFormality = suggestion.formality?.coerceIn(1, 5) ?: matchedPreset.formality,
+                        selectedOccasions = suggestion.occasions.ifEmpty { matchedPreset.occasions },
+                        isVersatileBridge = matchedPreset.isVersatileBridge,
+                        rainSensitive = matchedPreset.rainSensitive,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isRunningEdgeAiTagFallback = false,
+                        edgeAiTagNotice = suggestion.rationale.ifBlank {
+                            "Edge-AI updated tags (${suggestion.subCategory ?: "attributes"})."
+                        },
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isRunningEdgeAiTagFallback = false,
+                        edgeAiTagNotice = "Edge-AI fallback unavailable right now.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectCaptureMode(mode: CaptureIngestionMode) {
+        val current = _uiState.value
+        if (current.stage == AddGarmentStage.PROCESSING || current.isCapturingPhoto) return
+        _uiState.update { it.copy(captureMode = mode, errorMessage = null) }
+    }
+
+    fun downloadModelsOnWifi() {
+        val manager = modelManager ?: return
+        runCatching {
+            manager.enqueueWifiModelDownload(includeOutfitSplitter = true)
+        }.onFailure {
+            _uiState.update {
+                it.copy(errorMessage = "Could not schedule model download.")
+            }
+        }
+    }
 
     fun syncInitialCameraPermission(granted: Boolean, shouldShowRationale: Boolean) {
         _uiState.update { state ->
@@ -130,62 +266,109 @@ class AddGarmentViewModel private constructor(
     }
 
     fun onImageCaptured(contentUri: Uri) {
-        pendingCaptureFile = null
         _uiState.update { it.copy(isCapturingPhoto = false) }
         onImagesSelected(listOf(contentUri))
     }
 
     fun onImagesSelected(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        if (_uiState.value.stage == AddGarmentStage.PROCESSING) return
+        val currentState = _uiState.value
+        if (currentState.stage == AddGarmentStage.PROCESSING) return
+        val mode = currentState.captureMode
+        val captureFileForJob = pendingCaptureFile
 
         _uiState.update {
             it.copy(
                 stage = AddGarmentStage.PROCESSING,
                 isCapturingPhoto = false,
-                processingCount = uris.size,
+                processingCount = if (mode == CaptureIngestionMode.OUTFIT_PHOTO) 1 else uris.size,
+                isOutfitSplitResult = false,
                 errorMessage = null,
             )
         }
 
-        viewModelScope.launch {
-            val batchResults = ingestionGateway.processBatch(uris)
-            val drafts = ArrayList<DraftGarmentReview>(batchResults.size)
-            var failureCount = 0
+        ingestionJob = viewModelScope.launch {
+            try {
+                val drafts = ArrayList<DraftGarmentReview>()
+                var errorNotice: String? = null
+                var isSplitResult = false
 
-            for (result in batchResults) {
-                val ingestion = result.getOrNull()
-                if (ingestion != null) {
-                    unsavedCutoutPaths.add(ingestion.imageCutoutPath)
-                    drafts.add(DraftGarmentReview.fromIngestionResult(ingestion))
-                } else {
-                    failureCount++
-                }
-            }
+                if (mode == CaptureIngestionMode.OUTFIT_PHOTO) {
+                    isSplitResult = true
+                    var splitError: String? = null
+                    val splitResults: List<IngestionResult> = try {
+                        ingestionGateway.processOutfitPhoto(uris.first())
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (ge: GarmentIngestionException) {
+                        splitError = ge.message?.takeIf { it.isNotBlank() }
+                            ?: "Could not split garments from this outfit photo."
+                        emptyList()
+                    } catch (_: Throwable) {
+                        splitError = "Could not split garments from the outfit photo. Try even lighting or Single Item mode."
+                        emptyList()
+                    }
 
-            if (drafts.isEmpty()) {
-                _uiState.update {
-                    it.copy(
-                        stage = AddGarmentStage.CAPTURE_OR_PICK,
-                        processingCount = 0,
-                        errorMessage = "Could not isolate a garment from the selected photo. Try even lighting or another photo.",
-                    )
-                }
-            } else {
-                val warning = if (failureCount > 0) {
-                    "$failureCount photo${if (failureCount == 1) "" else "s"} could not be processed and ${if (failureCount == 1) "was" else "were"} skipped."
+                    for (ingestion in splitResults) {
+                        unsavedCutoutPaths.add(ingestion.imageCutoutPath)
+                        drafts.add(DraftGarmentReview.fromIngestionResult(ingestion))
+                    }
+
+                    errorNotice = when {
+                        drafts.isEmpty() -> splitError ?: "Could not detect distinct clothing items in this outfit photo."
+                        uris.size > 1 -> "Outfit Split processed the first photo (${drafts.size} item${if (drafts.size == 1) "" else "s"} detected)."
+                        else -> null
+                    }
                 } else {
-                    null
+                    val batchResults = ingestionGateway.processBatch(uris)
+                    var failureCount = 0
+
+                    for (result in batchResults) {
+                        val ingestion = result.getOrNull()
+                        if (ingestion != null) {
+                            unsavedCutoutPaths.add(ingestion.imageCutoutPath)
+                            drafts.add(DraftGarmentReview.fromIngestionResult(ingestion))
+                        } else {
+                            failureCount++
+                        }
+                    }
+
+                    errorNotice = when {
+                        drafts.isEmpty() -> "Could not isolate a garment from the selected photo. Try even lighting or another photo."
+                        failureCount > 0 -> "$failureCount photo${if (failureCount == 1) "" else "s"} could not be processed and ${if (failureCount == 1) "was" else "were"} skipped."
+                        else -> null
+                    }
                 }
-                _uiState.update {
-                    it.copy(
-                        stage = AddGarmentStage.REVIEW,
-                        processingCount = 0,
-                        reviewQueue = drafts,
-                        currentReviewIndex = 0,
-                        showMoreAttributes = false,
-                        errorMessage = warning,
-                    )
+
+                if (drafts.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            stage = AddGarmentStage.CAPTURE_OR_PICK,
+                            processingCount = 0,
+                            isOutfitSplitResult = false,
+                            errorMessage = errorNotice,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            stage = AddGarmentStage.REVIEW,
+                            processingCount = 0,
+                            reviewQueue = drafts,
+                            currentReviewIndex = 0,
+                            isOutfitSplitResult = isSplitResult,
+                            showMoreAttributes = false,
+                            edgeAiTagNotice = null,
+                            errorMessage = errorNotice,
+                        )
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (captureFileForJob != null && pendingCaptureFile === captureFileForJob) {
+                        pendingCaptureFile = null
+                        runCatching { ingestionGateway.deleteTempFile(captureFileForJob) }
+                    }
                 }
             }
         }
@@ -198,10 +381,11 @@ class AddGarmentViewModel private constructor(
             } else {
                 color.defaultLightness
             }
+            val subLabel = draft.customSubCategory.trim().ifBlank { draft.selectedPreset.subCategory }
             val nextName = if (draft.hasCustomName) {
                 draft.name
             } else {
-                "${color.displayName()} ${draft.selectedPreset.subCategory}"
+                sanitizeGarmentNameInput("${color.displayName()} $subLabel")
             }
             draft.copy(
                 selectedPrimaryColor = color,
@@ -234,11 +418,12 @@ class AddGarmentViewModel private constructor(
             val nextName = if (draft.hasCustomName) {
                 draft.name
             } else {
-                "${draft.selectedPrimaryColor.displayName()} ${preset.subCategory}"
+                sanitizeGarmentNameInput("${draft.selectedPrimaryColor.displayName()} ${preset.subCategory}")
             }
             draft.copy(
                 selectedPreset = preset,
                 selectedSlot = preset.slot,
+                customSubCategory = preset.subCategory,
                 name = nextName,
                 selectedFit = preset.fit,
                 selectedWarmth = preset.warmth,
@@ -249,6 +434,26 @@ class AddGarmentViewModel private constructor(
                 rainSensitive = preset.rainSensitive,
             )
         }
+    }
+
+    fun updateCustomSubCategory(subCategory: String) {
+        val sanitized = sanitizeGarmentNameInput(subCategory)
+        updateCurrentDraft { draft ->
+            val resolvedSub = sanitized.trim().ifBlank { draft.selectedPreset.subCategory }
+            val nextName = if (draft.hasCustomName) {
+                draft.name
+            } else {
+                sanitizeGarmentNameInput("${draft.selectedPrimaryColor.displayName()} $resolvedSub")
+            }
+            draft.copy(
+                customSubCategory = sanitized,
+                name = nextName,
+            )
+        }
+    }
+
+    fun updateFabric(fabric: FabricClass) {
+        updateCurrentDraft { it.copy(selectedFabric = fabric) }
     }
 
     fun updateName(name: String) {
@@ -318,7 +523,7 @@ class AddGarmentViewModel private constructor(
         viewModelScope.launch {
             val garment = draft.toGarment(nowEpochMs = clockMs())
             try {
-                repository.upsertGarment(garment)
+                repository.upsertGarment(garment, embeddingFp16 = draft.embeddingFp16)
                 unsavedCutoutPaths.remove(draft.imageCutoutPath)
                 advanceOrFinish(
                     incrementSaved = true,
@@ -375,6 +580,7 @@ class AddGarmentViewModel private constructor(
                     stage = AddGarmentStage.CAPTURE_OR_PICK,
                     reviewQueue = emptyList(),
                     currentReviewIndex = 0,
+                    isOutfitSplitResult = false,
                     isSaving = false,
                     errorMessage = null,
                 )
@@ -389,6 +595,8 @@ class AddGarmentViewModel private constructor(
 
     override fun onCleared() {
         super.onCleared()
+        ingestionJob?.cancel()
+        ingestionJob = null
         val captureToDelete = pendingCaptureFile
         pendingCaptureFile = null
         val leftover = synchronized(unsavedCutoutPaths) {
@@ -420,6 +628,7 @@ class AddGarmentViewModel private constructor(
                     savedCount = nextSavedCount,
                     isSaving = false,
                     showMoreAttributes = false,
+                    edgeAiTagNotice = null,
                 )
             }
         } else {
@@ -428,6 +637,7 @@ class AddGarmentViewModel private constructor(
                     stage = AddGarmentStage.CAPTURE_OR_PICK,
                     reviewQueue = emptyList(),
                     currentReviewIndex = 0,
+                    isOutfitSplitResult = false,
                     savedCount = nextSavedCount,
                     isSaving = false,
                 )

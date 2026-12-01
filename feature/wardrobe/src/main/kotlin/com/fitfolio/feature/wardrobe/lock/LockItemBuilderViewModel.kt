@@ -14,13 +14,26 @@ import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.scoring.TasteGraphEngine
 import com.fitfolio.core.ui.components.OutfitActionHelper
+import com.fitfolio.core.ui.components.SwapPreference
 import com.fitfolio.core.ui.components.SwapSheetState
+import com.fitfolio.core.ui.components.SwappedLookPin
+import com.fitfolio.core.weather.OpenMeteoClient
+import com.fitfolio.core.weather.WeatherLocation
+import com.fitfolio.core.weather.WeatherRepository
+import com.fitfolio.core.weather.WeatherSyncResult
+import com.fitfolio.core.weather.WeatherSyncSource
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -42,6 +55,14 @@ data class LockItemBuilderUiState(
     val activeSwapState: SwapSheetState? = null,
     val neverPairTarget: OutfitCandidate? = null,
     val feedbackBanner: String? = null,
+    val weatherLocationName: String? = null,
+    val presetCities: List<String> = emptyList(),
+    val citySearchQuery: String = "",
+    val citySearchResults: List<String> = emptyList(),
+    val isRefreshingWeather: Boolean = false,
+    val isSearchingCity: Boolean = false,
+    val weatherStatusMessage: String? = null,
+    val swapComparisonsByOutfitKey: Map<String, SwappedLookPin> = emptyMap(),
 )
 
 private data class LockControlsState(
@@ -53,6 +74,12 @@ private data class LockControlsState(
     val activeSwapState: SwapSheetState? = null,
     val neverPairTarget: OutfitCandidate? = null,
     val feedbackBanner: String? = null,
+    val citySearchQuery: String = "",
+    val searchedLocations: List<WeatherLocation> = emptyList(),
+    val isRefreshingWeather: Boolean = false,
+    val isSearchingCity: Boolean = false,
+    val weatherStatusMessage: String? = null,
+    val pinnedSwaps: List<SwappedLookPin> = emptyList(),
 )
 
 private data class WardrobeSnapshot(
@@ -68,18 +95,32 @@ class LockItemBuilderViewModel internal constructor(
     private val repository: WardrobeRepository,
     private val scoringEngine: OutfitScoringEngine,
     private val clockMs: () -> Long,
+    private val weatherRepository: WeatherRepository? = null,
 ) : ViewModel() {
 
     @Inject
-    constructor(repository: WardrobeRepository) : this(
+    constructor(
+        repository: WardrobeRepository,
+        weatherRepository: WeatherRepository,
+    ) : this(
         repository = repository,
         scoringEngine = OutfitScoringEngine.Default,
         clockMs = System::currentTimeMillis,
+        weatherRepository = weatherRepository,
     )
 
     private val controls = MutableStateFlow(LockControlsState())
     private var latestSnapshot: WardrobeSnapshot? = null
     private var latestContext: ScoringContext? = null
+    private var citySearchJob: Job? = null
+
+    init {
+        if (weatherRepository != null) {
+            viewModelScope.launch {
+                executeWeatherSync { weatherRepository.syncIfStale(forceRefresh = false) }
+            }
+        }
+    }
 
     private val wardrobeSnapshotFlow = combine(
         repository.observeGarments(),
@@ -97,20 +138,33 @@ class LockItemBuilderViewModel internal constructor(
         )
     }
 
+    private val selectedLocationFlow: Flow<WeatherLocation?> =
+        weatherRepository?.selectedLocation ?: flowOf(null)
+
+    private val presetCityNames: List<String> =
+        weatherRepository?.presetCities()?.map { it.name }.orEmpty()
+
     val uiState: StateFlow<LockItemBuilderUiState> = combine(
         wardrobeSnapshotFlow,
         controls,
-    ) { snapshot, ctrl ->
+        selectedLocationFlow,
+    ) { snapshot, ctrl, location ->
         latestSnapshot = snapshot
         val targetId = ctrl.garmentId
         if (targetId == null) {
-            return@combine LockItemBuilderUiState(isLoading = true)
+            return@combine LockItemBuilderUiState(
+                isLoading = true,
+                weatherLocationName = location?.displayLabel,
+                presetCities = presetCityNames,
+            )
         }
         val locked = snapshot.garments.firstOrNull { it.id == targetId }
         if (locked == null) {
             return@combine LockItemBuilderUiState(
                 isLoading = false,
                 notFound = true,
+                weatherLocationName = location?.displayLabel,
+                presetCities = presetCityNames,
             )
         }
 
@@ -123,6 +177,7 @@ class LockItemBuilderViewModel internal constructor(
             profiles = snapshot.profiles,
             pairEdges = snapshot.edges,
             totalLoggedWears = snapshot.totalWoreCount,
+            preferenceFeedbackCount = TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
         )
         latestContext = scoringContext
 
@@ -136,7 +191,20 @@ class LockItemBuilderViewModel internal constructor(
                 ignoreLockedItemCooldown = ctrl.ignoreLockedCooldown,
             ),
         )
-        val emptyReason = if (result.outfits.isEmpty()) {
+        val (displayedOutfits, swapComparisons) = OutfitActionHelper.applyPinnedSwaps(
+            generated = result.outfits,
+            pins = ctrl.pinnedSwaps,
+        ) { cand ->
+            scoringEngine.scoreOutfit(
+                top = cand.top,
+                bottom = cand.bottom,
+                footwear = cand.footwear,
+                layer = cand.layer,
+                context = scoringContext,
+                closetForDiagnosis = snapshot.garments,
+            )
+        }
+        val emptyReason = if (displayedOutfits.isEmpty()) {
             OutfitActionHelper.explainDominantVeto(result.stats.vetoCounts)
         } else {
             null
@@ -148,7 +216,7 @@ class LockItemBuilderViewModel internal constructor(
             ignoreLockedCooldown = ctrl.ignoreLockedCooldown,
             selectedLane = lane,
             weather = snapshot.weather,
-            outfits = result.outfits,
+            outfits = displayedOutfits,
             stats = result.stats,
             emptyReason = emptyReason,
             isLoading = false,
@@ -158,11 +226,22 @@ class LockItemBuilderViewModel internal constructor(
             activeSwapState = ctrl.activeSwapState,
             neverPairTarget = ctrl.neverPairTarget,
             feedbackBanner = ctrl.feedbackBanner,
+            weatherLocationName = location?.displayLabel,
+            presetCities = presetCityNames,
+            citySearchQuery = ctrl.citySearchQuery,
+            citySearchResults = ctrl.searchedLocations.map { it.displayLabel },
+            isRefreshingWeather = ctrl.isRefreshingWeather,
+            isSearchingCity = ctrl.isSearchingCity,
+            weatherStatusMessage = ctrl.weatherStatusMessage,
+            swapComparisonsByOutfitKey = swapComparisons,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = LockItemBuilderUiState(),
+        initialValue = LockItemBuilderUiState(
+            weatherLocationName = weatherRepository?.selectedLocation?.value?.displayLabel,
+            presetCities = presetCityNames,
+        ),
     )
 
     fun loadLockedGarment(garmentId: String) {
@@ -176,13 +255,14 @@ class LockItemBuilderViewModel internal constructor(
                     activeSwapState = null,
                     neverPairTarget = null,
                     feedbackBanner = null,
+                    pinnedSwaps = emptyList(),
                 )
             }
         }
     }
 
     fun selectLane(lane: OccasionLane) {
-        controls.update { it.copy(selectedLane = lane, feedbackBanner = null) }
+        controls.update { it.copy(selectedLane = lane, feedbackBanner = null, pinnedSwaps = emptyList()) }
     }
 
     fun toggleIgnoreLockedCooldown() {
@@ -205,8 +285,144 @@ class LockItemBuilderViewModel internal constructor(
                 precipProb = precipProb,
                 nowEpochMs = clockMs(),
             )
-            controls.update { it.copy(showWeatherSheet = false) }
+            controls.update {
+                it.copy(
+                    showWeatherSheet = false,
+                    pinnedSwaps = emptyList(),
+                    weatherStatusMessage = "Manual weather override applied",
+                )
+            }
         }
+    }
+
+    fun refreshLiveWeather() {
+        val weatherRepo = weatherRepository ?: return
+        if (controls.value.isRefreshingWeather) return
+        viewModelScope.launch {
+            executeWeatherSync { weatherRepo.syncIfStale(forceRefresh = true) }
+        }
+    }
+
+    fun selectPresetCity(cityName: String) {
+        val weatherRepo = weatherRepository ?: return
+        if (controls.value.isRefreshingWeather) return
+        val target = weatherRepo.presetCities().firstOrNull {
+            it.name.equals(cityName, ignoreCase = true) ||
+                it.displayLabel.equals(cityName, ignoreCase = true)
+        } ?: return
+        citySearchJob?.cancel()
+        controls.update {
+            it.copy(
+                citySearchQuery = "",
+                searchedLocations = emptyList(),
+                isSearchingCity = false,
+            )
+        }
+        viewModelScope.launch {
+            executeWeatherSync { weatherRepo.selectLocationAndRefresh(target) }
+        }
+    }
+
+    fun updateCitySearchQuery(query: String) {
+        val weatherRepo = weatherRepository ?: return
+        val sanitized = query.filterNot { it.isISOControl() }
+            .take(OpenMeteoClient.MAX_CITY_QUERY_LENGTH)
+        controls.update { it.copy(citySearchQuery = sanitized) }
+        citySearchJob?.cancel()
+        val trimmed = sanitized.trim()
+        if (trimmed.length < OpenMeteoClient.MIN_CITY_QUERY_LENGTH) {
+            controls.update {
+                it.copy(
+                    searchedLocations = emptyList(),
+                    isSearchingCity = false,
+                )
+            }
+            return
+        }
+        citySearchJob = viewModelScope.launch {
+            delay(150L)
+            controls.update { it.copy(isSearchingCity = true) }
+            val result = try {
+                weatherRepo.searchCities(trimmed)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                Result.failure(IllegalStateException("City search failed; check connection."))
+            }
+            result.fold(
+                onSuccess = { matches ->
+                    controls.update {
+                        it.copy(
+                            searchedLocations = matches,
+                            isSearchingCity = false,
+                            weatherStatusMessage = if (matches.isEmpty()) {
+                                "No cities found for \"$trimmed\"."
+                            } else {
+                                it.weatherStatusMessage
+                            },
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    controls.update {
+                        it.copy(
+                            searchedLocations = emptyList(),
+                            isSearchingCity = false,
+                            weatherStatusMessage = err.message ?: "Unable to search cities offline.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun selectSearchedCity(index: Int) {
+        val weatherRepo = weatherRepository ?: return
+        if (controls.value.isRefreshingWeather) return
+        val target = controls.value.searchedLocations.getOrNull(index) ?: return
+        citySearchJob?.cancel()
+        controls.update {
+            it.copy(
+                citySearchQuery = "",
+                searchedLocations = emptyList(),
+                isSearchingCity = false,
+            )
+        }
+        viewModelScope.launch {
+            executeWeatherSync { weatherRepo.selectLocationAndRefresh(target) }
+        }
+    }
+
+    private suspend fun executeWeatherSync(block: suspend () -> WeatherSyncResult) {
+        controls.update { it.copy(isRefreshingWeather = true) }
+        try {
+            val result = block()
+            controls.update {
+                it.copy(
+                    isRefreshingWeather = false,
+                    weatherStatusMessage = formatSyncStatusMessage(result),
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            controls.update {
+                it.copy(
+                    isRefreshingWeather = false,
+                    weatherStatusMessage = "Offline; using cached weather.",
+                )
+            }
+        }
+    }
+
+    private fun formatSyncStatusMessage(result: WeatherSyncResult): String = when (result.source) {
+        WeatherSyncSource.NETWORK_REFRESHED ->
+            "Synced ${result.location.name} via Open-Meteo"
+        WeatherSyncSource.CACHE_FRESH ->
+            "Cached ${result.location.name} weather (< 6h)"
+        WeatherSyncSource.OFFLINE_CACHE_FALLBACK,
+        WeatherSyncSource.OFFLINE_DEFAULT_FALLBACK ->
+            result.errorMessage ?: "Offline; using cached weather."
     }
 
     fun onWoreThis(outfit: OutfitCandidate) {
@@ -225,6 +441,7 @@ class LockItemBuilderViewModel internal constructor(
                 controls.update {
                     it.copy(
                         isSubmittingFeedback = false,
+                        pinnedSwaps = emptyList(),
                         feedbackBanner = "Logged outfit wear & updated taste graph.",
                     )
                 }
@@ -270,11 +487,20 @@ class LockItemBuilderViewModel internal constructor(
         replacementOutfit: OutfitCandidate,
     ) {
         val state = uiState.value
+        val previousPins = controls.value.pinnedSwaps
         if (controls.value.isSubmittingFeedback) return
+        val nextPinned = OutfitActionHelper.upsertPinnedSwap(
+            existingPins = previousPins,
+            currentOutfits = state.outfits,
+            displayedOriginal = originalOutfit,
+            swappedSlot = swappedSlot,
+            replacement = replacementOutfit,
+        )
         controls.update {
             it.copy(
                 isSubmittingFeedback = true,
                 activeSwapState = null,
+                pinnedSwaps = nextPinned,
                 feedbackBanner = null,
             )
         }
@@ -291,14 +517,66 @@ class LockItemBuilderViewModel internal constructor(
                 controls.update {
                     it.copy(
                         isSubmittingFeedback = false,
-                        feedbackBanner = "Updated affinities from swap — ${replacementOutfit.label()}",
+                        feedbackBanner = "Swapped ${swappedSlot.name.lowercase()} — rate how it looks below to train ML.",
                     )
                 }
             } catch (_: Throwable) {
                 controls.update {
                     it.copy(
                         isSubmittingFeedback = false,
+                        pinnedSwaps = previousPins,
                         feedbackBanner = "Could not record swap feedback.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun rateSwap(outfit: OutfitCandidate, preferSwapped: Boolean) {
+        val state = uiState.value
+        if (controls.value.isSubmittingFeedback) return
+        val key = OutfitActionHelper.outfitKey(outfit)
+        val pin = controls.value.pinnedSwaps.firstOrNull { OutfitActionHelper.outfitKey(it.replacementOutfit) == key }
+            ?: return
+        val previousPins = controls.value.pinnedSwaps
+        val updatedPins = if (preferSwapped) {
+            OutfitActionHelper.markPinnedSwapPreference(previousPins, outfit, SwapPreference.BETTER)
+        } else {
+            OutfitActionHelper.removePinnedSwapFor(previousPins, outfit)
+        }
+        controls.update {
+            it.copy(
+                isSubmittingFeedback = true,
+                pinnedSwaps = updatedPins,
+                feedbackBanner = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                OutfitActionHelper.recordSwapPreference(
+                    repository = repository,
+                    pin = pin,
+                    preferSwapped = preferSwapped,
+                    lane = state.selectedLane,
+                    weather = state.weather,
+                    nowEpochMs = clockMs(),
+                )
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        feedbackBanner = if (preferSwapped) {
+                            "ML trained: ${pin.replacementPieceName} rated better than ${pin.replacedPieceName}."
+                        } else {
+                            "Restored ${pin.replacedPieceName} & trained ML on your preference."
+                        },
+                    )
+                }
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        pinnedSwaps = previousPins,
+                        feedbackBanner = "Could not save swap rating.",
                     )
                 }
             }
@@ -337,6 +615,7 @@ class LockItemBuilderViewModel internal constructor(
                 controls.update {
                     it.copy(
                         isSubmittingFeedback = false,
+                        pinnedSwaps = emptyList(),
                         feedbackBanner = "Pair permanently vetoed.",
                     )
                 }

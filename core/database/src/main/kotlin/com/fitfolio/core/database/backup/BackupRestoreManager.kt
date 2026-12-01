@@ -393,6 +393,25 @@ class BackupRestoreManager(
                     }
                 }
             }
+
+            connection.prepare("SELECT id, days, garment_ids_json FROM trip_packs").use { stmt ->
+                while (stmt.step()) {
+                    if (stmt.isNull(0) || stmt.isNull(1) || stmt.isNull(2)) {
+                        throw BackupValidationException("NULL trip_packs field in backup database")
+                    }
+                    val packId = stmt.getText(0)
+                    val days = stmt.getLong(1)
+                    val garmentIdsRaw = stmt.getText(2)
+                    if (packId.isBlank() || days < 1L) {
+                        throw BackupValidationException("Invalid trip_packs metadata in backup database")
+                    }
+                    try {
+                        strictJson.decodeFromString<List<String>>(garmentIdsRaw)
+                    } catch (e: Exception) {
+                        throw BackupValidationException("Invalid trip_packs garment_ids_json in backup database", e)
+                    }
+                }
+            }
         } finally {
             connection.close()
         }

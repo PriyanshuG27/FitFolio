@@ -179,6 +179,21 @@ class Stage4TasteAndSolversTest {
         assertTrue(overrideCooldown.outfits.isNotEmpty())
         assertTrue(overrideCooldown.outfits.all { it.layer?.id == "l_olive" })
 
+        val laundryCloset = listOf(
+            brownPullover.copy(inLaundry = true),
+            jeans.copy(inLaundry = true),
+            whiteShoe.copy(cooldownUntilEpochMs = 9_999_999L),
+        )
+        val scanResult = engine.solveLockedItem(
+            closet = laundryCloset,
+            request = LockItemRequest(
+                lockedGarments = listOf(oliveLayer),
+                context = ctx,
+                ignoreAllCooldowns = true,
+            ),
+        )
+        assertTrue(scanResult.outfits.isNotEmpty())
+
         val baseOutfit = lockResult.outfits.first()
         val shoeSwaps = engine.swapSlotCandidates(
             outfit = baseOutfit,
@@ -189,5 +204,43 @@ class Stage4TasteAndSolversTest {
         assertTrue(shoeSwaps.isNotEmpty())
         assertTrue(shoeSwaps.none { it.footwear.id == baseOutfit.footwear.id })
         assertTrue(shoeSwaps.all { it.top.id == baseOutfit.top.id && it.bottom.id == baseOutfit.bottom.id })
+
+        // Swap preference ML rating ("Looks Better" vs "Original Better") + day-1 cold-start ramp
+        val swappedOutfit = shoeSwaps.first()
+        val afterInitialSwap = TasteGraphEngine.recordSwapOnePiece(
+            edges = emptyList(),
+            outfit = baseOutfit,
+            swappedSlot = GarmentSlot.FOOTWEAR,
+            nowEpochMs = 7_000L,
+        )
+        val afterLooksBetter = TasteGraphEngine.recordSwapPreference(
+            edges = afterInitialSwap,
+            originalOutfit = baseOutfit,
+            swappedOutfit = swappedOutfit,
+            swappedSlot = GarmentSlot.FOOTWEAR,
+            preferSwapped = true,
+            nowEpochMs = 8_000L,
+        )
+        val boostedEdge = afterLooksBetter.first {
+            val (a, b) = PairEdge.canonicalKey(swappedOutfit.top.id, swappedOutfit.footwear.id)
+            it.itemAId == a && it.itemBId == b
+        }
+        assertEquals(TasteGraphEngine.SWAP_BETTER_AFFINITY_DELTA, boostedEdge.affinityScore, 1e-6)
+        assertTrue(TasteGraphEngine.estimatePreferenceFeedbackCount(afterLooksBetter) > 0)
+
+        // Rating "Original Better" recovers the initial -0.35 swap penalty cleanly to +0.35 net
+        val afterOriginalBetter = TasteGraphEngine.recordSwapPreference(
+            edges = afterInitialSwap,
+            originalOutfit = baseOutfit,
+            swappedOutfit = swappedOutfit,
+            swappedSlot = GarmentSlot.FOOTWEAR,
+            preferSwapped = false,
+            nowEpochMs = 9_000L,
+        )
+        val restoredEdge = afterOriginalBetter.first {
+            val (a, b) = PairEdge.canonicalKey(baseOutfit.top.id, baseOutfit.footwear.id)
+            it.itemAId == a && it.itemBId == b
+        }
+        assertEquals(0.35, restoredEdge.affinityScore, 1e-6)
     }
 }

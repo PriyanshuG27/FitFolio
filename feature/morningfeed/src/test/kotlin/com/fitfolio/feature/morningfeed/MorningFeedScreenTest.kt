@@ -6,11 +6,15 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -125,5 +129,179 @@ class MorningFeedScreenTest {
             composeRule.onAllNodesWithText("Gym Tee").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Gym Tee").assertIsDisplayed()
+    }
+
+    @Test
+    fun buyCheckButtonAndLiveWeatherSheetWork() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        var scannerOpened = false
+        var refreshed = false
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state.copy(
+                        weatherLocationName = "New Delhi, Delhi, India",
+                        presetCities = listOf("New Delhi", "Tokyo"),
+                        weatherStatusMessage = "Synced New Delhi via Open-Meteo",
+                    ),
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onRefreshLiveWeather = { refreshed = true },
+                    onSelectPresetCity = {},
+                    onCitySearchQueryChange = {},
+                    onSelectSearchedCity = {},
+                    onOpenStoreScanner = { scannerOpened = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Buy Check").performClick()
+        assertTrue(scannerOpened)
+
+        composeRule.onNodeWithText("21°C • Dry").performClick()
+        composeRule.onNodeWithText("Open-Meteo Live Weather (No GPS)").assertIsDisplayed()
+        composeRule.onNodeWithText("New Delhi, Delhi, India").assertIsDisplayed()
+        composeRule.onNodeWithText("Synced New Delhi via Open-Meteo").assertIsDisplayed()
+        composeRule.onNodeWithText("Tokyo").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").performClick()
+        assertTrue(refreshed)
+    }
+
+    @Test
+    fun settingsIconAndEdgeAiWildcardFilterRenderWhenEnabled() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        var settingsOpened = false
+        var wildcardApplied = false
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state.copy(
+                        edgeAiAvailable = true,
+                        wildcardQuery = "date night",
+                    ),
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onRequestStylingTip = {},
+                    onOpenSettings = { settingsOpened = true },
+                    onWildcardQueryChange = {},
+                    onApplyWildcardFilter = { wildcardApplied = true },
+                    onClearWildcardFilter = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Settings").performClick()
+        assertTrue(settingsOpened)
+
+        composeRule.onNodeWithText("Filter").performClick()
+        assertTrue(wildcardApplied)
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Edge-AI Styling Tip").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun swapDisplaysReplacementInCardAndLooksBetterRatingTrainsMl() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onRateSwap = vm::rateSwap,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Swap 1").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open slot picker -> choose Top -> click replacement card directly inside SwapOnePieceBottomSheet
+        composeRule.onAllNodesWithText("Swap 1").onFirst().performClick()
+        composeRule.onNodeWithText("Swap One Piece").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Top:", substring = true).onFirst().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("CURATED ALTERNATIVES").fetchSemanticsNodes().isNotEmpty()
+        }
+        val firstCandidate = vm.uiState.value.activeSwapState!!.candidates.first()
+        composeRule.onAllNodesWithText(firstCandidate.top.name).onLast().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Looks Better").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Original Better").assertIsDisplayed()
+        composeRule.onNodeWithText("Looks Better").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Rated better than FitFolio pick — ML taste updated").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, repo.swapPreferenceCalls)
     }
 }

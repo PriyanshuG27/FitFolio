@@ -66,6 +66,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:scoring"))
     implementation(project(":core:database"))
+    implementation(project(":core:weather"))
     implementation(project(":core:ui"))
 
     implementation(libs.androidx.core.ktx)

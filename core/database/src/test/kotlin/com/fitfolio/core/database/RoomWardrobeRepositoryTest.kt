@@ -280,4 +280,46 @@ class RoomWardrobeRepositoryTest {
         assertFalse(cutoutFile.exists())
         assertTrue(repository.getAllPairEdges().none { it.itemAId == "g_emb" || it.itemBId == "g_emb" })
     }
+
+    @Test
+    fun `recordSwapPreference persists swapped and restored affinity deltas in Room`() = runBlocking {
+        val tOrig = sampleGarment("t_orig", "Original Tee", GarmentSlot.TOP)
+        val tNew = sampleGarment("t_new", "Swapped Polo", GarmentSlot.TOP)
+        val b = sampleGarment("b_jeans", "Jeans", GarmentSlot.BOTTOM)
+        val s = sampleGarment("s_shoe", "Sneaker", GarmentSlot.FOOTWEAR)
+        repository.upsertGarment(tOrig)
+        repository.upsertGarment(tNew)
+        repository.upsertGarment(b)
+        repository.upsertGarment(s)
+
+        repository.recordSwapPreference(
+            originalTopId = tOrig.id,
+            originalBottomId = b.id,
+            originalFootwearId = s.id,
+            swappedTopId = tNew.id,
+            swappedBottomId = b.id,
+            swappedFootwearId = s.id,
+            swappedSlot = GarmentSlot.TOP,
+            preferSwapped = true,
+            lane = OccasionLane.COLLEGE,
+            nowEpochMs = 4_000L,
+        )
+        assertEquals(0.45, repository.getPairEdge(tNew.id, b.id)!!.affinityScore, 1e-6)
+        assertEquals(-0.25, repository.getPairEdge(tOrig.id, b.id)!!.affinityScore, 1e-6)
+
+        repository.recordSwapPreference(
+            originalTopId = tOrig.id,
+            originalBottomId = b.id,
+            originalFootwearId = s.id,
+            swappedTopId = tNew.id,
+            swappedBottomId = b.id,
+            swappedFootwearId = s.id,
+            swappedSlot = GarmentSlot.TOP,
+            preferSwapped = false,
+            lane = OccasionLane.COLLEGE,
+            nowEpochMs = 5_000L,
+        )
+        assertEquals(0.45, repository.getPairEdge(tOrig.id, b.id)!!.affinityScore, 1e-6)
+        assertEquals(0.10, repository.getPairEdge(tNew.id, b.id)!!.affinityScore, 1e-6)
+    }
 }
