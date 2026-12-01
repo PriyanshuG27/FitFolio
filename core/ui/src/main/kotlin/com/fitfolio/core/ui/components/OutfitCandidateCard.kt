@@ -1,13 +1,14 @@
 package com.fitfolio.core.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -55,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -66,6 +69,7 @@ import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
@@ -75,8 +79,8 @@ import kotlin.math.roundToInt
 
 /**
  * Editorial lookbook card featuring a warm-oat studio flat-lay composition,
- * Instrument Serif look archetype headline, perceptual score pills, smart swap diagnosis,
- * Edge-AI styling tips, and tactile pill actions.
+ * Instrument Serif look archetype headline, collapsible perceptual score breakdown,
+ * 4-level tap-rating bar, smart swap diagnosis, Edge-AI styling tips, and tactile pill actions.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,10 +101,13 @@ fun OutfitCandidateCard(
     laneHint: OccasionLane? = null,
     swapComparison: SwappedLookPin? = null,
     onRateSwap: ((preferSwapped: Boolean) -> Unit)? = null,
+    currentRating: OutfitRatingLevel? = null,
+    onRateOutfit: ((OutfitRatingLevel) -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
     var showSlotPicker by remember { mutableStateOf(false) }
+    var showScoreBreakdown by remember { mutableStateOf(false) }
     val archetype = remember(outfit, laneHint) {
         LookArchetypeNamer.describe(outfit, laneHint)
     }
@@ -115,7 +122,7 @@ fun OutfitCandidateCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 1. Score + Untried badge header
+            // 1. Score (tappable to toggle breakdown) + Untried badge header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -126,15 +133,32 @@ fun OutfitCandidateCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
+                        onClick = { showScoreBreakdown = !showScoreBreakdown },
                         shape = CircleShape,
                         color = semantic.scorePositiveContainer,
+                        modifier = Modifier.pressableScale(pressedScale = 0.96f),
                     ) {
-                        Text(
-                            text = "${outfit.score.roundToInt()} Match",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = semantic.scorePositiveContent,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "${outfit.score.roundToInt()} Match",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = semantic.scorePositiveContent,
+                            )
+                            Icon(
+                                imageVector = if (showScoreBreakdown) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = null,
+                                tint = semantic.scorePositiveContent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     if (outfit.isUntriedMatch) {
                         Surface(
@@ -192,57 +216,14 @@ fun OutfitCandidateCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
 
-            // 3. Tappable Garment Legend Pills (single horizontal strip keeps CTAs visible above fold)
-            val pieces = remember(outfit) {
-                buildList {
-                    add(outfit.top)
-                    outfit.layer?.let { add(it) }
-                    add(outfit.bottom)
-                    add(outfit.footwear)
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            ) {
-                pieces.forEach { garment ->
-                    Surface(
-                        onClick = { onGarmentClick?.invoke(garment) },
-                        enabled = onGarmentClick != null,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.pressableScale(enabled = onGarmentClick != null, pressedScale = 0.96f),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            ColorDot(colorBucket = garment.primaryColor, size = 10.dp)
-                            Text(
-                                text = garment.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3b. Swap comparison & ML preference rating ("Looks Better" vs "Original Better")
+            // 3. Swap comparison card ("Looks Better" / "Original Better") OR 4-level tap-rating bar
             AnimatedVisibility(
                 visible = swapComparison != null,
                 enter = fadeIn() + expandVertically(),
@@ -380,6 +361,20 @@ fun OutfitCandidateCard(
                             }
                         }
                     }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = swapComparison == null && onRateOutfit != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                if (onRateOutfit != null) {
+                    OutfitRatingBar(
+                        currentRating = currentRating,
+                        enabled = !isFeedbackBusy,
+                        onRateOutfit = onRateOutfit,
+                    )
                 }
             }
 
@@ -533,103 +528,120 @@ fun OutfitCandidateCard(
                 )
             }
 
-            // 6. Scoring metric breakdown row
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            // 6. Collapsible scoring metric breakdown drawer (toggled via "XX Match" pill)
+            AnimatedVisibility(
+                visible = showScoreBreakdown,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
             ) {
-                ScoreMetricPill("Color ${outfit.colorScore.roundToInt()}")
-                ScoreMetricPill("Fit ${outfit.silhouetteScore.roundToInt()}")
-                ScoreMetricPill("Shoes ${outfit.footwearScore.roundToInt()}")
-                ScoreMetricPill("Face ${outfit.faceScore.roundToInt()}")
-                outfit.neuralScore?.let { neural ->
-                    ScoreMetricPill("Neural ${neural.roundToInt()}")
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ScoreMetricPill("Color ${outfit.colorScore.roundToInt()}")
+                        ScoreMetricPill("Fit ${outfit.silhouetteScore.roundToInt()}")
+                        ScoreMetricPill("Shoes ${outfit.footwearScore.roundToInt()}")
+                        ScoreMetricPill("Face ${outfit.faceScore.roundToInt()}")
+                        outfit.neuralScore?.let { neural ->
+                            ScoreMetricPill("Neural ${neural.roundToInt()}")
+                        }
+                    }
+                    Text(
+                        text = outfit.label(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 7. Editorial Pill Action Bar (Closeté-inspired primary pair + clean veto tile)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            // 7. Editorial Pill Action Bar (Swap 1 + Wore This + compact Never Pair icon button)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { showSlotPicker = true },
+                    enabled = !isFeedbackBusy,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 46.dp)
+                        .pressableScale(enabled = !isFeedbackBusy),
                 ) {
-                    OutlinedButton(
-                        onClick = { showSlotPicker = true },
-                        enabled = !isFeedbackBusy,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 46.dp)
-                            .pressableScale(enabled = !isFeedbackBusy),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fitfolio_swap),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Swap 1", maxLines = 1)
-                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_fitfolio_swap),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Swap 1",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
 
-                    Button(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onWoreThis()
-                        },
-                        enabled = !isFeedbackBusy,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .defaultMinSize(minHeight = 46.dp)
-                            .pressableScale(enabled = !isFeedbackBusy),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Wore This", maxLines = 1)
-                    }
+                Button(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onWoreThis()
+                    },
+                    enabled = !isFeedbackBusy,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .defaultMinSize(minHeight = 46.dp)
+                        .pressableScale(enabled = !isFeedbackBusy),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Wore This",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
 
                 Surface(
                     onClick = onNeverPair,
                     enabled = !isFeedbackBusy,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 40.dp)
-                        .pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.98f),
+                        .size(46.dp)
+                        .pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.92f),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painter = painterResource(R.drawable.ic_fitfolio_block),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Never Pair",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            contentDescription = "Never Pair",
+                            tint = if (isFeedbackBusy) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -801,6 +813,149 @@ private fun FlatLayPieceFrame(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutfitRatingBar(
+    currentRating: OutfitRatingLevel?,
+    enabled: Boolean,
+    onRateOutfit: (OutfitRatingLevel) -> Unit,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutfitRatingLevel.entries.forEach { level ->
+                    val isSelected = level == currentRating
+                    val (activeContainer, activeContent, activeBorder) = when (level) {
+                        OutfitRatingLevel.PASS -> Triple(
+                            MaterialTheme.colorScheme.errorContainer,
+                            MaterialTheme.colorScheme.onErrorContainer,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                        )
+                        OutfitRatingLevel.MEH -> Triple(
+                            semantic.bronzeSoft,
+                            MaterialTheme.colorScheme.onTertiaryContainer,
+                            semantic.bronzeAccent.copy(alpha = 0.35f),
+                        )
+                        OutfitRatingLevel.GOOD -> Triple(
+                            semantic.scorePositiveContainer,
+                            semantic.scorePositiveContent,
+                            semantic.scorePositiveContent.copy(alpha = 0.28f),
+                        )
+                        OutfitRatingLevel.LOVE -> Triple(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.onPrimary,
+                            MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    val containerColor by animateColorAsState(
+                        targetValue = if (isSelected) activeContainer else Color.Transparent,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "ratingBg_${level.name}",
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "ratingFg_${level.name}",
+                    )
+                    val borderColor by animateColorAsState(
+                        targetValue = if (isSelected) activeBorder else Color.Transparent,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "ratingBorder_${level.name}",
+                    )
+
+                    Surface(
+                        selected = isSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(
+                                if (level == OutfitRatingLevel.LOVE) {
+                                    HapticFeedbackType.LongPress
+                                } else {
+                                    HapticFeedbackType.TextHandleMove
+                                },
+                            )
+                            onRateOutfit(level)
+                        },
+                        enabled = enabled,
+                        shape = CircleShape,
+                        color = containerColor,
+                        contentColor = contentColor,
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 36.dp)
+                            .pressableScale(enabled = enabled, pressedScale = 0.95f),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = level.label,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelLarge
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
+                                color = if (enabled) contentColor else contentColor.copy(alpha = 0.5f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = currentRating != null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = semantic.scorePositiveContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = semantic.scorePositiveContent,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "Saved to personal taste",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.scorePositiveContent,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
