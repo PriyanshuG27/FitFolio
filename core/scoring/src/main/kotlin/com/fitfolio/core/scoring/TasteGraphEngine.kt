@@ -3,6 +3,7 @@ package com.fitfolio.core.scoring
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringMode
 import kotlin.math.ln
@@ -15,6 +16,7 @@ import kotlin.math.sqrt
 object TasteGraphEngine {
     const val FIVE_DAYS_MS: Long = 5L * 24L * 60L * 60L * 1000L
     const val WORE_AFFINITY_DELTA: Double = 0.25
+    const val RATING_PAIR_SCALE: Double = 0.30
     const val SWAP_AFFINITY_DELTA: Double = -0.35
     const val SWAP_BETTER_AFFINITY_DELTA: Double = 0.45
     const val SWAP_BETTER_KEPT_BONUS: Double = 0.15
@@ -106,6 +108,25 @@ object TasteGraphEngine {
     }
 
     /**
+     * Blends pairwise graph score [pairScore] with generalized LinUCB [banditScore]
+     * using `beta = min(0.60, banditUpdateCount / 25.0 * 0.60)`.
+     * Returns [pairScore] unchanged when [banditScore] is null/non-finite or [banditUpdateCount] <= 0.
+     */
+    fun blendPersonalScore(
+        pairScore: Double,
+        banditScore: Double?,
+        banditUpdateCount: Int,
+    ): Double {
+        val safePair = if (pairScore.isFinite()) pairScore.coerceIn(0.0, 100.0) else 50.0
+        val beta = PersonalTasteBandit.banditPersonalWeight(banditUpdateCount)
+        if (beta <= 0.0 || banditScore == null || !banditScore.isFinite()) {
+            return safePair
+        }
+        val safeBandit = banditScore.coerceIn(0.0, 100.0)
+        return ((1.0 - beta) * safePair + beta * safeBandit).coerceIn(0.0, 100.0)
+    }
+
+    /**
      * Cold-start to mature ensemble schedule (Doc 04 Section 5.3):
      * - [ScoringMode.RULES_ONLY]: returns [ruleScore] unchanged (1:1 Phase 0 parity).
      * - [ScoringMode.HYBRID_TASTE]:
@@ -185,6 +206,90 @@ object TasteGraphEngine {
                     itemBId = key.second,
                     affinityScore = nextAffinity,
                     pairWearCount = (existing?.pairWearCount ?: 0) + 1,
+                    vetoed = existing?.vetoed ?: false,
+                    updatedAtEpochMs = nowEpochMs,
+                )
+            }
+        }
+        return map.values.toList()
+    }
+
+    /**
+     * Applies an explicit Home tap-rating (without laundry or wear-count side effects) to all
+     * distinct garment pairs in [outfit], adding `RATING_PAIR_SCALE * reward` (`0.30 * reward`,
+     * clamped to `[-2.0, +2.0]`) while leaving `pairWearCount` and `vetoed` unchanged.
+     */
+    fun recordOutfitRating(
+        edges: List<PairEdge>,
+        outfit: OutfitCandidate,
+        reward: Double,
+        nowEpochMs: Long,
+    ): List<PairEdge> = recordOutfitRating(
+        edges = edges,
+        topId = outfit.top.id,
+        bottomId = outfit.bottom.id,
+        footwearId = outfit.footwear.id,
+        layerId = outfit.layer?.id,
+        reward = reward,
+        nowEpochMs = nowEpochMs,
+    )
+
+    fun recordOutfitRating(
+        edges: List<PairEdge>,
+        outfit: OutfitCandidate,
+        rating: OutfitRatingLevel,
+        nowEpochMs: Long,
+    ): List<PairEdge> = recordOutfitRating(
+        edges = edges,
+        outfit = outfit,
+        reward = rating.reward,
+        nowEpochMs = nowEpochMs,
+    )
+
+    fun recordOutfitRating(
+        edges: List<PairEdge>,
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String? = null,
+        rating: OutfitRatingLevel,
+        nowEpochMs: Long,
+    ): List<PairEdge> = recordOutfitRating(
+        edges = edges,
+        topId = topId,
+        bottomId = bottomId,
+        footwearId = footwearId,
+        layerId = layerId,
+        reward = rating.reward,
+        nowEpochMs = nowEpochMs,
+    )
+
+    fun recordOutfitRating(
+        edges: List<PairEdge>,
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String? = null,
+        reward: Double,
+        nowEpochMs: Long,
+    ): List<PairEdge> {
+        require(reward.isFinite() && reward in PersonalTasteBandit.MIN_REWARD..PersonalTasteBandit.MAX_REWARD) {
+            "reward must be finite and in [${PersonalTasteBandit.MIN_REWARD}, ${PersonalTasteBandit.MAX_REWARD}], got $reward"
+        }
+        val delta = RATING_PAIR_SCALE * reward
+        val map = edges.toCanonicalMutableMap()
+        val ids = listOfNotNull(topId, bottomId, footwearId, layerId).distinct()
+        for (i in ids.indices) {
+            for (j in i + 1 until ids.size) {
+                val key = PairEdge.canonicalKey(ids[i], ids[j])
+                val existing = map[key]
+                val nextAffinity = ((existing?.affinityScore ?: 0.0) + delta)
+                    .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
+                map[key] = PairEdge(
+                    itemAId = key.first,
+                    itemBId = key.second,
+                    affinityScore = nextAffinity,
+                    pairWearCount = existing?.pairWearCount ?: 0,
                     vetoed = existing?.vetoed ?: false,
                     updatedAtEpochMs = nowEpochMs,
                 )

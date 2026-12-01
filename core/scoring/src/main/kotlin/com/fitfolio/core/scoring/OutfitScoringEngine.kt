@@ -33,10 +33,14 @@ class OutfitScoringEngine(
     private val ucb1Beta: Double = TasteGraphEngine.DEFAULT_UCB1_BETA,
     private val neuralScorer: NeuralCompatibilityScorer? = null,
     private val neuralBatchLimit: Int = DEFAULT_NEURAL_BATCH_LIMIT,
+    private val banditUncertaintyBatchLimit: Int = BANDIT_UNCERTAINTY_BATCH_LIMIT,
 ) {
     init {
         require(neuralBatchLimit >= 0) {
             "neuralBatchLimit must be >= 0, got $neuralBatchLimit"
+        }
+        require(banditUncertaintyBatchLimit >= 0) {
+            "banditUncertaintyBatchLimit must be >= 0, got $banditUncertaintyBatchLimit"
         }
     }
 
@@ -409,23 +413,59 @@ class OutfitScoringEngine(
         return result.outfits
     }
 
-    private class RawScoreAccumulator(initialCapacity: Int) {
+    private class RawScoreAccumulator(
+        initialCapacity: Int,
+        private val trackBanditSlots: Boolean,
+    ) {
         var rules = DoubleArray(initialCapacity)
         var personals = DoubleArray(initialCapacity)
         var novelties = DoubleArray(initialCapacity)
+        var pairPersonals = if (trackBanditSlots) DoubleArray(initialCapacity) else EMPTY_DOUBLES
+        var topIndices = if (trackBanditSlots) IntArray(initialCapacity) else EMPTY_INTS
+        var bottomIndices = if (trackBanditSlots) IntArray(initialCapacity) else EMPTY_INTS
+        var footwearIndices = if (trackBanditSlots) IntArray(initialCapacity) else EMPTY_INTS
+        var layerIndices = if (trackBanditSlots) IntArray(initialCapacity) else EMPTY_INTS
         var size = 0
 
-        fun add(rule: Double, personal: Double, novelty: Double) {
+        fun add(
+            rule: Double,
+            personal: Double,
+            novelty: Double,
+            pairPersonal: Double = personal,
+            topIdx: Int = -1,
+            bottomIdx: Int = -1,
+            footwearIdx: Int = -1,
+            layerIdx: Int = -1,
+        ) {
             if (size == rules.size) {
                 val nextCap = maxOf(16, rules.size * 2)
                 rules = rules.copyOf(nextCap)
                 personals = personals.copyOf(nextCap)
                 novelties = novelties.copyOf(nextCap)
+                if (trackBanditSlots) {
+                    pairPersonals = pairPersonals.copyOf(nextCap)
+                    topIndices = topIndices.copyOf(nextCap)
+                    bottomIndices = bottomIndices.copyOf(nextCap)
+                    footwearIndices = footwearIndices.copyOf(nextCap)
+                    layerIndices = layerIndices.copyOf(nextCap)
+                }
             }
             rules[size] = rule
             personals[size] = personal
             novelties[size] = novelty
+            if (trackBanditSlots) {
+                pairPersonals[size] = pairPersonal
+                topIndices[size] = topIdx
+                bottomIndices[size] = bottomIdx
+                footwearIndices[size] = footwearIdx
+                layerIndices[size] = layerIdx
+            }
             size++
+        }
+
+        private companion object {
+            val EMPTY_DOUBLES = DoubleArray(0)
+            val EMPTY_INTS = IntArray(0)
         }
     }
 
@@ -469,6 +509,29 @@ class OutfitScoringEngine(
             null
         }
 
+        val activeBanditState = if (context.mode == ScoringMode.HYBRID_TASTE) {
+            context.banditState?.takeIf { it.updateCount > 0 }
+        } else {
+            null
+        }
+        val banditEvaluator = if (activeBanditState != null) {
+            BanditFeatureEvaluator(
+                state = activeBanditState,
+                tops = tops,
+                bottoms = bottoms,
+                footwears = footwears,
+                layerChoices = layerChoices,
+                context = context,
+            )
+        } else {
+            null
+        }
+        val banditScratch = if (activeBanditState != null) {
+            FloatArray(PersonalTasteBandit.FEATURE_DIM)
+        } else {
+            null
+        }
+
         val faceModifiers = buildFaceModifierArray(context)
         val edgeIndex = PairEdgeIndex.build(context.pairEdges)
 
@@ -483,7 +546,11 @@ class OutfitScoringEngine(
         val totalCandidates = tops.size * bottoms.size * footwears.size * layerChoices.size
         val passedCap = minOf(totalCandidates, 1024)
         val passed = ArrayList<OutfitCandidate>(passedCap)
-        val rawAcc = if (activeNeuralScorer != null) RawScoreAccumulator(passedCap) else null
+        val rawAcc = if (activeNeuralScorer != null || activeBanditState != null) {
+            RawScoreAccumulator(maxOf(1, passedCap), trackBanditSlots = activeBanditState != null)
+        } else {
+            null
+        }
 
         for (ti in tops.indices) {
             val top = tops[ti]
@@ -529,6 +596,12 @@ class OutfitScoringEngine(
                                     layerDenseId = ld,
                                     neuralScore = null,
                                     rawAccumulator = rawAcc,
+                                    banditEvaluator = banditEvaluator,
+                                    topIdx = ti,
+                                    bottomIdx = bi,
+                                    footwearIdx = fi,
+                                    layerIdx = li,
+                                    banditScratch = banditScratch,
                                 ),
                             )
                         }
@@ -538,10 +611,9 @@ class OutfitScoringEngine(
         }
 
         var diagnosisPreds: IdentityHashMap<OutfitCandidate, NeuralOutfitPrediction>? = null
-        if (activeNeuralScorer != null && rawAcc != null && passed.isNotEmpty()) {
-            // Sort indices descending by pre-neural score while keeping raw component alignment.
-            val indices = Array(passed.size) { it }
-            indices.sortWith { ia, ib -> passed[ib].score.compareTo(passed[ia].score) }
+        if ((activeNeuralScorer != null || activeBanditState != null) && rawAcc != null && passed.isNotEmpty()) {
+            // Sort indices descending by preliminary score while keeping raw component alignment.
+            val indices = sortIndicesByScoreDescending(passed)
 
             val sortedPassed = ArrayList<OutfitCandidate>(passed.size)
             val sortedRules = DoubleArray(passed.size)
@@ -555,34 +627,83 @@ class OutfitScoringEngine(
                 sortedNovelties[pos] = rawAcc.novelties[orig]
             }
 
-            val batchCount = minOf(sortedPassed.size, neuralBatchLimit)
-            val tuples = List(batchCount) { idx ->
-                val c = sortedPassed[idx]
-                NeuralOutfitTuple(top = c.top, bottom = c.bottom, footwear = c.footwear, layer = c.layer)
+            if (activeBanditState != null && banditEvaluator != null && banditScratch != null) {
+                val uncertaintyBatch = minOf(sortedPassed.size, banditUncertaintyBatchLimit)
+                val effectiveWears = context.totalLoggedWears + context.preferenceFeedbackCount
+                for (pos in 0 until uncertaintyBatch) {
+                    val rawRule = sortedRules[pos]
+                    if (rawRule < PersonalTasteBandit.UNCERTAINTY_RULE_FLOOR) continue
+                    val orig = indices[pos]
+                    val cand = sortedPassed[pos]
+                    banditEvaluator.extractFeaturesInto(
+                        out = banditScratch,
+                        topIdx = rawAcc.topIndices[orig],
+                        bottomIdx = rawAcc.bottomIndices[orig],
+                        footwearIdx = rawAcc.footwearIndices[orig],
+                        layerIdx = rawAcc.layerIndices[orig],
+                        top = cand.top,
+                        bottom = cand.bottom,
+                        footwear = cand.footwear,
+                        layer = cand.layer,
+                    )
+                    val mu = PersonalTasteBandit.dotWeights(activeBanditState.weights, banditScratch)
+                    val sigma = PersonalTasteBandit.computeUncertaintyBonus(
+                        state = activeBanditState,
+                        features = banditScratch,
+                        ruleScore = rawRule,
+                    )
+                    val banditScoreWithUcb = PersonalTasteBandit.scoreFromLatent(mu + sigma)
+                    val updatedPersonal = TasteGraphEngine.blendPersonalScore(
+                        pairScore = rawAcc.pairPersonals[orig],
+                        banditScore = banditScoreWithUcb,
+                        banditUpdateCount = activeBanditState.updateCount,
+                    )
+                    sortedPersonals[pos] = updatedPersonal
+                    val updatedScore = TasteGraphEngine.blendScores(
+                        ruleScore = rawRule,
+                        personalScore = updatedPersonal,
+                        noveltyScore = sortedNovelties[pos],
+                        neuralScore = null,
+                        totalLoggedWears = effectiveWears,
+                        mode = context.mode,
+                    )
+                    sortedPassed[pos] = cand.copy(
+                        score = roundDecimals(updatedScore, 100.0),
+                        personalScore = roundDecimals(updatedPersonal, 100.0),
+                    )
+                }
             }
-            val predictions = activeNeuralScorer.scoreOutfits(tuples, context.embeddingsByGarmentId)
-            val predCount = minOf(batchCount, predictions.size)
-            for (idx in 0 until predCount) {
-                val pred = predictions[idx] ?: continue
-                if (!pred.modelLoaded) continue
-                val clampedNeural = pred.neuralScore.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: continue
-                val blended = TasteGraphEngine.blendScores(
-                    ruleScore = sortedRules[idx],
-                    personalScore = sortedPersonals[idx],
-                    noveltyScore = sortedNovelties[idx],
-                    neuralScore = clampedNeural,
-                    totalLoggedWears = context.totalLoggedWears + context.preferenceFeedbackCount,
-                    mode = context.mode,
-                )
-                val updated = sortedPassed[idx].copy(
-                    score = roundDecimals(blended, 100.0),
-                    neuralScore = roundDecimals(clampedNeural, 100.0),
-                )
-                sortedPassed[idx] = updated
-                if (enableWeakestPieceDiagnosis && hasMismatchAboveThreshold(updated, pred.slotMismatchProbs)) {
-                    val map = diagnosisPreds ?: IdentityHashMap<OutfitCandidate, NeuralOutfitPrediction>()
-                        .also { diagnosisPreds = it }
-                    map[updated] = pred
+
+            if (activeNeuralScorer != null) {
+                val batchCount = minOf(sortedPassed.size, neuralBatchLimit)
+                val tuples = List(batchCount) { idx ->
+                    val c = sortedPassed[idx]
+                    NeuralOutfitTuple(top = c.top, bottom = c.bottom, footwear = c.footwear, layer = c.layer)
+                }
+                val predictions = activeNeuralScorer.scoreOutfits(tuples, context.embeddingsByGarmentId)
+                val predCount = minOf(batchCount, predictions.size)
+                for (idx in 0 until predCount) {
+                    val pred = predictions[idx] ?: continue
+                    if (!pred.modelLoaded) continue
+                    val clampedNeural = pred.neuralScore.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: continue
+                    val blended = TasteGraphEngine.blendScores(
+                        ruleScore = sortedRules[idx],
+                        personalScore = sortedPersonals[idx],
+                        noveltyScore = sortedNovelties[idx],
+                        neuralScore = clampedNeural,
+                        totalLoggedWears = context.totalLoggedWears + context.preferenceFeedbackCount,
+                        mode = context.mode,
+                    )
+                    val updated = sortedPassed[idx].copy(
+                        score = roundDecimals(blended, 100.0),
+                        neuralScore = roundDecimals(clampedNeural, 100.0),
+                    )
+                    sortedPassed[idx] = updated
+                    if (enableWeakestPieceDiagnosis && hasMismatchAboveThreshold(updated, pred.slotMismatchProbs)) {
+                        val map = diagnosisPreds ?: IdentityHashMap<OutfitCandidate, NeuralOutfitPrediction>()
+                            .also { diagnosisPreds = it }
+                        map[updated] = pred
+                    }
                 }
             }
 
@@ -657,6 +778,12 @@ class OutfitScoringEngine(
         layerDenseId: Int,
         neuralScore: Double?,
         rawAccumulator: RawScoreAccumulator? = null,
+        banditEvaluator: BanditFeatureEvaluator? = null,
+        topIdx: Int = -1,
+        bottomIdx: Int = -1,
+        footwearIdx: Int = -1,
+        layerIdx: Int = -1,
+        banditScratch: FloatArray? = null,
     ): OutfitCandidate {
         val cScore = Stage2RuleScorer.scoreColor(top, bottom, footwear, layer)
         val sScore = Stage2RuleScorer.scoreSilhouette(top, bottom, footwear, layer, context.lane)
@@ -679,7 +806,7 @@ class OutfitScoringEngine(
         val topBottomWears = edgeIndex.wearCountAt(topBottomSlot)
         val isUntried = rawRuleTotal >= TasteGraphEngine.UNTRIED_RULE_FLOOR && topBottomWears == 0
 
-        val personalScore = TasteGraphEngine.computePersonalScore(
+        val pairScore = TasteGraphEngine.computePersonalScore(
             edgeIndex = edgeIndex,
             topDenseId = topDenseId,
             bottomDenseId = bottomDenseId,
@@ -687,6 +814,59 @@ class OutfitScoringEngine(
             layerDenseId = layerDenseId,
             hasLayer = layer != null,
         )
+
+        val singleBanditState = if (
+            rawAccumulator == null &&
+            context.mode == ScoringMode.HYBRID_TASTE
+        ) {
+            context.banditState?.takeIf { it.updateCount > 0 }
+        } else {
+            null
+        }
+        val personalScore = when {
+            banditEvaluator != null && banditScratch != null -> {
+                banditEvaluator.extractFeaturesInto(
+                    out = banditScratch,
+                    topIdx = topIdx,
+                    bottomIdx = bottomIdx,
+                    footwearIdx = footwearIdx,
+                    layerIdx = layerIdx,
+                    top = top,
+                    bottom = bottom,
+                    footwear = footwear,
+                    layer = layer,
+                )
+                val mu = PersonalTasteBandit.dotWeights(banditEvaluator.state.weights, banditScratch)
+                val banditExpected = PersonalTasteBandit.scoreFromLatent(mu)
+                TasteGraphEngine.blendPersonalScore(
+                    pairScore = pairScore,
+                    banditScore = banditExpected,
+                    banditUpdateCount = banditEvaluator.state.updateCount,
+                )
+            }
+            singleBanditState != null -> {
+                val features = PersonalTasteBandit.extractFeatures(
+                    top = top,
+                    bottom = bottom,
+                    footwear = footwear,
+                    layer = layer,
+                    context = context,
+                )
+                val banditScore = PersonalTasteBandit.scoreBandit(
+                    state = singleBanditState,
+                    features = features,
+                    ruleScore = rawRuleTotal,
+                    includeUncertainty = true,
+                )
+                TasteGraphEngine.blendPersonalScore(
+                    pairScore = pairScore,
+                    banditScore = banditScore,
+                    banditUpdateCount = singleBanditState.updateCount,
+                )
+            }
+            else -> pairScore
+        }
+
         val noveltyScore = TasteGraphEngine.computeNoveltyBonus(
             ruleScore = rawRuleTotal,
             topBottomWearCount = topBottomWears,
@@ -695,7 +875,16 @@ class OutfitScoringEngine(
             beta = ucb1Beta,
         )
 
-        rawAccumulator?.add(rawRuleTotal, personalScore, noveltyScore)
+        rawAccumulator?.add(
+            rule = rawRuleTotal,
+            personal = personalScore,
+            novelty = noveltyScore,
+            pairPersonal = pairScore,
+            topIdx = topIdx,
+            bottomIdx = bottomIdx,
+            footwearIdx = footwearIdx,
+            layerIdx = layerIdx,
+        )
 
         val clampedNeural = neuralScore?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
         val blended = TasteGraphEngine.blendScores(
@@ -817,12 +1006,70 @@ class OutfitScoringEngine(
         return arr
     }
 
+    private fun sortIndicesByScoreDescending(candidates: List<OutfitCandidate>): IntArray {
+        val n = candidates.size
+        val indices = IntArray(n) { it }
+        if (n <= 1) return indices
+
+        val run = 24
+        var start = 0
+        while (start < n) {
+            val end = minOf(start + run, n)
+            for (i in start + 1 until end) {
+                val keyIdx = indices[i]
+                val keyScore = candidates[keyIdx].score
+                var j = i - 1
+                while (j >= start && candidates[indices[j]].score < keyScore) {
+                    indices[j + 1] = indices[j]
+                    j--
+                }
+                indices[j + 1] = keyIdx
+            }
+            start += run
+        }
+        if (n <= run) return indices
+
+        var src = indices
+        var dst = IntArray(n)
+        var width = run
+        while (width < n) {
+            var left = 0
+            while (left < n) {
+                val mid = minOf(left + width, n)
+                val right = minOf(left + width * 2, n)
+                if (mid < right) {
+                    var i = left
+                    var j = mid
+                    var k = left
+                    while (i < mid && j < right) {
+                        if (candidates[src[i]].score >= candidates[src[j]].score) {
+                            dst[k++] = src[i++]
+                        } else {
+                            dst[k++] = src[j++]
+                        }
+                    }
+                    while (i < mid) dst[k++] = src[i++]
+                    while (j < right) dst[k++] = src[j++]
+                } else {
+                    System.arraycopy(src, left, dst, left, right - left)
+                }
+                left += width * 2
+            }
+            val tmp = src
+            src = dst
+            dst = tmp
+            width = width shl 1
+        }
+        return src
+    }
+
     private fun roundDecimals(value: Double, scale: Double): Double =
         round(value * scale) / scale
 
     companion object {
         const val MISMATCH_PROBABILITY_THRESHOLD: Double = 0.65
         const val DEFAULT_NEURAL_BATCH_LIMIT: Int = 1_000
+        const val BANDIT_UNCERTAINTY_BATCH_LIMIT: Int = 150
 
         /** Default shared instance for convenient pure-Kotlin invocation without DI wiring. */
         val Default: OutfitScoringEngine = OutfitScoringEngine()

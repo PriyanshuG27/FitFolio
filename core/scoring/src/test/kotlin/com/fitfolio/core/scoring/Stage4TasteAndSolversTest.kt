@@ -6,6 +6,7 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.LockItemRequest
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.ScoringMode
@@ -13,6 +14,8 @@ import com.fitfolio.core.model.VetoReason
 import com.fitfolio.core.scoring.TestFixtures.garment
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -242,5 +245,110 @@ class Stage4TasteAndSolversTest {
             it.itemAId == a && it.itemBId == b
         }
         assertEquals(0.35, restoredEdge.affinityScore, 1e-6)
+    }
+
+    @Test
+    fun `record outfit rating applies 0_30x reward delta without incrementing wear counts, triggering vetoes, or mutating laundry`() {
+        val top = garment("r_top", slot = GarmentSlot.TOP, primaryColor = ColorBucket.WHITE, lightnessTier = LightnessTier.LIGHT)
+        val bottom = garment("r_bot", slot = GarmentSlot.BOTTOM, primaryColor = ColorBucket.DARK_DENIM, lightnessTier = LightnessTier.DARK)
+        val shoe = garment("r_shoe", slot = GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, lightnessTier = LightnessTier.LIGHT, isVersatileBridge = true)
+        val layer = garment("r_lay", slot = GarmentSlot.LAYER, primaryColor = ColorBucket.OLIVE, lightnessTier = LightnessTier.MID, fit = GarmentFit.RELAXED_OVERSIZED)
+        val ctx = ScoringContext(lane = OccasionLane.COLLEGE, mode = ScoringMode.HYBRID_TASTE)
+        val outfit = engine.scoreOutfit(top, bottom, shoe, layer, ctx)
+
+        val afterLove = TasteGraphEngine.recordOutfitRating(
+            edges = emptyList(),
+            outfit = outfit,
+            rating = OutfitRatingLevel.LOVE,
+            nowEpochMs = 1_000L,
+        )
+        assertEquals(6, afterLove.size)
+        assertTrue(afterLove.all {
+            kotlin.math.abs(it.affinityScore - 0.30 * 0.90) < 1e-9 &&
+                it.pairWearCount == 0 &&
+                !it.vetoed &&
+                it.updatedAtEpochMs == 1_000L
+        })
+
+        // Rating Pass via explicit slot IDs subtracts 0.30 * 0.80 = 0.24 without setting vetoed = true
+        val afterPass = TasteGraphEngine.recordOutfitRating(
+            edges = afterLove,
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            layerId = layer.id,
+            reward = OutfitRatingLevel.PASS.reward,
+            nowEpochMs = 2_000L,
+        )
+        assertTrue(afterPass.all {
+            kotlin.math.abs(it.affinityScore - (0.27 - 0.24)) < 1e-9 &&
+                it.pairWearCount == 0 &&
+                !it.vetoed &&
+                it.updatedAtEpochMs == 2_000L
+        })
+
+        // Repeated PASS ratings push affinity negative and clamp at -2.0, still never setting vetoed = true
+        var negEdges = emptyList<PairEdge>()
+        repeat(15) { step ->
+            negEdges = TasteGraphEngine.recordOutfitRating(
+                edges = negEdges,
+                outfit = outfit,
+                reward = OutfitRatingLevel.PASS.reward,
+                nowEpochMs = 3_000L + step,
+            )
+        }
+        assertTrue(negEdges.all { it.affinityScore == PairEdge.MIN_AFFINITY && it.pairWearCount == 0 && !it.vetoed })
+        assertNull(engine.checkVeto(top, bottom, shoe, layer, ctx.copy(pairEdges = negEdges)))
+
+        // Repeated positive ratings (including rating-change delta +1.70) clamp at +2.0
+        var posEdges = TasteGraphEngine.recordOutfitRating(
+            edges = emptyList(),
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            reward = 1.70,
+            nowEpochMs = 4_000L,
+        )
+        assertEquals(3, posEdges.size)
+        assertTrue(posEdges.all { kotlin.math.abs(it.affinityScore - 0.51) < 1e-9 })
+        repeat(10) {
+            posEdges = TasteGraphEngine.recordOutfitRating(posEdges, top.id, bottom.id, shoe.id, reward = 0.90, nowEpochMs = 5_000L)
+        }
+        assertTrue(posEdges.all { it.affinityScore == PairEdge.MAX_AFFINITY && it.pairWearCount == 0 && !it.vetoed })
+
+        // Verify garments passed into outfit retain zero wash/wear/cooldown mutations
+        for (piece in outfit.garments()) {
+            assertEquals(0, piece.wearsSinceWash)
+            assertEquals(0, piece.totalWears)
+            assertEquals(0L, piece.cooldownUntilEpochMs)
+            assertFalse(piece.inLaundry)
+        }
+
+        // Invalid rewards throw IllegalArgumentException
+        assertThrows(IllegalArgumentException::class.java) {
+            TasteGraphEngine.recordOutfitRating(emptyList(), outfit, reward = Double.NaN, nowEpochMs = 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TasteGraphEngine.recordOutfitRating(emptyList(), outfit, reward = 2.01, nowEpochMs = 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TasteGraphEngine.recordOutfitRating(emptyList(), outfit, reward = -2.01, nowEpochMs = 1L)
+        }
+
+        // blendPersonalScore schedule checks
+        assertEquals(62.5, TasteGraphEngine.blendPersonalScore(62.5, banditScore = 95.0, banditUpdateCount = 0), 1e-9)
+        assertEquals(62.5, TasteGraphEngine.blendPersonalScore(62.5, banditScore = null, banditUpdateCount = 25), 1e-9)
+        assertEquals(62.5, TasteGraphEngine.blendPersonalScore(62.5, banditScore = Double.NaN, banditUpdateCount = 25), 1e-9)
+        val beta12 = 12.0 / 25.0 * 0.60
+        assertEquals(
+            (1.0 - beta12) * 40.0 + beta12 * 90.0,
+            TasteGraphEngine.blendPersonalScore(40.0, banditScore = 90.0, banditUpdateCount = 12),
+            1e-9,
+        )
+        assertEquals(
+            0.40 * 40.0 + 0.60 * 90.0,
+            TasteGraphEngine.blendPersonalScore(40.0, banditScore = 90.0, banditUpdateCount = 30),
+            1e-9,
+        )
     }
 }
