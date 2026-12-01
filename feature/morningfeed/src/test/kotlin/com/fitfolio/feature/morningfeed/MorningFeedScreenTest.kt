@@ -3,15 +3,18 @@ package com.fitfolio.feature.morningfeed
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import org.junit.Assert.assertEquals
@@ -67,6 +70,8 @@ class MorningFeedScreenTest {
         }
 
         composeRule.onNodeWithText("Today's Outfits").assertIsDisplayed()
+        composeRule.onNodeWithText("5 daily lanes • Curated wardrobe").assertIsDisplayed()
+        composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
         composeRule.onNodeWithText("No garments in your closet yet").assertIsDisplayed()
         composeRule.onNodeWithText("Add Garment").performClick()
         assertTrue(addClicked)
@@ -126,13 +131,14 @@ class MorningFeedScreenTest {
         }
         composeRule.onNodeWithText("Gym").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Gym Tee").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithContentDescription("Gym Tee").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Gym Tee").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Gym Tee").assertIsDisplayed()
+        composeRule.onNodeWithText("Gym Tee").assertDoesNotExist()
     }
 
     @Test
-    fun buyCheckButtonAndLiveWeatherSheetWork() {
+    fun headerAndLiveWeatherSheetWork() {
         val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
         val vm = MorningFeedViewModel(
             repository = repo,
@@ -140,7 +146,6 @@ class MorningFeedScreenTest {
             clockMs = { 1_000_000L },
             initialLane = OccasionLane.COLLEGE,
         )
-        var scannerOpened = false
         var refreshed = false
 
         composeRule.setContent {
@@ -171,13 +176,18 @@ class MorningFeedScreenTest {
                     onSelectPresetCity = {},
                     onCitySearchQueryChange = {},
                     onSelectSearchedCity = {},
-                    onOpenStoreScanner = { scannerOpened = true },
+                    onOpenStoreScanner = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("Buy Check").performClick()
-        assertTrue(scannerOpened)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Untried Match").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
+        composeRule.onNodeWithText("College •", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("clean in", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText(" ms", substring = true).assertDoesNotExist()
 
         composeRule.onNodeWithText("21°C • Dry").performClick()
         composeRule.onNodeWithText("Open-Meteo Live Weather (No GPS)").assertIsDisplayed()
@@ -189,7 +199,7 @@ class MorningFeedScreenTest {
     }
 
     @Test
-    fun settingsIconAndEdgeAiWildcardFilterRenderWhenEnabled() {
+    fun settingsAndAiFilterDrawerWork() {
         val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
         val vm = MorningFeedViewModel(
             repository = repo,
@@ -235,8 +245,19 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithContentDescription("Settings").performClick()
         assertTrue(settingsOpened)
 
-        composeRule.onNodeWithText("Filter").performClick()
+        // Filter bar is collapsed behind sparkle toggle by default
+        composeRule.onNodeWithText("Filter").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("AI context filter")
+            .assertIsDisplayed()
+            .assertIsNotSelected()
+            .performClick()
+
+        composeRule.onNodeWithContentDescription("AI context filter").assertIsSelected()
+        composeRule.onNodeWithText("Filter").assertIsDisplayed().performClick()
         assertTrue(wildcardApplied)
+
+        composeRule.onNodeWithContentDescription("AI context filter").performClick()
+        composeRule.onNodeWithText("Filter").assertDoesNotExist()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Edge-AI Styling Tip").fetchSemanticsNodes().isNotEmpty()
@@ -303,5 +324,194 @@ class MorningFeedScreenTest {
             composeRule.onAllNodesWithText("Rated better than FitFolio pick — ML taste updated").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(1, repo.swapPreferenceCalls)
+    }
+
+    @Test
+    fun declutteredChromeHidesClutter() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Untried Match").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
+        composeRule.onNodeWithText("Show different look").assertDoesNotExist()
+        composeRule.onNodeWithText("#1 •", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("clean in", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText(" ms", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Never Pair").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Never Pair").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("AI context filter").assertDoesNotExist()
+
+        composeRule.onNodeWithText("LOOK 1 OF", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Next look").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("LOOK 2 OF", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("LOOK 2 OF", substring = true).assertIsDisplayed()
+
+        // Score breakdown pills stay collapsed until Match badge is tapped
+        composeRule.onNodeWithText("Color ", substring = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("Match", substring = true).onFirst().performClick()
+        composeRule.onNodeWithText("Color ", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun tapRatingBarAndToggleOffWork() {
+        val seed = MorningFeedFixtures.seedCloset().map {
+            it.copy(wearsSinceWash = 1, totalWears = 3, cooldownUntilEpochMs = 0L)
+        }
+        val repo = FakeMorningFeedRepository(initialGarments = seed)
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onRateOutfit = vm::onRateOutfit,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Love").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Pass").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Meh").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Good").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Love").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Saved to personal taste").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Love").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.ratingCalls == 1 &&
+                !vm.uiState.value.isSubmittingFeedback &&
+                composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Love").assertIsSelected()
+        composeRule.onNodeWithText("Good").assertIsNotSelected()
+        assertEquals(1, repo.ratingCalls)
+        assertEquals(0, repo.woreCalls)
+        assertEquals(1, repo.tasteModelFlow.value?.updateCount)
+        assertTrue(repo.garmentsFlow.value.all { it.wearsSinceWash == 1 && it.totalWears == 3 && it.cooldownUntilEpochMs == 0L })
+
+        composeRule.onNodeWithText("Good").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.ratingCalls == 2 && !vm.uiState.value.isSubmittingFeedback
+        }
+        composeRule.onNodeWithText("Good").assertIsSelected()
+        composeRule.onNodeWithText("Love").assertIsNotSelected()
+
+        // Tap Good again -> toggle off without inflating updateCount
+        composeRule.onNodeWithText("Good").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.ratingCalls == 3 &&
+                !vm.uiState.value.isSubmittingFeedback &&
+                composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("Good").assertIsNotSelected()
+        assertEquals(2, repo.tasteModelFlow.value?.updateCount)
+        assertEquals(0, repo.woreCalls)
+    }
+
+    @Test
+    fun activeWildcardKeepsDrawerOpen() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.DATE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state.copy(
+                        edgeAiAvailable = true,
+                        wildcardQuery = "rainy coffee date",
+                        activeWildcardFilter = WildcardContextResult(
+                            lane = OccasionLane.DATE,
+                            precipProb = 80.0,
+                            summary = "Rainy date filter",
+                        ),
+                    ),
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onWildcardQueryChange = {},
+                    onApplyWildcardFilter = {},
+                    onClearWildcardFilter = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("AI context filter").assertIsSelected()
+        composeRule.onNodeWithText("Filter").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear AI filter").assertIsDisplayed()
     }
 }
