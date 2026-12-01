@@ -1,8 +1,14 @@
 package com.fitfolio.core.database.backup
 
+import androidx.sqlite.SQLITE_DATA_BLOB
+import androidx.sqlite.SQLITE_DATA_FLOAT
+import androidx.sqlite.SQLITE_DATA_INTEGER
+import androidx.sqlite.SQLiteConnection
 import com.fitfolio.core.database.FitFolioDatabase
 import com.fitfolio.core.database.FitFolioDatabaseManager
+import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
+import com.fitfolio.core.database.util.TasteModelBlobCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -341,11 +347,12 @@ class BackupRestoreManager(
                 }
             }
 
+            val userVersion: Long
             connection.prepare("PRAGMA user_version").use { stmt ->
                 if (!stmt.step()) {
                     throw BackupValidationException("Missing SQLite user_version in backup database")
                 }
-                val userVersion = stmt.getLong(0)
+                userVersion = stmt.getLong(0)
                 if (userVersion !in 1L..FitFolioDatabase.SCHEMA_VERSION.toLong()) {
                     throw BackupValidationException("Unsupported SQLite user_version: $userVersion")
                 }
@@ -363,7 +370,12 @@ class BackupRestoreManager(
                     presentTables.add(stmt.getText(0))
                 }
             }
-            if (!presentTables.containsAll(FitFolioDatabase.REQUIRED_TABLES)) {
+            val requiredTables = if (userVersion >= 2L) {
+                FitFolioDatabase.REQUIRED_TABLES
+            } else {
+                FitFolioDatabase.V1_REQUIRED_TABLES
+            }
+            if (!presentTables.containsAll(requiredTables)) {
                 throw BackupValidationException("Backup database is missing required schema tables")
             }
 
@@ -412,9 +424,90 @@ class BackupRestoreManager(
                     }
                 }
             }
+
+            validateOutfitLogRatings(connection, userVersion)
+            if ("user_taste_model" in presentTables) {
+                validateUserTasteModelTable(connection)
+            }
         } finally {
             connection.close()
         }
+    }
+
+    private fun validateOutfitLogRatings(connection: SQLiteConnection, userVersion: Long) {
+        val columns = readTableColumns(connection, "outfit_logs")
+        if (userVersion >= 2L && "rating_value" !in columns) {
+            throw BackupValidationException("Backup v$userVersion outfit_logs missing rating_value column")
+        }
+        if ("rating_value" !in columns) return
+
+        connection.prepare("SELECT rating_value FROM outfit_logs").use { stmt ->
+            while (stmt.step()) {
+                if (stmt.isNull(0)) continue
+                val colType = stmt.getColumnType(0)
+                if (colType != SQLITE_DATA_FLOAT && colType != SQLITE_DATA_INTEGER) {
+                    throw BackupValidationException("Invalid outfit_logs.rating_value column type in backup database")
+                }
+                val ratingValue = stmt.getDouble(0)
+                if (!ratingValue.isFinite() || ratingValue !in -1.0..1.0) {
+                    throw BackupValidationException("Invalid outfit_logs.rating_value in backup database: $ratingValue")
+                }
+            }
+        }
+    }
+
+    private fun validateUserTasteModelTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "user_taste_model")
+        val requiredColumns = setOf("id", "theta_blob", "cov_inv_blob", "update_count", "updated_at")
+        if (!columns.containsAll(requiredColumns)) {
+            throw BackupValidationException("Backup user_taste_model table is missing required columns")
+        }
+
+        connection.prepare(
+            "SELECT id, theta_blob, cov_inv_blob, update_count, updated_at FROM user_taste_model",
+        ).use { stmt ->
+            while (stmt.step()) {
+                if (stmt.isNull(0) || stmt.isNull(1) || stmt.isNull(2) || stmt.isNull(3) || stmt.isNull(4)) {
+                    throw BackupValidationException("NULL user_taste_model field in backup database")
+                }
+                if (stmt.getColumnType(0) != SQLITE_DATA_INTEGER ||
+                    stmt.getColumnType(1) != SQLITE_DATA_BLOB ||
+                    stmt.getColumnType(2) != SQLITE_DATA_BLOB ||
+                    stmt.getColumnType(3) != SQLITE_DATA_INTEGER ||
+                    stmt.getColumnType(4) != SQLITE_DATA_INTEGER
+                ) {
+                    throw BackupValidationException("Invalid user_taste_model column type in backup database")
+                }
+                val id = stmt.getLong(0)
+                if (id != UserTasteModelEntity.SINGLETON_ID.toLong()) {
+                    throw BackupValidationException("Invalid user_taste_model id in backup database: $id")
+                }
+                val updateCount = stmt.getLong(3)
+                if (updateCount < 0L || updateCount > Int.MAX_VALUE.toLong()) {
+                    throw BackupValidationException("Invalid user_taste_model update_count in backup database: $updateCount")
+                }
+                val thetaBlob = stmt.getBlob(1)
+                val covInvBlob = stmt.getBlob(2)
+                try {
+                    TasteModelBlobCodec.decodeWeights(thetaBlob)
+                    TasteModelBlobCodec.decodeCovInv(covInvBlob)
+                } catch (e: IllegalArgumentException) {
+                    throw BackupValidationException("Malformed user_taste_model blob in backup database", e)
+                }
+            }
+        }
+    }
+
+    private fun readTableColumns(connection: SQLiteConnection, tableName: String): Set<String> {
+        val columns = HashSet<String>()
+        connection.prepare("PRAGMA table_info($tableName)").use { stmt ->
+            while (stmt.step()) {
+                if (!stmt.isNull(1)) {
+                    columns.add(stmt.getText(1))
+                }
+            }
+        }
+        return columns
     }
 
     private suspend fun performAtomicSwap(

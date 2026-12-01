@@ -2,7 +2,9 @@ package com.fitfolio.core.database
 
 import android.content.Context
 import androidx.room3.Room
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.backup.BackupLimits
 import com.fitfolio.core.database.backup.BackupManifest
@@ -12,6 +14,7 @@ import com.fitfolio.core.database.backup.BackupValidationException
 import com.fitfolio.core.database.repository.RoomWardrobeRepository
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.FabricClass
@@ -21,8 +24,11 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitAction
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +39,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -71,6 +78,7 @@ class BackupRestoreManagerTest {
                     FitFolioDatabase::class.java,
                     storagePaths.databaseName,
                 )
+                    .addMigrations(FitFolioDatabase.MIGRATION_1_2)
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
                     .build()
@@ -388,6 +396,211 @@ class BackupRestoreManagerTest {
         )
     }
 
+    @Test
+    fun `v2BackupRoundTripsTasteModelAndRatingsAndMigratesLegacyV1Backup`() = runBlocking {
+        val (baseZipBytes, cutoutBytes1) = seedPopulatedState()
+        assertTrue(baseZipBytes.isNotEmpty())
+
+        val baseState = UserTasteModelState.initial()
+        val trainedState = UserTasteModelState(
+            weights = baseState.weights.copyOf().apply {
+                this[0] = 0.75f
+                this[47] = -0.42f
+            },
+            covInv = baseState.covInv.copyOf().apply {
+                this[0] = 0.65f
+                this[48 * 47 + 47] = 0.88f
+            },
+            updateCount = 7,
+        )
+        repository.recordOutfitRating(
+            topId = "g1",
+            bottomId = "g2",
+            footwearId = "g3",
+            lane = OccasionLane.DATE,
+            tempC = 19.0,
+            ratingValue = OutfitRatingLevel.LOVE.reward,
+            updatedTasteModel = trainedState,
+            ruleScore = 91.0,
+            nowEpochMs = 25_000L,
+        )
+
+        val v2ZipOut = ByteArrayOutputStream()
+        val v2Export = backupManager.exportBackup(v2ZipOut, appVersion = "2.0.0", nowEpochMs = 30_000L)
+        assertEquals(2, v2Export.manifest.schemaVersion)
+        val v2ZipBytes = v2ZipOut.toByteArray()
+
+        // Mutate live taste state & garments before restoring v2 backup
+        repository.saveUserTasteModel(UserTasteModelState.initial().copy(updateCount = 99))
+        repository.deleteGarment("g1")
+
+        val v2Restore = backupManager.restoreBackup(ByteArrayInputStream(v2ZipBytes))
+        assertEquals(2, v2Restore.manifest.schemaVersion)
+        assertEquals(trainedState, repository.getUserTasteModel())
+        assertEquals(trainedState, repository.observeUserTasteModel().first())
+
+        val restoredLogs = repository.observeRecentLogs(10).first()
+        val ratedLog = restoredLogs.first { it.action == OutfitAction.RATED }
+        assertEquals(OutfitRatingLevel.LOVE.reward, ratedLog.ratingValue!!, 1e-6)
+        assertEquals(91.0, ratedLog.ruleScore!!, 1e-6)
+        assertArrayEquals(cutoutBytes1, File(storagePaths.cutoutsDir, "g1.webp").readBytes())
+
+        // Legacy v1 backup (schemaVersion = 1, PRAGMA user_version = 1, no user_taste_model / rating_value)
+        val v1TempDb = File(storagePaths.cacheDir, "legacy_v1_${System.nanoTime()}.db")
+        try {
+            FitFolioDatabaseMigrationTest.createSeededV1DatabaseFile(v1TempDb)
+            val v1DbBytes = v1TempDb.readBytes()
+            val v1Manifest = Json.encodeToString(
+                BackupManifest(
+                    schemaVersion = 1,
+                    appVersion = "1.0.0",
+                    createdAtEpochMs = 10_000L,
+                    dbSha256 = sha256Hex(v1DbBytes),
+                    cutoutChecksums = emptyMap(),
+                ),
+            ).toByteArray()
+            val v1Zip = buildZip(listOf("manifest.json" to v1Manifest, "database/fitfolio.db" to v1DbBytes))
+
+            val v1Restore = backupManager.restoreBackup(ByteArrayInputStream(v1Zip))
+            assertEquals(1, v1Restore.manifest.schemaVersion)
+
+            // Opening after restore upgrades v1 -> v2 via MIGRATION_1_2 cleanly
+            assertEquals(setOf("t1", "b1", "s1"), repository.getAllGarments(2_000L).map { it.id }.toSet())
+            val v1Log = repository.observeRecentLogs(10).first().single()
+            assertNull(v1Log.ratingValue)
+            assertNull(repository.getUserTasteModel())
+
+            repository.saveUserTasteModel(trainedState)
+            assertEquals(trainedState, repository.getUserTasteModel())
+        } finally {
+            v1TempDb.delete()
+        }
+    }
+
+    @Test
+    fun `malformedTasteModelAndRatingValuesRejected`() = runBlocking {
+        val (_, expectedCutout1) = seedPopulatedState()
+        val validState = UserTasteModelState.initial().copy(updateCount = 3)
+        repository.recordOutfitRating(
+            topId = "g1",
+            bottomId = "g2",
+            footwearId = "g3",
+            lane = OccasionLane.COLLEGE,
+            ratingValue = OutfitRatingLevel.GOOD.reward,
+            updatedTasteModel = validState,
+            nowEpochMs = 26_000L,
+        )
+
+        fun buildManifestForDb(dbBytes: ByteArray): ByteArray = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 2,
+                appVersion = "2.0.0",
+                createdAtEpochMs = 30_000L,
+                dbSha256 = sha256Hex(dbBytes),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+
+        // 1. Short theta_blob (< 192 bytes)
+        val shortThetaDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("UPDATE user_taste_model SET theta_blob = zeroblob(16) WHERE id = 1")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(shortThetaDb), "database/fitfolio.db" to shortThetaDb)),
+            expectedCutout1,
+        )
+
+        // 2. Short cov_inv_blob (< 9216 bytes)
+        val shortCovDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("UPDATE user_taste_model SET cov_inv_blob = zeroblob(128) WHERE id = 1")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(shortCovDb), "database/fitfolio.db" to shortCovDb)),
+            expectedCutout1,
+        )
+
+        // 3. NaN inside 192-byte theta_blob
+        val nanThetaBlob = TasteModelBlobCodec.encodeWeights(validState.weights).apply {
+            this[0] = 0x00
+            this[1] = 0x00
+            this[2] = 0xC0.toByte()
+            this[3] = 0x7F
+        }
+        val nanThetaDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.prepare("UPDATE user_taste_model SET theta_blob = ? WHERE id = 1").use { stmt ->
+                stmt.bindBlob(1, nanThetaBlob)
+                stmt.step()
+            }
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(nanThetaDb), "database/fitfolio.db" to nanThetaDb)),
+            expectedCutout1,
+        )
+
+        // 4. -Infinity inside 9216-byte cov_inv_blob
+        val infCovBlob = TasteModelBlobCodec.encodeCovInv(validState.covInv).apply {
+            this[0] = 0x00
+            this[1] = 0x00
+            this[2] = 0x80.toByte()
+            this[3] = 0xFF.toByte()
+        }
+        val infCovDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.prepare("UPDATE user_taste_model SET cov_inv_blob = ? WHERE id = 1").use { stmt ->
+                stmt.bindBlob(1, infCovBlob)
+                stmt.step()
+            }
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(infCovDb), "database/fitfolio.db" to infCovDb)),
+            expectedCutout1,
+        )
+
+        // 5. Non-singleton id != 1
+        val badIdDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("UPDATE user_taste_model SET id = 2 WHERE id = 1")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(badIdDb), "database/fitfolio.db" to badIdDb)),
+            expectedCutout1,
+        )
+
+        // 6. Negative update_count
+        val badCountDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("UPDATE user_taste_model SET update_count = -1 WHERE id = 1")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(badCountDb), "database/fitfolio.db" to badCountDb)),
+            expectedCutout1,
+        )
+
+        // 7. Out-of-range and non-finite outfit_logs.rating_value
+        val badRatingDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("UPDATE outfit_logs SET rating_value = 1.5 WHERE action = 'RATED'")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(badRatingDb), "database/fitfolio.db" to badRatingDb)),
+            expectedCutout1,
+        )
+        val infRatingDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("UPDATE outfit_logs SET rating_value = 9e999 WHERE action = 'RATED'")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(infRatingDb), "database/fitfolio.db" to infRatingDb)),
+            expectedCutout1,
+        )
+
+        // 8. v2 backup missing user_taste_model table
+        val missingTableDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL("DROP TABLE user_taste_model")
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildManifestForDb(missingTableDb), "database/fitfolio.db" to missingTableDb)),
+            expectedCutout1,
+        )
+
+        assertEquals(validState, repository.getUserTasteModel())
+    }
+
     private suspend inline fun <reified T : Throwable> assertRejects(
         zipBytes: ByteArray,
         expectedCutout1: ByteArray,
@@ -410,7 +623,15 @@ class BackupRestoreManagerTest {
         assertTrue(storagePaths.restoreStagingRoot.listFiles().isNullOrEmpty())
     }
 
-    private fun createPoisonedSqliteCopy(sourceDb: File, sql: String): ByteArray {
+    private fun createPoisonedSqliteCopy(sourceDb: File, sql: String): ByteArray =
+        createPoisonedSqliteCopy(sourceDb) { conn ->
+            conn.prepare(sql).use { stmt -> stmt.step() }
+        }
+
+    private fun createPoisonedSqliteCopy(
+        sourceDb: File,
+        configure: (SQLiteConnection) -> Unit,
+    ): ByteArray {
         val tempDb = File(storagePaths.cacheDir, "poison_${System.nanoTime()}.db")
         try {
             runBlocking {
@@ -420,7 +641,7 @@ class BackupRestoreManagerTest {
             }
             val conn = BundledSQLiteDriver().open(tempDb.absolutePath)
             try {
-                conn.prepare(sql).use { stmt -> stmt.step() }
+                configure(conn)
             } finally {
                 conn.close()
             }

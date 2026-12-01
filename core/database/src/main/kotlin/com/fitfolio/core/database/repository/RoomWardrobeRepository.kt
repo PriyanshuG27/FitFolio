@@ -21,6 +21,7 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -604,6 +605,104 @@ class RoomWardrobeRepository(
         db().tripPackDao().deleteById(id)
     }
 
+    override fun observeUserTasteModel(): Flow<UserTasteModelState?> =
+        databaseManager.generation.flatMapLatest {
+            db().userTasteModelDao().observeState().map { it?.toDomain() }
+        }
+
+    override suspend fun getUserTasteModel(): UserTasteModelState? =
+        db().userTasteModelDao().getState()?.toDomain()
+
+    override suspend fun saveUserTasteModel(state: UserTasteModelState) {
+        db().userTasteModelDao().upsert(state.toEntity(updatedAtEpochMs = clockMs()))
+    }
+
+    override suspend fun recordOutfitRating(
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String?,
+        lane: OccasionLane,
+        tempC: Double?,
+        ratingValue: Double?,
+        pairRewardDelta: Double,
+        updatedTasteModel: UserTasteModelState?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        if (ratingValue != null) {
+            require(ratingValue.isFinite() && ratingValue in -1.0..1.0) {
+                "ratingValue must be finite and in [-1.0, 1.0], got $ratingValue"
+            }
+        }
+        require(pairRewardDelta.isFinite()) {
+            "pairRewardDelta must be finite, got $pairRewardDelta"
+        }
+        val outfitIds = collectDistinctOutfitIds(topId, bottomId, footwearId, layerId)
+        val delta = (RATING_PAIR_SCALE * pairRewardDelta)
+            .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
+        val database = db()
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                if (delta != 0.0) {
+                    val pairDao = database.itemPairDao()
+                    val existingPairs = pairDao.getPairsForIds(outfitIds)
+                        .associateBy { it.itemAId to it.itemBId }
+
+                    val updatedPairs = ArrayList<ItemPairEntity>(6)
+                    for (i in outfitIds.indices) {
+                        for (j in i + 1 until outfitIds.size) {
+                            val (a, b) = PairEdge.canonicalKey(outfitIds[i], outfitIds[j])
+                            val current = existingPairs[a to b]
+                            val nextAffinity = ((current?.affinityScore ?: 0.0) + delta)
+                                .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
+                            updatedPairs.add(
+                                ItemPairEntity(
+                                    itemAId = a,
+                                    itemBId = b,
+                                    affinityScore = nextAffinity,
+                                    pairWearCount = current?.pairWearCount ?: 0,
+                                    vetoed = current?.vetoed ?: false,
+                                    updatedAtEpochMs = nowEpochMs,
+                                ),
+                            )
+                        }
+                    }
+                    if (updatedPairs.isNotEmpty()) {
+                        pairDao.upsertAll(updatedPairs)
+                    }
+                }
+
+                database.outfitLogDao().insert(
+                    OutfitLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        topId = topId,
+                        bottomId = bottomId,
+                        footwearId = footwearId,
+                        layerId = layerId,
+                        lane = lane,
+                        tempC = tempC,
+                        action = OutfitAction.RATED,
+                        swappedSlot = null,
+                        ruleScore = ruleScore,
+                        neuralScore = neuralScore,
+                        personalScore = personalScore,
+                        loggedAtEpochMs = nowEpochMs,
+                        ratingValue = ratingValue,
+                    ),
+                )
+
+                if (updatedTasteModel != null) {
+                    database.userTasteModelDao().upsert(
+                        updatedTasteModel.toEntity(updatedAtEpochMs = nowEpochMs),
+                    )
+                }
+            }
+        }
+    }
+
     private fun slotIdFor(
         topId: String,
         bottomId: String,
@@ -638,5 +737,6 @@ class RoomWardrobeRepository(
         const val SWAP_CONFIRMED_REJECT_DELTA: Double = -0.25
         const val SWAP_ORIGINAL_RESTORE_DELTA: Double = 0.70
         const val SWAP_REJECTED_CANDIDATE_DELTA: Double = -0.35
+        const val RATING_PAIR_SCALE: Double = 0.30
     }
 }

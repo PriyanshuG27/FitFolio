@@ -3,18 +3,23 @@ package com.fitfolio.core.database
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 import com.fitfolio.core.database.converter.FitFolioTypeConverters
 import com.fitfolio.core.database.dao.GarmentDao
 import com.fitfolio.core.database.dao.ItemPairDao
 import com.fitfolio.core.database.dao.OutfitLogDao
 import com.fitfolio.core.database.dao.TripPackDao
 import com.fitfolio.core.database.dao.UserColorProfileDao
+import com.fitfolio.core.database.dao.UserTasteModelDao
 import com.fitfolio.core.database.dao.WeatherCacheDao
 import com.fitfolio.core.database.entity.GarmentEntity
 import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.OutfitLogEntity
 import com.fitfolio.core.database.entity.TripPackEntity
 import com.fitfolio.core.database.entity.UserColorProfileEntity
+import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.entity.WeatherCacheEntity
 
 /**
@@ -28,6 +33,7 @@ import com.fitfolio.core.database.entity.WeatherCacheEntity
         UserColorProfileEntity::class,
         WeatherCacheEntity::class,
         TripPackEntity::class,
+        UserTasteModelEntity::class,
     ],
     version = FitFolioDatabase.SCHEMA_VERSION,
     exportSchema = true,
@@ -40,12 +46,13 @@ abstract class FitFolioDatabase : RoomDatabase() {
     abstract fun userColorProfileDao(): UserColorProfileDao
     abstract fun weatherCacheDao(): WeatherCacheDao
     abstract fun tripPackDao(): TripPackDao
+    abstract fun userTasteModelDao(): UserTasteModelDao
 
     companion object {
         const val DATABASE_NAME = "fitfolio.db"
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
 
-        val REQUIRED_TABLES: Set<String> = setOf(
+        val V1_REQUIRED_TABLES: Set<String> = setOf(
             "garments",
             "item_pair_graph",
             "outfit_logs",
@@ -53,5 +60,23 @@ abstract class FitFolioDatabase : RoomDatabase() {
             "weather_cache",
             "trip_packs",
         )
+
+        val REQUIRED_TABLES: Set<String> = V1_REQUIRED_TABLES + "user_taste_model"
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE outfit_logs ADD COLUMN rating_value REAL")
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_taste_model` (" +
+                        "`id` INTEGER NOT NULL, " +
+                        "`theta_blob` BLOB NOT NULL, " +
+                        "`cov_inv_blob` BLOB NOT NULL, " +
+                        "`update_count` INTEGER NOT NULL DEFAULT 0, " +
+                        "`updated_at` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`)" +
+                        ")",
+                )
+            }
+        }
     }
 }

@@ -10,8 +10,10 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Single source of truth for local wardrobe persistence, taste-graph feedback transactions,
@@ -162,4 +164,26 @@ interface WardrobeRepository {
     suspend fun getTripPack(id: String): TripPack?
     suspend fun saveTripPack(tripPack: TripPack)
     suspend fun deleteTripPack(id: String)
+
+    fun observeUserTasteModel(): Flow<UserTasteModelState?> = flowOf(null)
+    suspend fun getUserTasteModel(): UserTasteModelState? = null
+    suspend fun saveUserTasteModel(state: UserTasteModelState) {}
+
+    suspend fun recordOutfitRating(
+        topId: String,
+        bottomId: String,
+        footwearId: String,
+        layerId: String? = null,
+        lane: OccasionLane,
+        tempC: Double? = null,
+        ratingValue: Double? = null,
+        pairRewardDelta: Double = ratingValue ?: 0.0,
+        updatedTasteModel: UserTasteModelState? = null,
+        ruleScore: Double? = null,
+        neuralScore: Double? = null,
+        personalScore: Double? = null,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) {
+        // Default no-op allows test fakes focusing on unrelated modules to compile cleanly.
+    }
 }
