@@ -23,6 +23,7 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
@@ -50,6 +51,7 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -60,6 +62,7 @@ import java.util.zip.ZipOutputStream
 class BackupRestoreManagerTest {
 
     private lateinit var context: Context
+    private lateinit var tempCacheDir: File
     private lateinit var storagePaths: StoragePaths
     private lateinit var dbManager: FitFolioDatabaseManager
     private lateinit var repository: RoomWardrobeRepository
@@ -68,7 +71,9 @@ class BackupRestoreManagerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        tempCacheDir = Files.createTempDirectory("ffbr").toFile()
         storagePaths = StoragePaths.fromContext(context, databaseName = "test_backup.db")
+            .copy(cacheDir = tempCacheDir)
             .apply { ensureDirectories() }
         dbManager = FitFolioDatabaseManager(
             storagePaths = storagePaths,
@@ -78,7 +83,10 @@ class BackupRestoreManagerTest {
                     FitFolioDatabase::class.java,
                     storagePaths.databaseName,
                 )
-                    .addMigrations(FitFolioDatabase.MIGRATION_1_2)
+                    .addMigrations(
+                        FitFolioDatabase.MIGRATION_1_2,
+                        FitFolioDatabase.MIGRATION_2_3,
+                    )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
                     .build()
@@ -92,6 +100,7 @@ class BackupRestoreManagerTest {
     @After
     fun tearDown() {
         dbManager.close()
+        tempCacheDir.deleteRecursively()
     }
 
     private fun testGarment(
@@ -431,15 +440,15 @@ class BackupRestoreManagerTest {
 
         val v2ZipOut = ByteArrayOutputStream()
         val v2Export = backupManager.exportBackup(v2ZipOut, appVersion = "2.0.0", nowEpochMs = 30_000L)
-        assertEquals(2, v2Export.manifest.schemaVersion)
+        assertEquals(FitFolioDatabase.SCHEMA_VERSION, v2Export.manifest.schemaVersion)
         val v2ZipBytes = v2ZipOut.toByteArray()
 
-        // Mutate live taste state & garments before restoring v2 backup
+        // Mutate live taste state & garments before restoring v2/v3 backup
         repository.saveUserTasteModel(UserTasteModelState.initial().copy(updateCount = 99))
         repository.deleteGarment("g1")
 
         val v2Restore = backupManager.restoreBackup(ByteArrayInputStream(v2ZipBytes))
-        assertEquals(2, v2Restore.manifest.schemaVersion)
+        assertEquals(FitFolioDatabase.SCHEMA_VERSION, v2Restore.manifest.schemaVersion)
         assertEquals(trainedState, repository.getUserTasteModel())
         assertEquals(trainedState, repository.observeUserTasteModel().first())
 
@@ -608,6 +617,183 @@ class BackupRestoreManagerTest {
         )
 
         assertEquals(validState, repository.getUserTasteModel())
+    }
+
+    /**
+     * Verifies v3 ZIP backup/restore round-trips MannequinAnchorOffset values (including boundary
+     * -0.5f, 0.5f, 0.75f, 1.35f).
+     */
+    @Test
+    fun `v3MannequinRoundTrip`() = runBlocking {
+        val (_, cutoutBytes1) = seedPopulatedState()
+        val offset1 = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f)
+        val offset2 = MannequinAnchorOffset(offsetX = 0.5f, offsetY = -0.5f, scale = 1.35f)
+        val offset3 = MannequinAnchorOffset(offsetX = -0.18f, offsetY = 0.24f, scale = 1.12f)
+
+        repository.upsertGarment(testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp").copy(mannequinOffset = offset1))
+        repository.upsertGarment(testGarment("g2", "Korean Pants", GarmentSlot.BOTTOM, "g2.webp").copy(mannequinOffset = offset2))
+        repository.upsertGarment(testGarment("g3", "White Sneakers", GarmentSlot.FOOTWEAR, "").copy(mannequinOffset = offset3))
+
+        val v3ZipOut = ByteArrayOutputStream()
+        val v3Export = backupManager.exportBackup(v3ZipOut, appVersion = "3.0.0", nowEpochMs = 35_000L)
+        assertEquals(3, v3Export.manifest.schemaVersion)
+        val v3ZipBytes = v3ZipOut.toByteArray()
+
+        // Mutate live offsets & delete one garment before restore
+        repository.upsertGarment(testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp").copy(mannequinOffset = MannequinAnchorOffset.IDENTITY))
+        repository.deleteGarment("g2")
+
+        val v3Restore = backupManager.restoreBackup(ByteArrayInputStream(v3ZipBytes))
+        assertEquals(3, v3Restore.manifest.schemaVersion)
+        assertEquals(offset1, repository.getGarmentById("g1")!!.mannequinOffset)
+        assertEquals(offset2, repository.getGarmentById("g2")!!.mannequinOffset)
+        assertEquals(offset3, repository.getGarmentById("g3")!!.mannequinOffset)
+        val observed = repository.observeGarments().first().associateBy { it.id }
+        assertEquals(offset1, observed.getValue("g1").mannequinOffset)
+        assertEquals(offset2, observed.getValue("g2").mannequinOffset)
+        assertEquals(offset3, observed.getValue("g3").mannequinOffset)
+        assertArrayEquals(cutoutBytes1, File(storagePaths.cutoutsDir, "g1.webp").readBytes())
+    }
+
+    /**
+     * Verifies legacy v2 ZIP backups (without mannequin columns) restore cleanly and upgrade
+     * to v3 via MIGRATION_2_3 on open.
+     */
+    @Test
+    fun `legacyV2BackupUpgrade`() = runBlocking {
+        val v2TempDb = File(storagePaths.cacheDir, "v2_${System.nanoTime()}.db")
+        try {
+            val baseTaste = UserTasteModelState.initial()
+            val v2Taste = baseTaste.copy(
+                weights = baseTaste.weights.copyOf().apply { this[0] = 0.61f },
+                updateCount = 6,
+            )
+            FitFolioDatabaseMigrationTest.createSeededV2DatabaseFile(v2TempDb, tasteState = v2Taste)
+            val v2DbBytes = v2TempDb.readBytes()
+            val v2Manifest = Json.encodeToString(
+                BackupManifest(
+                    schemaVersion = 2,
+                    appVersion = "2.0.0",
+                    createdAtEpochMs = 20_000L,
+                    dbSha256 = sha256Hex(v2DbBytes),
+                    cutoutChecksums = emptyMap(),
+                ),
+            ).toByteArray()
+            val v2Zip = buildZip(listOf("manifest.json" to v2Manifest, "database/fitfolio.db" to v2DbBytes))
+
+            val v2Restore = backupManager.restoreBackup(ByteArrayInputStream(v2Zip))
+            assertEquals(2, v2Restore.manifest.schemaVersion)
+
+            val upgradedGarments = repository.getAllGarments(2_000L)
+            assertEquals(setOf("t1", "b1", "s1"), upgradedGarments.map { it.id }.toSet())
+            assertTrue(upgradedGarments.all { it.mannequinOffset == MannequinAnchorOffset.IDENTITY })
+            assertEquals(v2Taste, repository.getUserTasteModel())
+
+            val custom = MannequinAnchorOffset(offsetX = 0.15f, offsetY = -0.2f, scale = 1.2f)
+            repository.upsertGarment(upgradedGarments.first { it.id == "t1" }.copy(mannequinOffset = custom))
+            assertEquals(custom, repository.getGarmentById("t1", 2_000L)!!.mannequinOffset)
+        } finally {
+            v2TempDb.delete()
+        }
+    }
+
+    /**
+     * Verifies BackupRestoreManager rejects out-of-range, non-finite/NaN, non-numeric, NULL, and
+     * missing v3 mannequin columns without mutating live DB or cutouts.
+     */
+    @Test
+    fun `badV3MannequinColumnsRejected`() = runBlocking {
+        val (_, expectedCutout1) = seedPopulatedState()
+        val liveOffset = MannequinAnchorOffset(offsetX = -0.2f, offsetY = 0.3f, scale = 1.15f)
+        repository.upsertGarment(
+            testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp").copy(mannequinOffset = liveOffset),
+        )
+
+        fun buildV3ManifestForDb(dbBytes: ByteArray): ByteArray = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 3,
+                appVersion = "3.0.0",
+                createdAtEpochMs = 40_000L,
+                dbSha256 = sha256Hex(dbBytes),
+                cutoutChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+
+        val badSqlMutations = listOf(
+            "UPDATE garments SET mannequin_offset_x = -0.51 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_offset_x = 0.51 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_offset_y = -0.55 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_offset_y = 0.60 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_scale = 0.74 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_scale = 1.36 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_offset_x = 9e999 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_offset_y = -9e999 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_scale = 9e999 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_offset_x = 'bad_float' WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_scale = X'DEADBEEF' WHERE id = 'g1'",
+            "ALTER TABLE garments DROP COLUMN mannequin_scale",
+            "ALTER TABLE garments DROP COLUMN mannequin_offset_x",
+        )
+
+        for (sql in badSqlMutations) {
+            val poisonedDb = createPoisonedSqliteCopy(storagePaths.databaseFile, sql)
+            assertRejects<BackupValidationException>(
+                buildZip(listOf("manifest.json" to buildV3ManifestForDb(poisonedDb), "database/fitfolio.db" to poisonedDb)),
+                expectedCutout1,
+            )
+            assertEquals(liveOffset, repository.getGarmentById("g1", 50_000L)!!.mannequinOffset)
+        }
+
+        // NULL / NaN inside a crafted nullable garments table (SQLite converts bound NaN to NULL)
+        val nullableNullDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.execSQL(
+                "CREATE TABLE garments_tmp AS SELECT * FROM garments",
+            )
+            conn.execSQL("DROP TABLE garments")
+            conn.execSQL(
+                "CREATE TABLE `garments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `image_cutout_path` TEXT NOT NULL, `slot` TEXT NOT NULL, `subcategory` TEXT NOT NULL, `primary_color` TEXT NOT NULL, `secondary_color` TEXT, `lightness_tier` TEXT NOT NULL, `is_neutral` INTEGER NOT NULL, `is_denim` INTEGER NOT NULL, `formality` INTEGER NOT NULL, `is_versatile_bridge` INTEGER NOT NULL DEFAULT 0, `fit` TEXT NOT NULL, `pattern` TEXT NOT NULL, `fabric` TEXT NOT NULL, `warmth` TEXT NOT NULL, `rain_sensitive` INTEGER NOT NULL DEFAULT 0, `lanes_bitmask` INTEGER NOT NULL, `stock_count` INTEGER NOT NULL DEFAULT 1, `embedding_fp16` BLOB, `wears_since_wash` INTEGER NOT NULL DEFAULT 0, `wear_limit` INTEGER NOT NULL DEFAULT 1, `cooldown_until_epoch` INTEGER NOT NULL DEFAULT 0, `is_available` INTEGER NOT NULL DEFAULT 1, `total_wears` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `mannequin_offset_x` REAL, `mannequin_offset_y` REAL, `mannequin_scale` REAL, PRIMARY KEY(`id`))",
+            )
+            conn.execSQL("INSERT INTO garments SELECT * FROM garments_tmp")
+            conn.execSQL("DROP TABLE garments_tmp")
+            conn.prepare("UPDATE garments SET mannequin_offset_x = ? WHERE id = 'g1'").use { stmt ->
+                stmt.bindDouble(1, Double.NaN)
+                stmt.step()
+            }
+        }
+        assertRejects<BackupValidationException>(
+            buildZip(listOf("manifest.json" to buildV3ManifestForDb(nullableNullDb), "database/fitfolio.db" to nullableNullDb)),
+            expectedCutout1,
+        )
+        assertEquals(liveOffset, repository.getGarmentById("g1", 50_000L)!!.mannequinOffset)
+
+        // Legacy v2 database that nevertheless contains an invalid mannequin column is still rejected
+        val v2TempDb = File(storagePaths.cacheDir, "v2_bad_col_${System.nanoTime()}.db")
+        try {
+            FitFolioDatabaseMigrationTest.createSeededV2DatabaseFile(v2TempDb)
+            val conn = BundledSQLiteDriver().open(v2TempDb.absolutePath)
+            try {
+                conn.execSQL("ALTER TABLE garments ADD COLUMN mannequin_offset_x REAL NOT NULL DEFAULT 0.95")
+            } finally {
+                conn.close()
+            }
+            val badV2DbBytes = v2TempDb.readBytes()
+            val badV2Manifest = Json.encodeToString(
+                BackupManifest(
+                    schemaVersion = 2,
+                    appVersion = "2.0.0",
+                    createdAtEpochMs = 20_000L,
+                    dbSha256 = sha256Hex(badV2DbBytes),
+                    cutoutChecksums = emptyMap(),
+                ),
+            ).toByteArray()
+            assertRejects<BackupValidationException>(
+                buildZip(listOf("manifest.json" to badV2Manifest, "database/fitfolio.db" to badV2DbBytes)),
+                expectedCutout1,
+            )
+            assertEquals(liveOffset, repository.getGarmentById("g1", 50_000L)!!.mannequinOffset)
+        } finally {
+            v2TempDb.delete()
+        }
     }
 
     private suspend inline fun <reified T : Throwable> assertRejects(

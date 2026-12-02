@@ -1,6 +1,7 @@
 package com.fitfolio.core.database
 
 import com.fitfolio.core.database.converter.FitFolioTypeConverters
+import com.fitfolio.core.database.entity.GarmentEntity
 import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.mapper.toDomain
@@ -15,6 +16,7 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitLog
@@ -151,6 +153,46 @@ class Float16CodecAndValidatorTest {
 
         val atExpiredCooldown = entity.toDomain(nowEpochMs = 5_000L)
         assertFalse(atExpiredCooldown.inLaundry)
+        assertEquals(MannequinAnchorOffset.IDENTITY, atExpiredCooldown.mannequinOffset)
+
+        val customOffset = MannequinAnchorOffset(offsetX = -0.25f, offsetY = 0.4f, scale = 1.25f)
+        val nudgedEntity = garment.copy(mannequinOffset = customOffset).toEntity()
+        assertEquals(customOffset, nudgedEntity.toDomain().mannequinOffset)
+        assertEquals(nudgedEntity, nudgedEntity.copy())
+        assertEquals(nudgedEntity.hashCode(), nudgedEntity.copy().hashCode())
+        assertNotEquals(entity, nudgedEntity)
+        assertNotEquals(nudgedEntity, nudgedEntity.copy(mannequinScale = 1.0f))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            nudgedEntity.copy(mannequinOffsetX = -0.51f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            nudgedEntity.copy(mannequinOffsetY = Float.NaN)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            nudgedEntity.copy(mannequinScale = 1.36f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GarmentEntity(
+                id = "g_bad",
+                name = "Bad",
+                imageCutoutPath = "",
+                slot = GarmentSlot.TOP,
+                subcategory = "Tee",
+                primaryColor = ColorBucket.BLACK,
+                lightnessTier = LightnessTier.DARK,
+                isNeutral = true,
+                isDenim = false,
+                formality = 2,
+                fit = GarmentFit.REGULAR,
+                pattern = GarmentPattern.SOLID,
+                fabric = FabricClass.COTTON_KNIT,
+                warmth = WarmthTier.LIGHT,
+                lanesBitmask = 1,
+                createdAtEpochMs = 1L,
+                mannequinScale = 0.74f,
+            )
+        }
 
         val pack = TripPack(
             id = "trip_1",

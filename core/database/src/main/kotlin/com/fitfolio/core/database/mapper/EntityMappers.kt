@@ -13,6 +13,7 @@ import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
@@ -51,6 +52,11 @@ fun GarmentRow.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garment 
         inLaundry = !isAvailable || cooldownUntilEpochMs > nowEpochMs,
         totalWears = totalWears,
         createdAtEpochMs = createdAtEpochMs,
+        mannequinOffset = MannequinAnchorOffset(
+            offsetX = mannequinOffsetX,
+            offsetY = mannequinOffsetY,
+            scale = mannequinScale,
+        ),
     )
 }
 
@@ -81,6 +87,11 @@ fun GarmentEntity.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garme
         inLaundry = !isAvailable || cooldownUntilEpochMs > nowEpochMs,
         totalWears = totalWears,
         createdAtEpochMs = createdAtEpochMs,
+        mannequinOffset = MannequinAnchorOffset(
+            offsetX = mannequinOffsetX,
+            offsetY = mannequinOffsetY,
+            scale = mannequinScale,
+        ),
     )
 }
 
@@ -113,6 +124,9 @@ fun Garment.toEntity(embeddingFp16: ByteArray? = null): GarmentEntity {
         isAvailable = isAvailable,
         totalWears = totalWears,
         createdAtEpochMs = createdAtEpochMs,
+        mannequinOffsetX = mannequinOffset.offsetX,
+        mannequinOffsetY = mannequinOffset.offsetY,
+        mannequinScale = mannequinOffset.scale,
     )
 }
 

@@ -1,6 +1,56 @@
 package com.fitfolio.core.model
 
 /**
+ * Normalized per-garment anchor nudge and scale override on the 2D mannequin stage.
+ */
+data class MannequinAnchorOffset(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1f,
+) {
+    init {
+        require(offsetX.isFinite() && offsetX in MIN_OFFSET..MAX_OFFSET) {
+            "MannequinAnchorOffset offsetX must be finite and in [$MIN_OFFSET, $MAX_OFFSET], got $offsetX"
+        }
+        require(offsetY.isFinite() && offsetY in MIN_OFFSET..MAX_OFFSET) {
+            "MannequinAnchorOffset offsetY must be finite and in [$MIN_OFFSET, $MAX_OFFSET], got $offsetY"
+        }
+        require(scale.isFinite() && scale in MIN_SCALE..MAX_SCALE) {
+            "MannequinAnchorOffset scale must be finite and in [$MIN_SCALE, $MAX_SCALE], got $scale"
+        }
+    }
+
+    companion object {
+        const val MIN_OFFSET: Float = -0.5f
+        const val MAX_OFFSET: Float = 0.5f
+        const val MIN_SCALE: Float = 0.75f
+        const val MAX_SCALE: Float = 1.35f
+
+        val IDENTITY: MannequinAnchorOffset = MannequinAnchorOffset()
+
+        /**
+         * Clamps [offsetX], [offsetY], and [scale] into valid finite bounds,
+         * falling back to identity defaults for non-finite values.
+         */
+        fun coerce(
+            offsetX: Float = 0f,
+            offsetY: Float = 0f,
+            scale: Float = 1f,
+        ): MannequinAnchorOffset = MannequinAnchorOffset(
+            offsetX = sanitizeFloat(offsetX, MIN_OFFSET, MAX_OFFSET, default = 0f),
+            offsetY = sanitizeFloat(offsetY, MIN_OFFSET, MAX_OFFSET, default = 0f),
+            scale = sanitizeFloat(scale, MIN_SCALE, MAX_SCALE, default = 1f),
+        )
+
+        private fun sanitizeFloat(value: Float, min: Float, max: Float, default: Float): Float {
+            if (!value.isFinite()) return default
+            val clamped = value.coerceIn(min, max)
+            return if (clamped == 0f) 0f else clamped
+        }
+    }
+}
+
+/**
  * Pure-Kotlin domain representation of a wardrobe garment item.
  */
 data class Garment(
@@ -28,6 +78,7 @@ data class Garment(
     val inLaundry: Boolean = false,
     val totalWears: Int = 0,
     val createdAtEpochMs: Long = 0L,
+    val mannequinOffset: MannequinAnchorOffset = MannequinAnchorOffset(),
 ) {
     /** Derived neutrality flag; always reflects current [primaryColor] across `.copy(...)`. */
     val isNeutral: Boolean = primaryColor.isNeutral

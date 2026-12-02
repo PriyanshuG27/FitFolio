@@ -16,6 +16,7 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
@@ -64,7 +65,10 @@ class RoomWardrobeRepositoryTest {
                     FitFolioDatabase::class.java,
                     storagePaths.databaseName,
                 )
-                    .addMigrations(FitFolioDatabase.MIGRATION_1_2)
+                    .addMigrations(
+                        FitFolioDatabase.MIGRATION_1_2,
+                        FitFolioDatabase.MIGRATION_2_3,
+                    )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
                     .build()
@@ -481,5 +485,45 @@ class RoomWardrobeRepositoryTest {
         val latestLog = repository.observeRecentLogs(10).first().first()
         assertEquals(OutfitAction.RATED, latestLog.action)
         assertNull(latestLog.ratingValue)
+    }
+
+    @Test
+    fun `mannequinOffsetRoundTripsAndSurvivesWearUpdates`() = runBlocking {
+        val customOffset = MannequinAnchorOffset(offsetX = -0.35f, offsetY = 0.45f, scale = 1.35f)
+        val minBoundaryOffset = MannequinAnchorOffset(offsetX = -0.5f, offsetY = -0.5f, scale = 0.75f)
+        val fp16 = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.15f })
+
+        val top = sampleGarment("t_anchor", "Anchor Tee", GarmentSlot.TOP)
+            .copy(mannequinOffset = customOffset)
+        val bottom = sampleGarment("b_anchor", "Anchor Jeans", GarmentSlot.BOTTOM)
+            .copy(mannequinOffset = minBoundaryOffset)
+        val shoe = sampleGarment("s_anchor", "Anchor Sneaker", GarmentSlot.FOOTWEAR, wearLimit = 0)
+
+        repository.upsertGarment(top, embeddingFp16 = fp16)
+        repository.upsertGarment(bottom)
+        repository.upsertGarment(shoe)
+
+        assertEquals(customOffset, repository.getGarmentById(top.id)!!.mannequinOffset)
+        assertEquals(minBoundaryOffset, repository.getGarmentById(bottom.id)!!.mannequinOffset)
+        assertEquals(MannequinAnchorOffset.IDENTITY, repository.getGarmentById(shoe.id)!!.mannequinOffset)
+
+        val observedById = repository.observeGarments().first().associateBy { it.id }
+        assertEquals(customOffset, observedById.getValue(top.id).mannequinOffset)
+        assertEquals(minBoundaryOffset, observedById.getValue(bottom.id).mannequinOffset)
+
+        val updatedOffset = MannequinAnchorOffset(offsetX = 0.2f, offsetY = -0.15f, scale = 0.9f)
+        repository.upsertGarment(top.copy(mannequinOffset = updatedOffset), embeddingFp16 = null)
+        assertEquals(updatedOffset, repository.getGarmentById(top.id)!!.mannequinOffset)
+        assertArrayEquals(fp16, repository.getGarmentEmbedding(top.id)!!.vectorFp16)
+
+        repository.recordWoreThis(
+            topId = top.id,
+            bottomId = bottom.id,
+            footwearId = shoe.id,
+            lane = OccasionLane.COLLEGE,
+            nowEpochMs = 20_000L,
+        )
+        assertEquals(updatedOffset, repository.getGarmentById(top.id, nowEpochMs = 20_000L)!!.mannequinOffset)
+        assertEquals(minBoundaryOffset, repository.getGarmentById(bottom.id, nowEpochMs = 20_000L)!!.mannequinOffset)
     }
 }

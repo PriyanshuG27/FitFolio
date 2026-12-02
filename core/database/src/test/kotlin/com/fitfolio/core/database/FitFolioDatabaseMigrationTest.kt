@@ -9,8 +9,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.repository.RoomWardrobeRepository
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
@@ -53,7 +55,10 @@ class FitFolioDatabaseMigrationTest {
                     FitFolioDatabase::class.java,
                     storagePaths.databaseName,
                 )
-                    .addMigrations(FitFolioDatabase.MIGRATION_1_2)
+                    .addMigrations(
+                        FitFolioDatabase.MIGRATION_1_2,
+                        FitFolioDatabase.MIGRATION_2_3,
+                    )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
                     .build()
@@ -78,8 +83,7 @@ class FitFolioDatabaseMigrationTest {
     }
 
     /**
-     * Verifies Migration(1, 2) preserves all v1 rows across all 6 tables, defaults
-     * outfit_logs.rating_value to null, and supports v2 user_taste_model reads and writes.
+     * Verifies Migration(1, 2) adds outfit_logs.rating_value and user_taste_model while preserving v1 rows.
      */
     @Test
     fun migration1To2() = runBlocking {
@@ -88,10 +92,56 @@ class FitFolioDatabaseMigrationTest {
         )
         createSeededV1DatabaseFile(storagePaths.databaseFile, embBytes)
 
-        // Opening Room v2 with MIGRATION_1_2 (no fallbackToDestructiveMigration) must migrate cleanly.
+        val conn = BundledSQLiteDriver().open(storagePaths.databaseFile.absolutePath)
+        try {
+            FitFolioDatabase.MIGRATION_1_2.migrate(conn)
+            conn.execSQL("PRAGMA user_version = 2")
+
+            val outfitLogCols = HashSet<String>()
+            conn.prepare("PRAGMA table_info(outfit_logs)").use { stmt ->
+                while (stmt.step()) {
+                    outfitLogCols.add(stmt.getText(1))
+                }
+            }
+            assertEquals(true, "rating_value" in outfitLogCols)
+
+            val tables = HashSet<String>()
+            conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").use { stmt ->
+                while (stmt.step()) {
+                    tables.add(stmt.getText(0))
+                }
+            }
+            assertEquals(true, "user_taste_model" in tables)
+
+            conn.prepare("SELECT id, rating_value FROM outfit_logs").use { stmt ->
+                assertEquals(true, stmt.step())
+                assertEquals("log_v1", stmt.getText(0))
+                assertEquals(true, stmt.isNull(1))
+            }
+        } finally {
+            conn.close()
+        }
+    }
+
+    /**
+     * Verifies chained Migration(1, 2) -> Migration(2, 3) preserves all v1 rows across all 6 tables,
+     * defaults outfit_logs.rating_value to null and garments mannequin offsets to identity, and
+     * supports v3 reads and writes.
+     */
+    @Test
+    fun migration1To3() = runBlocking {
+        val embBytes = Float16Codec.encodeEmbedding(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 7) / 10.0f },
+        )
+        createSeededV1DatabaseFile(storagePaths.databaseFile, embBytes)
+
+        // Opening Room v3 with MIGRATION_1_2 + MIGRATION_2_3 (no fallbackToDestructiveMigration) must migrate cleanly.
         val garments = repository.getAllGarments(nowEpochMs = 2_000L)
         assertEquals(3, garments.size)
         assertEquals(setOf("t1", "b1", "s1"), garments.map { it.id }.toSet())
+        garments.forEach { garment ->
+            assertEquals(MannequinAnchorOffset.IDENTITY, garment.mannequinOffset)
+        }
         assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
 
         val pair = repository.getPairEdge("b1", "t1")
@@ -121,18 +171,18 @@ class FitFolioDatabaseMigrationTest {
         assertNotNull(tripPack)
         assertEquals(listOf("t1", "b1", "s1"), tripPack!!.garmentIds)
 
-        // PRAGMA user_version must now be 2 and user_taste_model starts empty.
+        // PRAGMA user_version must now be 3 and user_taste_model starts empty.
         val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
             conn.usePrepared("PRAGMA user_version") { stmt ->
                 stmt.step()
                 stmt.getLong(0)
             }
         }
-        assertEquals(2L, migratedVersion)
+        assertEquals(3L, migratedVersion)
         assertNull(repository.getUserTasteModel())
         assertNull(repository.observeUserTasteModel().first())
 
-        // Verify v2 user_taste_model reads/writes & OutfitAction.RATED logs work cleanly after migration.
+        // Verify v2/v3 reads & writes work cleanly after 1 -> 3 migration.
         val initial = UserTasteModelState.initial()
         val updatedState = UserTasteModelState(
             weights = initial.weights.copyOf().apply { this[0] = 0.42f },
@@ -164,6 +214,73 @@ class FitFolioDatabaseMigrationTest {
         assertEquals(OutfitAction.RATED, updatedLogs.first().action)
         assertEquals(OutfitRatingLevel.LOVE.reward, updatedLogs.first().ratingValue!!, 1e-6)
         assertNull(updatedLogs.last().ratingValue)
+
+        val customOffset = MannequinAnchorOffset(offsetX = -0.25f, offsetY = 0.35f, scale = 1.25f)
+        val top = repository.getGarmentById("t1", nowEpochMs = 2_000L)!!
+        repository.upsertGarment(top.copy(mannequinOffset = customOffset))
+        assertEquals(customOffset, repository.getGarmentById("t1", nowEpochMs = 2_000L)!!.mannequinOffset)
+    }
+
+    /**
+     * Verifies Migration(2, 3) preserves all v2 rows across all 7 tables, defaults
+     * garments mannequin offsets to identity (0f, 0f, 1f), and supports reading/writing
+     * custom MannequinAnchorOffset values.
+     */
+    @Test
+    fun migration2To3() = runBlocking {
+        val embBytes = Float16Codec.encodeEmbedding(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 5) / 10.0f },
+        )
+        val initial = UserTasteModelState.initial()
+        val seededTaste = UserTasteModelState(
+            weights = initial.weights.copyOf().apply {
+                this[0] = 0.55f
+                this[47] = -0.18f
+            },
+            covInv = initial.covInv.copyOf().apply { this[0] = 0.77f },
+            updateCount = 5,
+        )
+        createSeededV2DatabaseFile(storagePaths.databaseFile, embBytes, seededTaste)
+
+        val garments = repository.getAllGarments(nowEpochMs = 2_000L)
+        assertEquals(3, garments.size)
+        assertEquals(setOf("t1", "b1", "s1"), garments.map { it.id }.toSet())
+        garments.forEach { garment ->
+            assertEquals(MannequinAnchorOffset.IDENTITY, garment.mannequinOffset)
+            assertEquals(0f, garment.mannequinOffset.offsetX)
+            assertEquals(0f, garment.mannequinOffset.offsetY)
+            assertEquals(1f, garment.mannequinOffset.scale)
+        }
+        assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
+        assertEquals(seededTaste, repository.getUserTasteModel())
+
+        val logs = repository.observeRecentLogs(10).first()
+        assertEquals(2, logs.size)
+        assertEquals(OutfitAction.RATED, logs.first().action)
+        assertEquals(OutfitRatingLevel.LOVE.reward, logs.first().ratingValue!!, 1e-6)
+        assertEquals(OutfitAction.WORE, logs.last().action)
+        assertNull(logs.last().ratingValue)
+
+        val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
+            conn.usePrepared("PRAGMA user_version") { stmt ->
+                stmt.step()
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(3L, migratedVersion)
+
+        val customTopOffset = MannequinAnchorOffset(offsetX = 0.45f, offsetY = -0.3f, scale = 1.35f)
+        val customBottomOffset = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f)
+        val top = repository.getGarmentById("t1", nowEpochMs = 2_000L)!!
+        val bottom = repository.getGarmentById("b1", nowEpochMs = 2_000L)!!
+        repository.upsertGarment(top.copy(mannequinOffset = customTopOffset))
+        repository.upsertGarment(bottom.copy(mannequinOffset = customBottomOffset))
+
+        val observed = repository.observeGarments().first().associateBy { it.id }
+        assertEquals(customTopOffset, observed.getValue("t1").mannequinOffset)
+        assertEquals(customBottomOffset, observed.getValue("b1").mannequinOffset)
+        assertEquals(MannequinAnchorOffset.IDENTITY, observed.getValue("s1").mannequinOffset)
+        assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
     }
 
     companion object {
@@ -240,6 +357,99 @@ class FitFolioDatabaseMigrationTest {
                     "INSERT INTO trip_packs (id, title, days, target_temp_c, garment_ids_json, created_at) VALUES ('pack_v1', 'Weekend Trip', 3, 21.0, '[\"t1\",\"b1\",\"s1\"]', 1700)",
                 )
                 conn.execSQL("PRAGMA user_version = 1")
+            } finally {
+                conn.close()
+            }
+        }
+
+        internal fun createSeededV2DatabaseFile(
+            dbFile: File,
+            topEmbeddingFp16: ByteArray = Float16Codec.encodeEmbedding(
+                FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.1f },
+            ),
+            tasteState: UserTasteModelState = UserTasteModelState.initial(),
+        ) {
+            dbFile.parentFile?.mkdirs()
+            if (dbFile.exists()) {
+                dbFile.delete()
+            }
+            val conn = BundledSQLiteDriver().open(dbFile.absolutePath)
+            try {
+                // Exact v2 DDL from core/database/schemas/com.fitfolio.core.database.FitFolioDatabase/2.json
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `garments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `image_cutout_path` TEXT NOT NULL, `slot` TEXT NOT NULL, `subcategory` TEXT NOT NULL, `primary_color` TEXT NOT NULL, `secondary_color` TEXT, `lightness_tier` TEXT NOT NULL, `is_neutral` INTEGER NOT NULL, `is_denim` INTEGER NOT NULL, `formality` INTEGER NOT NULL, `is_versatile_bridge` INTEGER NOT NULL DEFAULT 0, `fit` TEXT NOT NULL, `pattern` TEXT NOT NULL, `fabric` TEXT NOT NULL, `warmth` TEXT NOT NULL, `rain_sensitive` INTEGER NOT NULL DEFAULT 0, `lanes_bitmask` INTEGER NOT NULL, `stock_count` INTEGER NOT NULL DEFAULT 1, `embedding_fp16` BLOB, `wears_since_wash` INTEGER NOT NULL DEFAULT 0, `wear_limit` INTEGER NOT NULL DEFAULT 1, `cooldown_until_epoch` INTEGER NOT NULL DEFAULT 0, `is_available` INTEGER NOT NULL DEFAULT 1, `total_wears` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                conn.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_garments_slot_is_available_cooldown_until_epoch` ON `garments` (`slot`, `is_available`, `cooldown_until_epoch`)",
+                )
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `item_pair_graph` (`item_a_id` TEXT NOT NULL, `item_b_id` TEXT NOT NULL, `affinity_score` REAL NOT NULL DEFAULT 0.0, `pair_wear_count` INTEGER NOT NULL DEFAULT 0, `vetoed` INTEGER NOT NULL DEFAULT 0, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`item_a_id`, `item_b_id`))",
+                )
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `outfit_logs` (`id` TEXT NOT NULL, `top_id` TEXT NOT NULL, `bottom_id` TEXT NOT NULL, `footwear_id` TEXT NOT NULL, `layer_id` TEXT, `lane` TEXT NOT NULL, `temp_c` REAL, `action` TEXT NOT NULL, `swapped_slot` TEXT, `rule_score` REAL, `neural_score` REAL, `personal_score` REAL, `logged_at` INTEGER NOT NULL, `rating_value` REAL, PRIMARY KEY(`id`))",
+                )
+                conn.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_outfit_logs_logged_at` ON `outfit_logs` (`logged_at`)",
+                )
+                conn.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_outfit_logs_action` ON `outfit_logs` (`action`)",
+                )
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_color_profile` (`color_bucket` TEXT NOT NULL, `face_modifier` REAL NOT NULL DEFAULT 0.0, `source` TEXT NOT NULL, PRIMARY KEY(`color_bucket`))",
+                )
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `weather_cache` (`id` INTEGER NOT NULL, `temp_c` REAL NOT NULL, `apparent_temp_c` REAL NOT NULL, `precip_prob` REAL NOT NULL, `humidity` REAL NOT NULL, `fetched_at_epoch` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `trip_packs` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `days` INTEGER NOT NULL, `target_temp_c` REAL NOT NULL, `garment_ids_json` TEXT NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                conn.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_taste_model` (`id` INTEGER NOT NULL, `theta_blob` BLOB NOT NULL, `cov_inv_blob` BLOB NOT NULL, `update_count` INTEGER NOT NULL DEFAULT 0, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+                conn.execSQL(
+                    "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '305f6e905673242106e765d6aa8a83dc')",
+                )
+
+                conn.prepare(
+                    "INSERT INTO garments (id, name, image_cutout_path, slot, subcategory, primary_color, secondary_color, lightness_tier, is_neutral, is_denim, formality, is_versatile_bridge, fit, pattern, fabric, warmth, rain_sensitive, lanes_bitmask, stock_count, embedding_fp16, wears_since_wash, wear_limit, cooldown_until_epoch, is_available, total_wears, created_at) VALUES ('t1', 'Black Tee', '', 'TOP', 'Tee', 'BLACK', NULL, 'DARK', 1, 0, 2, 0, 'REGULAR', 'SOLID', 'COTTON_KNIT', 'LIGHT', 0, 6, 1, ?, 1, 1, 0, 1, 2, 1000)",
+                ).use { stmt ->
+                    stmt.bindBlob(1, topEmbeddingFp16)
+                    stmt.step()
+                }
+                conn.execSQL(
+                    "INSERT INTO garments (id, name, image_cutout_path, slot, subcategory, primary_color, secondary_color, lightness_tier, is_neutral, is_denim, formality, is_versatile_bridge, fit, pattern, fabric, warmth, rain_sensitive, lanes_bitmask, stock_count, embedding_fp16, wears_since_wash, wear_limit, cooldown_until_epoch, is_available, total_wears, created_at) VALUES ('b1', 'Dark Jeans', '', 'BOTTOM', 'Jeans', 'DARK_DENIM', NULL, 'DARK', 1, 1, 3, 0, 'REGULAR', 'SOLID', 'DENIM', 'MID', 0, 6, 1, NULL, 0, 1, 0, 1, 1, 1001)",
+                )
+                conn.execSQL(
+                    "INSERT INTO garments (id, name, image_cutout_path, slot, subcategory, primary_color, secondary_color, lightness_tier, is_neutral, is_denim, formality, is_versatile_bridge, fit, pattern, fabric, warmth, rain_sensitive, lanes_bitmask, stock_count, embedding_fp16, wears_since_wash, wear_limit, cooldown_until_epoch, is_available, total_wears, created_at) VALUES ('s1', 'White Sneakers', '', 'FOOTWEAR', 'Sneaker', 'WHITE', NULL, 'LIGHT', 1, 0, 3, 1, 'REGULAR', 'SOLID', 'LEATHER_SUEDE', 'LIGHT', 0, 6, 1, NULL, 0, 0, 0, 1, 3, 1002)",
+                )
+                conn.execSQL(
+                    "INSERT INTO item_pair_graph (item_a_id, item_b_id, affinity_score, pair_wear_count, vetoed, updated_at) VALUES ('b1', 't1', 0.25, 1, 0, 1500)",
+                )
+                conn.execSQL(
+                    "INSERT INTO outfit_logs (id, top_id, bottom_id, footwear_id, layer_id, lane, temp_c, action, swapped_slot, rule_score, neural_score, personal_score, logged_at, rating_value) VALUES ('log_v1', 't1', 'b1', 's1', NULL, 'COLLEGE', 20.5, 'WORE', NULL, 84.0, NULL, 56.25, 1500, NULL)",
+                )
+                conn.execSQL(
+                    "INSERT INTO outfit_logs (id, top_id, bottom_id, footwear_id, layer_id, lane, temp_c, action, swapped_slot, rule_score, neural_score, personal_score, logged_at, rating_value) VALUES ('log_v2', 't1', 'b1', 's1', NULL, 'COLLEGE', 20.5, 'RATED', NULL, 88.0, NULL, 60.0, 2500, 0.9)",
+                )
+                conn.execSQL(
+                    "INSERT INTO user_color_profile (color_bucket, face_modifier, source) VALUES ('OLIVE', 0.5, 'USER_OVERRIDE')",
+                )
+                conn.execSQL(
+                    "INSERT INTO weather_cache (id, temp_c, apparent_temp_c, precip_prob, humidity, fetched_at_epoch) VALUES (1, 20.0, 19.5, 10.0, 45.0, 1600)",
+                )
+                conn.execSQL(
+                    "INSERT INTO trip_packs (id, title, days, target_temp_c, garment_ids_json, created_at) VALUES ('pack_v1', 'Weekend Trip', 3, 21.0, '[\"t1\",\"b1\",\"s1\"]', 1700)",
+                )
+                conn.prepare(
+                    "INSERT INTO user_taste_model (id, theta_blob, cov_inv_blob, update_count, updated_at) VALUES (1, ?, ?, ?, 2600)",
+                ).use { stmt ->
+                    stmt.bindBlob(1, TasteModelBlobCodec.encodeWeights(tasteState.weights))
+                    stmt.bindBlob(2, TasteModelBlobCodec.encodeCovInv(tasteState.covInv))
+                    stmt.bindLong(3, tasteState.updateCount.toLong())
+                    stmt.step()
+                }
+                conn.execSQL("PRAGMA user_version = 2")
             } finally {
                 conn.close()
             }

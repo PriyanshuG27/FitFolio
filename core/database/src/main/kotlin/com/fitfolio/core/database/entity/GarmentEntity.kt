@@ -10,6 +10,7 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.WarmthTier
 
 /**
@@ -75,6 +76,12 @@ data class GarmentEntity(
     val totalWears: Int = 0,
     @ColumnInfo(name = "created_at")
     val createdAtEpochMs: Long,
+    @ColumnInfo(name = "mannequin_offset_x", defaultValue = "0.0")
+    val mannequinOffsetX: Float = 0f,
+    @ColumnInfo(name = "mannequin_offset_y", defaultValue = "0.0")
+    val mannequinOffsetY: Float = 0f,
+    @ColumnInfo(name = "mannequin_scale", defaultValue = "1.0")
+    val mannequinScale: Float = 1f,
 ) {
     init {
         require(id.isNotBlank()) { "Garment id must not be blank" }
@@ -83,6 +90,24 @@ data class GarmentEntity(
         require(wearsSinceWash >= 0) { "wearsSinceWash must be >= 0, got $wearsSinceWash" }
         require(wearLimit >= 0) { "wearLimit must be >= 0, got $wearLimit" }
         require(totalWears >= 0) { "totalWears must be >= 0, got $totalWears" }
+        require(
+            mannequinOffsetX.isFinite() &&
+                mannequinOffsetX in MannequinAnchorOffset.MIN_OFFSET..MannequinAnchorOffset.MAX_OFFSET,
+        ) {
+            "mannequinOffsetX must be finite and in [${MannequinAnchorOffset.MIN_OFFSET}, ${MannequinAnchorOffset.MAX_OFFSET}], got $mannequinOffsetX"
+        }
+        require(
+            mannequinOffsetY.isFinite() &&
+                mannequinOffsetY in MannequinAnchorOffset.MIN_OFFSET..MannequinAnchorOffset.MAX_OFFSET,
+        ) {
+            "mannequinOffsetY must be finite and in [${MannequinAnchorOffset.MIN_OFFSET}, ${MannequinAnchorOffset.MAX_OFFSET}], got $mannequinOffsetY"
+        }
+        require(
+            mannequinScale.isFinite() &&
+                mannequinScale in MannequinAnchorOffset.MIN_SCALE..MannequinAnchorOffset.MAX_SCALE,
+        ) {
+            "mannequinScale must be finite and in [${MannequinAnchorOffset.MIN_SCALE}, ${MannequinAnchorOffset.MAX_SCALE}], got $mannequinScale"
+        }
     }
 
     override fun equals(other: Any?): Boolean {
@@ -113,7 +138,10 @@ data class GarmentEntity(
             cooldownUntilEpochMs == other.cooldownUntilEpochMs &&
             isAvailable == other.isAvailable &&
             totalWears == other.totalWears &&
-            createdAtEpochMs == other.createdAtEpochMs
+            createdAtEpochMs == other.createdAtEpochMs &&
+            mannequinOffsetX.compareTo(other.mannequinOffsetX) == 0 &&
+            mannequinOffsetY.compareTo(other.mannequinOffsetY) == 0 &&
+            mannequinScale.compareTo(other.mannequinScale) == 0
     }
 
     override fun hashCode(): Int {
@@ -143,6 +171,9 @@ data class GarmentEntity(
         result = 31 * result + isAvailable.hashCode()
         result = 31 * result + totalWears
         result = 31 * result + createdAtEpochMs.hashCode()
+        result = 31 * result + mannequinOffsetX.hashCode()
+        result = 31 * result + mannequinOffsetY.hashCode()
+        result = 31 * result + mannequinScale.hashCode()
         return result
     }
 }
@@ -182,6 +213,9 @@ data class GarmentRow(
     @ColumnInfo(name = "is_available") val isAvailable: Boolean,
     @ColumnInfo(name = "total_wears") val totalWears: Int,
     @ColumnInfo(name = "created_at") val createdAtEpochMs: Long,
+    @ColumnInfo(name = "mannequin_offset_x") val mannequinOffsetX: Float = 0f,
+    @ColumnInfo(name = "mannequin_offset_y") val mannequinOffsetY: Float = 0f,
+    @ColumnInfo(name = "mannequin_scale") val mannequinScale: Float = 1f,
 )
 
 /**

@@ -9,6 +9,7 @@ import com.fitfolio.core.database.FitFolioDatabaseManager
 import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.MannequinAnchorOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -425,12 +426,58 @@ class BackupRestoreManager(
                 }
             }
 
+            validateGarmentMannequinOffsets(connection, userVersion)
             validateOutfitLogRatings(connection, userVersion)
             if ("user_taste_model" in presentTables) {
                 validateUserTasteModelTable(connection)
             }
         } finally {
             connection.close()
+        }
+    }
+
+    private fun validateGarmentMannequinOffsets(connection: SQLiteConnection, userVersion: Long) {
+        val columns = readTableColumns(connection, "garments")
+        val mannequinColumns = listOf("mannequin_offset_x", "mannequin_offset_y", "mannequin_scale")
+        val presentColumns = mannequinColumns.filter { it in columns }
+        if (userVersion >= 3L && presentColumns.size != mannequinColumns.size) {
+            val missing = mannequinColumns.filterNot { it in columns }
+            throw BackupValidationException(
+                "Backup v$userVersion garments missing mannequin columns: ${missing.joinToString()}",
+            )
+        }
+        if (presentColumns.isEmpty()) return
+
+        connection.prepare("SELECT ${presentColumns.joinToString(", ")} FROM garments").use { stmt ->
+            while (stmt.step()) {
+                for ((index, columnName) in presentColumns.withIndex()) {
+                    if (stmt.isNull(index)) {
+                        throw BackupValidationException("NULL garments.$columnName in backup database")
+                    }
+                    val colType = stmt.getColumnType(index)
+                    if (colType != SQLITE_DATA_FLOAT && colType != SQLITE_DATA_INTEGER) {
+                        throw BackupValidationException(
+                            "Invalid garments.$columnName column type in backup database",
+                        )
+                    }
+                    val value = stmt.getDouble(index)
+                    if (!value.isFinite()) {
+                        throw BackupValidationException(
+                            "Non-finite garments.$columnName in backup database: $value",
+                        )
+                    }
+                    val (minBound, maxBound) = if (columnName == "mannequin_scale") {
+                        MannequinAnchorOffset.MIN_SCALE.toDouble() to MannequinAnchorOffset.MAX_SCALE.toDouble()
+                    } else {
+                        MannequinAnchorOffset.MIN_OFFSET.toDouble() to MannequinAnchorOffset.MAX_OFFSET.toDouble()
+                    }
+                    if (value !in minBound..maxBound) {
+                        throw BackupValidationException(
+                            "Invalid garments.$columnName in backup database: $value",
+                        )
+                    }
+                }
+            }
         }
     }
 

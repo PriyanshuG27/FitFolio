@@ -354,4 +354,74 @@ class CoreModelTest {
         assertEquals(state, fromProfilesWithState.banditState)
         assertEquals(0.5, fromProfilesWithState.faceModifiers[ColorBucket.OLIVE])
     }
+
+    @Test
+    fun `mannequin anchor offset validates bounds, coerces inputs, and attaches cleanly to garment`() {
+        assertEquals(-0.5f, MannequinAnchorOffset.MIN_OFFSET)
+        assertEquals(0.5f, MannequinAnchorOffset.MAX_OFFSET)
+        assertEquals(0.75f, MannequinAnchorOffset.MIN_SCALE)
+        assertEquals(1.35f, MannequinAnchorOffset.MAX_SCALE)
+
+        val identity = MannequinAnchorOffset()
+        assertEquals(0f, identity.offsetX)
+        assertEquals(0f, identity.offsetY)
+        assertEquals(1f, identity.scale)
+        assertEquals(MannequinAnchorOffset.IDENTITY, identity)
+
+        val minBoundary = MannequinAnchorOffset(offsetX = -0.5f, offsetY = -0.5f, scale = 0.75f)
+        val maxBoundary = MannequinAnchorOffset(offsetX = 0.5f, offsetY = 0.5f, scale = 1.35f)
+        assertEquals(-0.5f, minBoundary.offsetX)
+        assertEquals(1.35f, maxBoundary.scale)
+
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetX = -0.501f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetX = 0.501f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetY = -0.501f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetY = 0.501f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(scale = 0.749f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(scale = 1.351f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetX = Float.NaN) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetY = Float.POSITIVE_INFINITY) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(scale = Float.NEGATIVE_INFINITY) }
+
+        assertEquals(
+            MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f),
+            MannequinAnchorOffset.coerce(offsetX = -2.0f, offsetY = 1.25f, scale = 0.2f),
+        )
+        assertEquals(
+            MannequinAnchorOffset(offsetX = 0.2f, offsetY = -0.3f, scale = 1.35f),
+            MannequinAnchorOffset.coerce(offsetX = 0.2f, offsetY = -0.3f, scale = 2.5f),
+        )
+        assertEquals(
+            MannequinAnchorOffset.IDENTITY,
+            MannequinAnchorOffset.coerce(
+                offsetX = Float.NaN,
+                offsetY = Float.POSITIVE_INFINITY,
+                scale = Float.NEGATIVE_INFINITY,
+            ),
+        )
+        assertEquals(
+            MannequinAnchorOffset.IDENTITY,
+            MannequinAnchorOffset.coerce(offsetX = -0.0f, offsetY = -0.0f, scale = 1.0f),
+        )
+
+        val garment = Garment(
+            id = "g_anchor",
+            name = "White Tee",
+            slot = GarmentSlot.TOP,
+            subCategory = "Solid Crewneck Tee",
+            primaryColor = ColorBucket.WHITE,
+            lightnessTier = LightnessTier.LIGHT,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.COTTON_KNIT,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.COLLEGE),
+        )
+        assertEquals(MannequinAnchorOffset.IDENTITY, garment.mannequinOffset)
+
+        val custom = MannequinAnchorOffset(offsetX = 0.12f, offsetY = -0.18f, scale = 1.15f)
+        val nudged = garment.copy(mannequinOffset = custom)
+        assertEquals(custom, nudged.mannequinOffset)
+    }
 }
