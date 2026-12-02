@@ -52,10 +52,21 @@ import com.fitfolio.feature.packing.PackingRoute
 import com.fitfolio.feature.scanner.StoreScannerRoute
 import com.fitfolio.feature.wardrobe.add.AddGarmentRoute
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreRoute
+import androidx.compose.runtime.remember
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailRoute
 import com.fitfolio.feature.wardrobe.grid.WardrobeGridRoute
 import com.fitfolio.feature.wardrobe.lock.LockItemBuilderRoute
 import com.fitfolio.feature.wardrobe.settings.SettingsRoute
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
+@HiltViewModel
+internal class StartupGateViewModel @Inject constructor(
+    val modelManager: ModelManager,
+) : ViewModel()
 
 private enum class TopLevelTab(
     val key: FitFolioNavKey,
@@ -73,8 +84,19 @@ private enum class TopLevelTab(
  * and styled with FitFolio's signature Atelier Linen dock + centered bronze capture orb.
  */
 @Composable
-fun FitFolioNavHost(modifier: Modifier = Modifier) {
-    val backStack = rememberNavBackStack(MorningFeedKey)
+fun FitFolioNavHost(
+    modifier: Modifier = Modifier,
+) {
+    val startupGateViewModel: StartupGateViewModel = hiltViewModel()
+    val initialRoute = remember {
+        val manager = startupGateViewModel.modelManager
+        if (!manager.hasCompletedModelOnboarding() && !manager.status.value.allFullStackReady) {
+            arrayOf<FitFolioNavKey>(MorningFeedKey, OnboardingKey(startWithAiSetup = true))
+        } else {
+            arrayOf<FitFolioNavKey>(MorningFeedKey)
+        }
+    }
+    val backStack = rememberNavBackStack(*initialRoute)
     val currentKey = backStack.lastOrNull()
     val showBottomBar = TopLevelTab.entries.any { it.key == currentKey }
 
@@ -162,6 +184,7 @@ fun FitFolioNavHost(modifier: Modifier = Modifier) {
                 entry<OnboardingKey> { key ->
                     OnboardingRoute(
                         startInCalibration = key.startInCalibration,
+                        startWithAiSetup = key.startWithAiSetup,
                         onBack = { popIfPossible(backStack) },
                         onDone = { popIfPossible(backStack) },
                     )

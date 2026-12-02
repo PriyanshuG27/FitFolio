@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Guarded at runtime by Build.VERSION.SDK_INT >= Build.VERSION_CODES.O before loading ML Kit GenAI Prompt classes. -->
+    <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.prompt,com.google.mlkit.genai.common,com.google.mlkit.genai.schema" />
+
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />

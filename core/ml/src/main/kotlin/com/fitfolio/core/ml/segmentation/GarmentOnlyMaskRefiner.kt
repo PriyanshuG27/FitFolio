@@ -70,15 +70,32 @@ class GarmentOnlyMaskRefiner internal constructor(
         val pixels = IntArray(w * h)
         foregroundBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val labelMap = try {
-            outfitPartSegmenter?.extractClothesLabelMap(uprightBitmap)
+        val inference = try {
+            outfitPartSegmenter?.extractClothesInference(uprightBitmap)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             null
         }
+        val labelMap = if (inference != null) {
+            SegformerPostProcessor.computeArgmaxLabels(inference.logitsNchw)
+        } else {
+            try {
+                outfitPartSegmenter?.extractClothesLabelMap(uprightBitmap)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+        }
         val appliedSegformer = if (labelMap != null) {
-            SegformerPostProcessor.applySingleGarmentFilter(pixels, w, h, labelMap)
+            SegformerPostProcessor.applySingleGarmentFilter(
+                pixelsArgb = pixels,
+                width = w,
+                height = h,
+                labelMap128 = labelMap,
+                letterbox = inference?.letterbox ?: SegformerPostProcessor.LetterboxSpec.FULL_FRAME,
+            )
         } else {
             false
         }

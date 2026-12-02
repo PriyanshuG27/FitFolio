@@ -20,11 +20,15 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.NeuralCompatibilityScorer
+import com.fitfolio.core.model.NeuralOutfitPrediction
+import com.fitfolio.core.model.NeuralOutfitTuple
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.PersonalTasteBandit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -254,9 +258,13 @@ class StoreScannerSimulatorAndViewModelTest {
             storagePaths.cutoutsDir.listFiles().isNullOrEmpty(),
         )
 
-        // Tweaking ColorBucket updates redundancy matches immediately (<15 ms)
+        // Tweaking ColorBucket updates redundancy matches immediately (<15 ms) and clears duplicate secondary color
+        vm.selectSecondaryColor(ColorBucket.WHITE)
+        advanceUntilIdle()
+        assertEquals(ColorBucket.WHITE, vm.uiState.value.draft?.selectedSecondaryColor)
         vm.selectPrimaryColor(ColorBucket.WHITE)
         advanceUntilIdle()
+        assertNull(vm.uiState.value.draft?.selectedSecondaryColor)
         val whiteReport = vm.uiState.value.report!!
         assertEquals(0, whiteReport.redundantMatches.size)
         assertFalse(whiteReport.isStrongSkipWarning)
@@ -586,5 +594,48 @@ class StoreScannerSimulatorAndViewModelTest {
         assertTrue(repo.getAllPairEdges().isEmpty())
         assertEquals(negativeModel, repo.getUserTasteModel())
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun `simulator applies injected NeuralCompatibilityScorer and embeddings`() {
+        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val normVec = FloatArray(768) { idx -> if (idx == 0) 1f else 0f }
+        val unitBytes = Float16Codec.encodeEmbedding(normVec)
+        val closetEmbeddings = closet.map { GarmentEmbedding(it.id, unitBytes) }
+        val embeddingsMap = (closetEmbeddings +
+            GarmentEmbedding(CandidateScanDraft.CANDIDATE_GARMENT_ID, unitBytes)).associateBy { it.garmentId }
+        val candidate = StoreScannerFixtures.makeGarment(
+            id = CandidateScanDraft.CANDIDATE_GARMENT_ID,
+            name = "Navy Solid Shirt",
+            slot = GarmentSlot.TOP,
+            subCategory = "Casual Solid Shirt",
+            primaryColor = ColorBucket.NAVY,
+        )
+        var calls = 0
+        val fakeNeural = object : NeuralCompatibilityScorer {
+            override fun scoreOutfit(
+                outfit: NeuralOutfitTuple,
+                embeddingsByGarmentId: Map<String, GarmentEmbedding>,
+            ): NeuralOutfitPrediction {
+                calls++
+                return NeuralOutfitPrediction(neuralScore = 88.0)
+            }
+        }
+        val simulator = StoreScannerSimulator(OutfitScoringEngine(neuralScorer = fakeNeural))
+        val report = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = normVec,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = ScoringContext.fromProfiles(
+                lane = OccasionLane.COLLEGE,
+                weather = WeatherContext(tempC = 22.0),
+                profiles = StoreScannerFixtures.defaultColorProfiles(),
+                embeddingsByGarmentId = embeddingsMap,
+            ),
+        )
+        assertTrue(calls > 0)
+        assertTrue(report.topComboPreviews.isNotEmpty())
+        assertEquals(88.0, report.topComboPreviews.first().neuralScore ?: -1.0, 1e-6)
     }
 }

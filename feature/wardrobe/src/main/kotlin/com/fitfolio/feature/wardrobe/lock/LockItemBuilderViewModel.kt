@@ -4,14 +4,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.model.Garment
+import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.GenerationStats
 import com.fitfolio.core.model.LockItemRequest
+import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.TasteGraphEngine
@@ -88,6 +91,8 @@ private data class WardrobeSnapshot(
     val profiles: List<UserColorProfile>,
     val weather: WeatherContext,
     val totalWoreCount: Int,
+    val embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
+    val banditState: UserTasteModelState? = null,
 )
 
 @HiltViewModel
@@ -102,19 +107,28 @@ class LockItemBuilderViewModel internal constructor(
     constructor(
         repository: WardrobeRepository,
         weatherRepository: WeatherRepository,
+        neuralScorer: NeuralCompatibilityScorer,
     ) : this(
         repository = repository,
-        scoringEngine = OutfitScoringEngine.Default,
+        scoringEngine = OutfitScoringEngine(neuralScorer = neuralScorer),
         clockMs = System::currentTimeMillis,
         weatherRepository = weatherRepository,
     )
 
     private val controls = MutableStateFlow(LockControlsState())
+    private val embeddingsByIdFlow = MutableStateFlow<Map<String, GarmentEmbedding>>(emptyMap())
     private var latestSnapshot: WardrobeSnapshot? = null
     private var latestContext: ScoringContext? = null
     private var citySearchJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            repository.observeGarments().collect {
+                embeddingsByIdFlow.value = runCatching {
+                    repository.getAllEmbeddings().associateBy { emb -> emb.garmentId }
+                }.getOrDefault(emptyMap())
+            }
+        }
         if (weatherRepository != null) {
             viewModelScope.launch {
                 executeWeatherSync { weatherRepository.syncIfStale(forceRefresh = false) }
@@ -122,7 +136,7 @@ class LockItemBuilderViewModel internal constructor(
         }
     }
 
-    private val wardrobeSnapshotFlow = combine(
+    private val coreWardrobeFlow = combine(
         repository.observeGarments(),
         repository.observePairEdges(),
         repository.observeColorProfiles(),
@@ -135,6 +149,17 @@ class LockItemBuilderViewModel internal constructor(
             profiles = profiles,
             weather = weather ?: WeatherContext(),
             totalWoreCount = totalWore,
+        )
+    }
+
+    private val wardrobeSnapshotFlow = combine(
+        coreWardrobeFlow,
+        embeddingsByIdFlow,
+        repository.observeUserTasteModel(),
+    ) { base, embeddings, taste ->
+        base.copy(
+            embeddingsByGarmentId = embeddings,
+            banditState = taste,
         )
     }
 
@@ -178,6 +203,8 @@ class LockItemBuilderViewModel internal constructor(
             pairEdges = snapshot.edges,
             totalLoggedWears = snapshot.totalWoreCount,
             preferenceFeedbackCount = TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
+            banditState = snapshot.banditState,
+            embeddingsByGarmentId = snapshot.embeddingsByGarmentId,
         )
         latestContext = scoringContext
 

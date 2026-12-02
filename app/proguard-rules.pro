@@ -56,13 +56,19 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
-# LiteRT 2.4.0 (CompiledModel JNI)
+# LiteRT 2.4.x (CompiledModel CPU + GPU JNI)
 -keep class com.google.ai.edge.litert.** { *; }
 -dontwarn com.google.ai.edge.litert.**
 
 # MediaPipe Tasks Vision (FaceLandmarker JNI / Protobuf)
 -keep class com.google.mediapipe.** { *; }
 -dontwarn com.google.mediapipe.**
+
+# ML Kit GenAI Prompt / Google AICore
+-keep class com.google.mlkit.genai.** { *; }
+-dontwarn com.google.mlkit.genai.**
+-keep class com.google.android.apps.aicore.** { *; }
+-dontwarn com.google.android.apps.aicore.**
 
 # Jetpack Glance 1.2.0 (AppWidget Receiver, ActionCallback, & Kotlinx Serialization state)
 -keep class * extends androidx.glance.appwidget.GlanceAppWidget

@@ -461,6 +461,67 @@ class AddGarmentViewModelTest {
         assertTrue(vm.uiState.value.edgeAiTagNotice?.contains("Oxford Button-Down") == true)
     }
 
+    @Test
+    fun selectPrimaryColorClearsDuplicateSecondaryAndCalibratedLowConfTriggersEdgeAi() = runTest {
+        val advisor = object : EdgeAiAdvisor {
+            override suspend fun checkCapability(): EdgeAiCapability = EdgeAiCapability.AVAILABLE
+            override suspend fun parseWildcardContext(request: WildcardContextRequest): WildcardContextResult =
+                WildcardContextResult(lane = request.fallbackLane)
+            override suspend fun generateStylingTip(outfit: OutfitCandidate, context: ScoringContext): StylingTipResult? = null
+            override suspend fun suggestLowConfidenceTags(request: GarmentTagFallbackRequest): GarmentTagFallbackSuggestion {
+                assertTrue(request.isCalibratedConfidence)
+                return GarmentTagFallbackSuggestion(
+                    subCategory = "Casual Solid Shirt",
+                    slot = GarmentSlot.TOP,
+                    fabric = FabricClass.OXFORD_POPLIN,
+                    fit = GarmentFit.REGULAR,
+                    formality = 3,
+                    warmth = WarmthTier.LIGHT,
+                    pattern = GarmentPattern.SOLID,
+                    occasions = setOf(OccasionLane.REGULAR),
+                    rationale = "Collar & cuff visible",
+                    usedEdgeAi = true,
+                )
+            }
+        }
+        val vm = AddGarmentViewModel(
+            repository = fakeRepository,
+            ingestionGateway = fakeGateway,
+            clockMs = { 999_500L },
+            modelManager = FakeModelManager(),
+            edgeAiAdvisor = advisor,
+        )
+        advanceUntilIdle()
+
+        val uri = Uri.parse("content://picker/calibrated_ambig")
+        fakeGateway.resultsByUri[uri] = Result.success(
+            IngestionResult(
+                garmentId = "g_cal",
+                imageCutoutPath = "g_cal.webp",
+                primaryColor = ColorBucket.BLACK,
+                secondaryColor = ColorBucket.CHARCOAL,
+                top3ColorCandidates = listOf(ColorBucket.BLACK, ColorBucket.CHARCOAL, ColorBucket.WHITE),
+                lightnessTier = LightnessTier.DARK,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Overshirt/Shacket")!!,
+                autoTagged = true,
+                subcategoryConfidence = 0.56f,
+                subcategoryMargin = 0.08f,
+            ),
+        )
+
+        vm.onImagesSelected(listOf(uri))
+        advanceUntilIdle()
+        vm.selectPrimaryColor(ColorBucket.CHARCOAL)
+        val afterColorPick = vm.uiState.value.currentDraft!!
+        assertEquals(ColorBucket.CHARCOAL, afterColorPick.selectedPrimaryColor)
+        assertNull("Duplicate CHARCOAL/CHARCOAL secondary color should clear cleanly", afterColorPick.selectedSecondaryColor)
+
+        vm.requestEdgeAiTagFallback()
+        advanceUntilIdle()
+        assertEquals("Casual Solid Shirt", vm.uiState.value.currentDraft!!.customSubCategory)
+        assertTrue(vm.uiState.value.edgeAiTagNotice?.contains("Collar & cuff visible") == true)
+    }
+
     private class FakeModelManager : ModelManager {
         private val _status = MutableStateFlow(MlModelsStatus())
         override val status: StateFlow<MlModelsStatus> = _status.asStateFlow()

@@ -39,45 +39,55 @@ class MediaPipeFaceLandmarkDetector @Inject constructor(
     override suspend fun detectLandmarks(bitmap: Bitmap): List<NormalizedFaceLandmark>? =
         withContext(Dispatchers.Default) {
             if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return@withContext null
-            val baseOptions = buildBaseOptions() ?: return@withContext null
-            var landmarker: FaceLandmarker? = null
-            var mpImage: MPImage? = null
-            // Copy to a scratch ARGB_8888 bitmap because MPImage.close() recycles its backing Bitmap.
-            var scratchBitmap: Bitmap? = null
-            try {
-                scratchBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withContext null
-                val options = FaceLandmarker.FaceLandmarkerOptions.builder()
-                    .setBaseOptions(baseOptions)
-                    .setRunningMode(RunningMode.IMAGE)
-                    .setNumFaces(1)
-                    .setMinFaceDetectionConfidence(MIN_CONFIDENCE)
-                    .setMinFacePresenceConfidence(MIN_CONFIDENCE)
-                    .setMinTrackingConfidence(MIN_CONFIDENCE)
-                    .build()
-
-                landmarker = FaceLandmarker.createFromOptions(appContext, options)
-                mpImage = BitmapImageBuilder(scratchBitmap).build()
-                scratchBitmap = null
-                val result = landmarker.detect(mpImage)
-                val face = result.faceLandmarks().firstOrNull() ?: return@withContext null
-                if (face.size < MIN_LANDMARK_COUNT) return@withContext null
-                face.map { lm ->
-                    NormalizedFaceLandmark(x = lm.x(), y = lm.y(), z = lm.z())
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                null
-            } finally {
-                runCatching { mpImage?.close() }
-                if (scratchBitmap != null && !scratchBitmap.isRecycled) {
-                    scratchBitmap.recycle()
-                }
-                runCatching { landmarker?.close() }
+            val delegates = if (gpuDelegateFailed) {
+                listOf(Delegate.CPU)
+            } else {
+                listOf(Delegate.GPU, Delegate.CPU)
             }
+            for (delegate in delegates) {
+                val baseOptions = buildBaseOptions(delegate) ?: return@withContext null
+                var landmarker: FaceLandmarker? = null
+                var mpImage: MPImage? = null
+                // Copy to a scratch ARGB_8888 bitmap because MPImage.close() recycles its backing Bitmap.
+                var scratchBitmap: Bitmap? = null
+                try {
+                    scratchBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withContext null
+                    val options = FaceLandmarker.FaceLandmarkerOptions.builder()
+                        .setBaseOptions(baseOptions)
+                        .setRunningMode(RunningMode.IMAGE)
+                        .setNumFaces(1)
+                        .setMinFaceDetectionConfidence(MIN_CONFIDENCE)
+                        .setMinFacePresenceConfidence(MIN_CONFIDENCE)
+                        .setMinTrackingConfidence(MIN_CONFIDENCE)
+                        .build()
+
+                    landmarker = FaceLandmarker.createFromOptions(appContext, options)
+                    mpImage = BitmapImageBuilder(scratchBitmap).build()
+                    scratchBitmap = null
+                    val result = landmarker.detect(mpImage)
+                    val face = result.faceLandmarks().firstOrNull() ?: return@withContext null
+                    if (face.size < MIN_LANDMARK_COUNT) return@withContext null
+                    return@withContext face.map { lm ->
+                        NormalizedFaceLandmark(x = lm.x(), y = lm.y(), z = lm.z())
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    if (delegate == Delegate.GPU) {
+                        gpuDelegateFailed = true
+                    }
+                } finally {
+                    runCatching { mpImage?.close() }
+                    if (scratchBitmap != null && !scratchBitmap.isRecycled) {
+                        scratchBitmap.recycle()
+                    }
+                    runCatching { landmarker?.close() }
+                }
+            }
+            null
         }
 
-    private fun buildBaseOptions(): BaseOptions? {
+    private fun buildBaseOptions(delegate: Delegate): BaseOptions? {
         val verifiedFile = resolveDownloadedTaskFile()
         if (verifiedFile != null) {
             return runCatching {
@@ -88,7 +98,7 @@ class MediaPipeFaceLandmarkDetector @Inject constructor(
                 }
                 BaseOptions.builder()
                     .setModelAssetBuffer(buffer)
-                    .setDelegate(Delegate.CPU)
+                    .setDelegate(delegate)
                     .build()
             }.getOrNull()
         }
@@ -96,7 +106,7 @@ class MediaPipeFaceLandmarkDetector @Inject constructor(
             return runCatching {
                 BaseOptions.builder()
                     .setModelAssetPath(ASSET_NAME)
-                    .setDelegate(Delegate.CPU)
+                    .setDelegate(delegate)
                     .build()
             }.getOrNull()
         }
@@ -121,5 +131,8 @@ class MediaPipeFaceLandmarkDetector @Inject constructor(
         const val ASSET_NAME = "face_landmarker.task"
         private const val MIN_CONFIDENCE = 0.5f
         private const val MIN_LANDMARK_COUNT = 468
+
+        @Volatile
+        private var gpuDelegateFailed = false
     }
 }

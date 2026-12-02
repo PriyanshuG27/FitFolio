@@ -26,6 +26,10 @@
 | [05-DATA-MODEL-AND-STORAGE.md](docs/05-DATA-MODEL-AND-STORAGE.md) | Room 3 SQLite schema, expanded Category Smart Defaults, duplicate/multi-pack stock handling, and local ZIP backup format |
 | [06-UX-FLOWS-WIDGETS-AND-SOLVERS.md](docs/06-UX-FLOWS-WIDGETS-AND-SOLVERS.md) | Lazy ingestion, Lock-One-Item builder, Store Rack Scanner, auto-laundry, Set-Cover Trip Packing solver, Glance widget |
 | [07-TESTING-BENCHMARKS-AND-ROADMAP.md](docs/07-TESTING-BENCHMARKS-AND-ROADMAP.md) | Phase 0 smoke test results (including 27-archetype real closet validation), SoC benchmark matrix, and Phases 1–3 execution plan |
+| [08-V2-PHASE1-RATING-AND-LINUCB.md](docs/08-V2-PHASE1-RATING-AND-LINUCB.md) | V2 Phase 1: Home page UI declutter blueprint, tap-only 4-level/5-star rating loop, and pure-Kotlin `LinUCB` contextual bandit |
+| [09-V2-PHASE2-MANNEQUIN-STUDIO.md](docs/09-V2-PHASE2-MANNEQUIN-STUDIO.md) | V2 Phase 2: 2D layered mannequin silhouette, Flat-Lay/Mannequin toggle, and interactive per-slot swipe-to-change Studio |
+| [10-V2-PHASE3-GROWTH-FEATURES.md](docs/10-V2-PHASE3-GROWTH-FEATURES.md) | V2 Phase 3: First-run style quiz onboarding, Outfit Calendar & 7-day planner, batch ingestion, `ONE_PIECE` & `ACCESSORY` slots, and Store Scanner wishlist |
+| [11-V2-SWARM-GRAVITAS-PROMPTS.md](docs/11-V2-SWARM-GRAVITAS-PROMPTS.md) | Ready-to-paste Antigravity `/swarm` + `gravitas` execution prompts for V2 Phases 1–3 |
 
 ---
 
@@ -46,4 +50,5 @@ python phase0_smoke_test/run_smoke_test.py user_closet.json
 ## Repository Status
 
 - **Phase 0 (Falsification Smoke Test):** **Completed & Passed** — verified 8 Stage 1 guardrail assertions, tuned tailored-relaxed silhouettes, monochrome black allowance, top-warmth layering, brown-knit vs. brown-shoe differentiation, and greedy feed diversity reranking.
-- **Phase 1 (Core Android MVP):** Ready to scaffold (`Kotlin 2.2+`, `compileSdk 37`, `Compose BOM 2026.11.01`, `Room 3.0.3`, `ML Kit Subject Segmentation`).
+- **Phase 1–3 (v1 Native Android App):** Implemented across `:app`, `:core:*`, `:feature:*`, and `:widget`.
+- **V2 Roadmap Specs (`08`–`10`):** Specified — Home UI declutter + tap-rating/`LinUCB`, 2D swipeable Mannequin Studio, and Phase 3 growth features.

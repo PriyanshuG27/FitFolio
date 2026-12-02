@@ -1361,7 +1361,12 @@ private fun AiTagStatusBar(
             }
         }
 
-        if (edgeAiAvailable && draft.subcategoryConfidence < DefaultEdgeAiAdvisor.LOW_CONFIDENCE_THRESHOLD) {
+        if (edgeAiAvailable && DefaultEdgeAiAdvisor.isLowConfidence(
+                confidence = draft.subcategoryConfidence,
+                margin = draft.subcategoryMargin,
+                calibrated = true,
+            )
+        ) {
             FilledTonalButton(
                 onClick = onRequestEdgeAiTagFallback,
                 enabled = !isRunningEdgeAiTagFallback,

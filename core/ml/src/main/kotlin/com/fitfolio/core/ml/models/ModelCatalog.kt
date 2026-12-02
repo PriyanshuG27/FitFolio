@@ -6,8 +6,11 @@ enum class ModelKind {
     FASHION_SIGLIP_Q4F16,
     FASHION_SIGLIP_INT8,
     SEGFORMER_B0_CLOTHES,
+    YOLO_FASHION_SEG,
+    SEGFORMER_B3_FASHION,
     LUMEN_CUTOUT,
     FACE_LANDMARKER,
+    SMOLVLM2_500M,
 }
 
 data class ModelVariantChecksum(
@@ -42,21 +45,25 @@ data class ModelSpec(
     val primaryChecksum: ModelVariantChecksum,
     val acceptedPreStagedVariants: List<ModelVariantChecksum> = emptyList(),
     val isChecksumVerified: Boolean = true,
+    val bundledAssetPath: String? = null,
 ) {
     val allAcceptedChecksums: List<ModelVariantChecksum> =
         listOf(primaryChecksum) + acceptedPreStagedVariants
 }
 
 /**
- * Pinned Hugging Face model artifacts and verified SHA-256 checksums for Phase 2 & Phase 3.
+ * Pinned Hugging Face & bundled SOTA model artifacts and verified SHA-256 checksums.
  */
 object ModelCatalog {
-    const val MAX_MODEL_DOWNLOAD_BYTES = 120L * 1024L * 1024L
+    const val MAX_MODEL_DOWNLOAD_BYTES = 512L * 1024L * 1024L
 
     const val MARQO_REVISION = "c56244cc94f92419e8369fa71efdaf403b124ce8"
     const val XENOVA_SEGFORMER_REVISION = "a2489ea8e7ec1ee912190546bad31a4906ccca76"
+    const val YOLO_FASHION_REVISION = "5e8198f5c082bcca11250df560386e87274e3130"
+    const val SEGFORMER_B3_REVISION = "e2474a9e7643d349ac6c525549b736b736e7e216"
     const val LUMEN_CUTOUT_REVISION = "857cd3bd0918c17abf4690d265dc36f51cf01931"
     const val FACE_LANDMARKER_REVISION = "cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1"
+    const val SMOLVLM2_REVISION = "0243cfa30742de1eb0d43e143199439b32e99260"
 
     val FASHION_SIGLIP_Q4F16 = ModelSpec(
         kind = ModelKind.FASHION_SIGLIP_Q4F16,
@@ -119,12 +126,50 @@ object ModelCatalog {
         ),
     )
 
+    val YOLO_FASHION_SEG = ModelSpec(
+        kind = ModelKind.YOLO_FASHION_SEG,
+        displayName = "YOLOv8s-Seg Fashionpedia Instance Splitter",
+        fileName = "yolov8s_seg_fashionpedia_sel_int8.onnx",
+        downloadUrl = "https://huggingface.co/Samuel77/YOLOv8s-seg-fashionpedia/resolve/$YOLO_FASHION_REVISION/fp13_from_df2/best.pt",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 20_527_014L,
+            sha256Hex = "04a3fcecc48ce63c18f29b48b34f4e4b891555a04edbb95f213b2005b572ba4b",
+        ),
+        bundledAssetPath = "models/yolov8s_seg_fashionpedia_sel_int8.onnx",
+    )
+
+    val SEGFORMER_B3_FASHION = ModelSpec(
+        kind = ModelKind.SEGFORMER_B3_FASHION,
+        displayName = "SegFormer B3 Fashion Parser (47-class INT8)",
+        fileName = "segformer_b3_fashion_int8.onnx",
+        downloadUrl = "https://huggingface.co/sayeed99/segformer-b3-fashion/resolve/$SEGFORMER_B3_REVISION/model.safetensors",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 90_130_966L,
+            sha256Hex = "65d9469a7cf04e9a429f147e13fd61a07f7304db4fd8f9f8af43e5ba0d627ce4",
+        ),
+        bundledAssetPath = "models/segformer_b3_fashion_int8.onnx",
+    )
+
+    val SMOLVLM2_500M = ModelSpec(
+        kind = ModelKind.SMOLVLM2_500M,
+        displayName = "SmolVLM2-500M Multimodal Edge-VLM (LiteRT-LM)",
+        fileName = "SmolVLM2-500M.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/SmolVLM2-500M/resolve/$SMOLVLM2_REVISION/SmolVLM2-500M.litertlm",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 363_085_824L,
+            sha256Hex = "7b432bbc0a5c54ba15ecb2f039a7711c1cfb1fe38badec01397a076b5043f74e",
+        ),
+    )
+
     private val byKind: Map<ModelKind, ModelSpec> = mapOf(
         ModelKind.FASHION_SIGLIP_Q4F16 to FASHION_SIGLIP_Q4F16,
         ModelKind.FASHION_SIGLIP_INT8 to FASHION_SIGLIP_INT8,
         ModelKind.SEGFORMER_B0_CLOTHES to SEGFORMER_B0_CLOTHES,
+        ModelKind.YOLO_FASHION_SEG to YOLO_FASHION_SEG,
+        ModelKind.SEGFORMER_B3_FASHION to SEGFORMER_B3_FASHION,
         ModelKind.LUMEN_CUTOUT to LUMEN_CUTOUT,
         ModelKind.FACE_LANDMARKER to FACE_LANDMARKER,
+        ModelKind.SMOLVLM2_500M to SMOLVLM2_500M,
     )
 
     fun specFor(kind: ModelKind): ModelSpec = byKind.getValue(kind)

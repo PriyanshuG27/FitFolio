@@ -33,6 +33,7 @@ import java.io.File
 import javax.inject.Inject
 
 enum class OnboardingStep {
+    AI_MODELS_SETUP,
     FACE_SCAN,
     COLOR_CALIBRATION,
 }
@@ -114,6 +115,9 @@ class OnboardingViewModel internal constructor(
             controls.update { it.copy(modelsStatus = modelManager.status.value) }
             viewModelScope.launch {
                 modelManager.status.collect { status ->
+                    if (status.allFullStackReady) {
+                        modelManager.setModelOnboardingCompleted(true)
+                    }
                     controls.update { it.copy(modelsStatus = status) }
                 }
             }
@@ -198,6 +202,39 @@ class OnboardingViewModel internal constructor(
             controls.update {
                 it.copy(errorMessage = "Could not queue Face Landmarker download.")
             }
+        }
+    }
+
+    fun downloadAllRecommendedModels() {
+        val manager = modelManager ?: return
+        runCatching {
+            manager.enqueueAllRecommendedDownloads()
+        }.onSuccess {
+            controls.update {
+                it.copy(
+                    statusMessage = "Downloading full AI suite (~524 MB) for best accuracy...",
+                    errorMessage = null,
+                )
+            }
+        }.onFailure {
+            controls.update {
+                it.copy(errorMessage = "Could not queue AI suite download. Check storage/network.")
+            }
+        }
+    }
+
+    fun markModelOnboardingCompleted() {
+        modelManager?.setModelOnboardingCompleted(true)
+    }
+
+    fun confirmSkipModelDownloads() {
+        modelManager?.setModelOnboardingCompleted(true)
+        controls.update {
+            it.copy(
+                step = OnboardingStep.FACE_SCAN,
+                statusMessage = "Skipped full AI downloads — camera scanning & outfit results will be limited.",
+                errorMessage = null,
+            )
         }
     }
 

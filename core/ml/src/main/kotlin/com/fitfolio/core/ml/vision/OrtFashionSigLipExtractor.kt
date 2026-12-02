@@ -42,7 +42,7 @@ class OrtFashionSigLipExtractor @Inject constructor(
                 )
 
                 for (cutout in cutoutBitmaps) {
-                    val nchw = FashionSigLipPreprocessor.toNormalizedNchw(cutout)
+                    val nchw = FashionSigLipPreprocessor.toCroppedNormalizedNchw(cutout)
                     var inputTensor: OnnxTensor? = null
                     var result: OrtSession.Result? = null
                     try {

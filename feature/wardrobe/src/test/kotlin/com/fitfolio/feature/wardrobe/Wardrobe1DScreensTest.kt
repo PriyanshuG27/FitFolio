@@ -411,7 +411,10 @@ class Wardrobe1DScreensTest {
         composeRule.onNodeWithText("Open Trip Packing").performClick()
         assertTrue(packClicked)
         composeRule.onNodeWithText("Lumen Cutout High-Res").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Edge-AI (AICore)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Edge-AI (AICore / SmolVLM2)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Download Full AI Suite (Vision + Cutout + Face + Edge-VLM)")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test

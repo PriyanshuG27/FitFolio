@@ -15,6 +15,7 @@ import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
@@ -22,6 +23,7 @@ import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.TasteGraphEngine
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.feature.scanner.di.StoreScannerGateway
@@ -75,12 +77,13 @@ class StoreScannerViewModel internal constructor(
         scannerGateway: StoreScannerGateway,
         modelManager: ModelManager,
         weatherRepository: WeatherRepository,
+        neuralScorer: NeuralCompatibilityScorer,
     ) : this(
         repository = repository,
         scannerGateway = scannerGateway,
         modelManager = modelManager,
         weatherRepository = weatherRepository,
-        simulator = StoreScannerSimulator(),
+        simulator = StoreScannerSimulator(OutfitScoringEngine(neuralScorer = neuralScorer)),
         clockMs = System::currentTimeMillis,
         initialLane = OccasionLane.COLLEGE,
     )
@@ -330,8 +333,14 @@ class StoreScannerViewModel internal constructor(
             } else {
                 color.defaultLightness
             }
+            val clearedSecondary = if (draft.selectedSecondaryColor == color) {
+                null
+            } else {
+                draft.selectedSecondaryColor
+            }
             draft.copy(
                 selectedPrimaryColor = color,
+                selectedSecondaryColor = clearedSecondary,
                 selectedLightnessTier = nextLightness,
             )
         }

@@ -64,6 +64,7 @@ data class DraftGarmentReview(
     val autoTagged: Boolean = false,
     val modelStatus: MlModelAvailability = MlModelAvailability.FALLBACK_NO_MODEL,
     val subcategoryConfidence: Float = 0f,
+    val subcategoryMargin: Float = 1f,
     val detectedRegionHint: GarmentSlot? = null,
 ) {
     fun toGarment(nowEpochMs: Long): Garment {
@@ -134,6 +135,7 @@ data class DraftGarmentReview(
             autoTagged == other.autoTagged &&
             modelStatus == other.modelStatus &&
             subcategoryConfidence == other.subcategoryConfidence &&
+            subcategoryMargin == other.subcategoryMargin &&
             detectedRegionHint == other.detectedRegionHint
     }
 
@@ -165,6 +167,7 @@ data class DraftGarmentReview(
         result = 31 * result + autoTagged.hashCode()
         result = 31 * result + modelStatus.hashCode()
         result = 31 * result + subcategoryConfidence.hashCode()
+        result = 31 * result + subcategoryMargin.hashCode()
         result = 31 * result + (detectedRegionHint?.hashCode() ?: 0)
         return result
     }
@@ -203,6 +206,7 @@ data class DraftGarmentReview(
                 autoTagged = result.autoTagged,
                 modelStatus = result.modelStatus,
                 subcategoryConfidence = result.subcategoryConfidence,
+                subcategoryMargin = result.subcategoryMargin,
                 detectedRegionHint = result.detectedRegionHint,
             )
         }

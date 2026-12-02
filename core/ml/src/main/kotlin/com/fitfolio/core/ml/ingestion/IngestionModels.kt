@@ -43,6 +43,7 @@ data class IngestionResult(
     val suggestedRainSensitive: Boolean = suggestedPreset.rainSensitive,
     val autoTagged: Boolean = false,
     val subcategoryConfidence: Float = 0f,
+    val subcategoryMargin: Float = 1f,
     val modelStatus: MlModelAvailability = MlModelAvailability.FALLBACK_NO_MODEL,
     val detectedRegionHint: GarmentSlot? = null,
 ) {
@@ -114,6 +115,7 @@ data class IngestionResult(
             suggestedRainSensitive == other.suggestedRainSensitive &&
             autoTagged == other.autoTagged &&
             subcategoryConfidence == other.subcategoryConfidence &&
+            subcategoryMargin == other.subcategoryMargin &&
             modelStatus == other.modelStatus &&
             detectedRegionHint == other.detectedRegionHint
     }
@@ -139,6 +141,7 @@ data class IngestionResult(
         result = 31 * result + suggestedRainSensitive.hashCode()
         result = 31 * result + autoTagged.hashCode()
         result = 31 * result + subcategoryConfidence.hashCode()
+        result = 31 * result + subcategoryMargin.hashCode()
         result = 31 * result + modelStatus.hashCode()
         result = 31 * result + (detectedRegionHint?.hashCode() ?: 0)
         return result
@@ -173,6 +176,7 @@ data class EphemeralGarmentAnalysis(
     val suggestedRainSensitive: Boolean = suggestedPreset.rainSensitive,
     val autoTagged: Boolean = false,
     val subcategoryConfidence: Float = 0f,
+    val subcategoryMargin: Float = 1f,
     val modelStatus: MlModelAvailability = MlModelAvailability.FALLBACK_NO_MODEL,
     val previewCutoutWebpBytes: ByteArray? = null,
 ) {
@@ -237,6 +241,7 @@ data class EphemeralGarmentAnalysis(
             suggestedRainSensitive == other.suggestedRainSensitive &&
             autoTagged == other.autoTagged &&
             subcategoryConfidence == other.subcategoryConfidence &&
+            subcategoryMargin == other.subcategoryMargin &&
             modelStatus == other.modelStatus &&
             (previewCutoutWebpBytes contentEquals other.previewCutoutWebpBytes)
     }
@@ -261,6 +266,7 @@ data class EphemeralGarmentAnalysis(
         result = 31 * result + suggestedRainSensitive.hashCode()
         result = 31 * result + autoTagged.hashCode()
         result = 31 * result + subcategoryConfidence.hashCode()
+        result = 31 * result + subcategoryMargin.hashCode()
         result = 31 * result + modelStatus.hashCode()
         result = 31 * result + (previewCutoutWebpBytes?.contentHashCode() ?: 0)
         return result

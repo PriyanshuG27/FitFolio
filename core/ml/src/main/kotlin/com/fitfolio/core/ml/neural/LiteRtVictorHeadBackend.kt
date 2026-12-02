@@ -1,7 +1,9 @@
 package com.fitfolio.core.ml.neural
 
 import android.content.Context
+import android.util.Log
 import com.fitfolio.core.database.util.Float16Codec
+import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.TensorBuffer
 import com.google.ai.edge.litert.TensorType
@@ -11,11 +13,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * LiteRT 2.4.0 `CompiledModel` runner for `app/src/main/assets/victor_mtl_head.tflite`.
- * Strictly uses `CompiledModel` CPU acceleration (NEVER legacy `Interpreter`, NEVER `addNnapi()`,
- * NEVER `play-services-litert`), validates 768-dim float32 tensor dimensions, and gracefully
- * degrades (`isLoaded == false` / `infer(...) == null`) if the model is missing, mismatched,
- * or native `litert_jni` is unavailable on host JVM.
+ * LiteRT 2.4 `CompiledModel` runner for `app/src/main/assets/victor_mtl_head.tflite`.
+ * Prefers `Accelerator.GPU` (`litert-gpu`) with safe `CompiledModel.Options.CPU` fallback,
+ * validates 768-dim float32 tensor dimensions, and gracefully degrades if native `litert_jni`
+ * is unavailable on host JVM.
  */
 @Singleton
 class LiteRtVictorHeadBackend private constructor(
@@ -29,11 +30,21 @@ class LiteRtVictorHeadBackend private constructor(
         @ApplicationContext context: Context,
     ) : this(
         assetLoader = {
-            CompiledModel.create(
-                context.applicationContext.assets,
-                ASSET_NAME,
-                CompiledModel.Options.CPU,
-            )
+            val assets = context.applicationContext.assets
+            try {
+                CompiledModel.create(
+                    assets,
+                    ASSET_NAME,
+                    CompiledModel.Options(Accelerator.GPU),
+                )
+            } catch (gpuErr: Throwable) {
+                Log.w(TAG, "LiteRT GPU init failed for VICTOR head asset, falling back to CPU: ${gpuErr.message}")
+                CompiledModel.create(
+                    assets,
+                    ASSET_NAME,
+                    CompiledModel.Options.CPU,
+                )
+            }
         },
         filePathOverride = null,
         expectedEmbeddingDim = Float16Codec.EMBEDDING_DIMENSIONS,
@@ -117,7 +128,18 @@ class LiteRtVictorHeadBackend private constructor(
                 createdModel = when {
                     filePathOverride != null -> {
                         if (!filePathOverride.isFile) return
-                        CompiledModel.create(filePathOverride.absolutePath, CompiledModel.Options.CPU)
+                        try {
+                            CompiledModel.create(
+                                filePathOverride.absolutePath,
+                                CompiledModel.Options(Accelerator.GPU),
+                            )
+                        } catch (gpuErr: Throwable) {
+                            Log.w(TAG, "LiteRT GPU init failed for VICTOR head file, falling back to CPU: ${gpuErr.message}")
+                            CompiledModel.create(
+                                filePathOverride.absolutePath,
+                                CompiledModel.Options.CPU,
+                            )
+                        }
                     }
                     assetLoader != null -> assetLoader.invoke()
                     else -> null
@@ -172,6 +194,7 @@ class LiteRtVictorHeadBackend private constructor(
     }
 
     companion object {
+        private const val TAG = "FitFolioVictor"
         const val ASSET_NAME = "victor_mtl_head.tflite"
         const val SIGNATURE_KEY = "serving_default"
         const val INPUT_EMBEDDINGS_NAME = "slot_embeddings"

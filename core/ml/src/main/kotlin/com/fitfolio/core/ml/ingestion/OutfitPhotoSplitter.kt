@@ -3,12 +3,14 @@ package com.fitfolio.core.ml.ingestion
 import android.graphics.Bitmap
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.color.CielabColorExtractor
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
 import com.fitfolio.core.ml.segmentation.GarmentOnlyMaskRefiner
 import com.fitfolio.core.ml.segmentation.OutfitPartSegmenter
 import com.fitfolio.core.ml.segmentation.SegformerPostProcessor
 import com.fitfolio.core.ml.segmentation.SegmentedOutfitPart
+import com.fitfolio.core.ml.vision.CutoutVisualDescriptors
 import com.fitfolio.core.ml.vision.GarmentVisionTagger
 import com.fitfolio.core.ml.vision.VisionBatchOutcome
 import com.fitfolio.core.ml.vision.toAvailability
@@ -62,7 +64,7 @@ class OutfitPhotoSplitter internal constructor(
 
         return try {
             for (part in segmentedParts) {
-                val refinedCutout = if (part.slotHint == GarmentSlot.TOP) {
+                val refinedCutout = if (part.slotHint == GarmentSlot.TOP || part.slotHint == GarmentSlot.LAYER) {
                     garmentMaskRefiner.stripFacesFromCutout(part.cutoutBitmap)
                 } else {
                     part.cutoutBitmap
@@ -123,7 +125,17 @@ class OutfitPhotoSplitter internal constructor(
 
             val bitmaps = preparedParts.map { it.cutoutBitmap }
             val slotConstraints = preparedParts.map { it.allowedSlots }
-            val tagOutcome = visionTagger.tagCutouts(bitmaps, slotConstraints)
+            val visualHints = preparedParts.map { item ->
+                CutoutVisualDescriptors.extract(
+                    cutoutBitmap = item.cutoutBitmap,
+                    knownPrimaryColor = item.colorSummary.primaryColor,
+                    knownSecondaryColor = item.colorSummary.secondaryColor,
+                ) ?: VisualClassificationHints(
+                    primaryColor = item.colorSummary.primaryColor,
+                    secondaryColor = item.colorSummary.secondaryColor,
+                )
+            }
+            val tagOutcome = visionTagger.tagCutoutsWithHints(bitmaps, slotConstraints, visualHints)
             val availability = tagOutcome.toAvailability()
             val predictions = (tagOutcome as? VisionBatchOutcome.Success)?.predictions
 
@@ -151,6 +163,7 @@ class OutfitPhotoSplitter internal constructor(
                         suggestedRainSensitive = cls.rainSensitive,
                         autoTagged = true,
                         subcategoryConfidence = cls.subcategoryConfidence,
+                        subcategoryMargin = cls.subcategoryMargin,
                         modelStatus = availability,
                         detectedRegionHint = item.part.slotHint,
                     )
@@ -198,10 +211,6 @@ class OutfitPhotoSplitter internal constructor(
     }
 
     private suspend fun extractSmoothOrFallbackParts(uprightBitmap: Bitmap): List<SegmentedOutfitPart>? {
-        val logits = outfitPartSegmenter.extractClothesLogits(uprightBitmap)
-        if (logits == null) {
-            return outfitPartSegmenter.segmentOutfitParts(uprightBitmap)
-        }
         val fgBitmap = try {
             foregroundSegmenter?.segmentForeground(uprightBitmap)
         } catch (ce: CancellationException) {
@@ -210,11 +219,7 @@ class OutfitPhotoSplitter internal constructor(
             null
         }
         return try {
-            SegformerPostProcessor.extractSmoothParts(
-                sourceBitmap = uprightBitmap,
-                logitsNchw = logits,
-                foregroundMask = fgBitmap,
-            )
+            outfitPartSegmenter.segmentOutfitPartsWithForeground(uprightBitmap, fgBitmap)
         } finally {
             if (fgBitmap != null && fgBitmap !== uprightBitmap && !fgBitmap.isRecycled) {
                 fgBitmap.recycle()

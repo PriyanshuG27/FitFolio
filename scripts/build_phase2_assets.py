@@ -77,8 +77,8 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "TOP",
         (
             "a studio product photo of a vertically striped button up shirt on a white background",
-            "a flat lay photo of a horizontal striped casual collared shirt",
-            "a photo of a blue and white pinstripe woven dress shirt",
+            "a flat lay photo of a horizontal striped casual collared woven shirt",
+            "a photo of a pinstripe collared woven dress shirt with front buttons",
         ),
     ),
     (
@@ -95,7 +95,7 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "TOP",
         (
             "a studio product photo of a solid plain oxford button down shirt on a white background",
-            "a photo of a solid color long sleeve collared poplin shirt",
+            "a photo of a solid color long sleeve collared woven poplin shirt with full button front",
             "a flat lay photo of a minimalist solid camp collar button up shirt",
         ),
     ),
@@ -112,34 +112,34 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Solid Crewneck Tee",
         "TOP",
         (
-            "a studio product photo of a classic regular fit solid crewneck t shirt on a white background",
-            "a photo of a plain fitted everyday cotton crew neck tee",
-            "a flat lay photo of a basic solid short sleeve t shirt",
+            "a studio product photo of a classic regular fit solid crewneck cotton t shirt on a white background",
+            "a photo of a plain fitted everyday cotton crew neck short sleeve tee",
+            "a flat lay photo of a basic solid short sleeve crewneck tee",
         ),
     ),
     (
         "Gym Tee / Tank",
         "TOP",
         (
-            "a studio product photo of an athletic moisture wicking gym training t shirt on a white background",
+            "a studio product photo of an athletic moisture wicking polyester gym training t shirt on a white background",
             "a photo of a sleeveless workout gym tank top singlet",
-            "a photo of a performance dry fit sports running tee",
+            "a photo of a performance dry fit sports running jersey tee",
         ),
     ),
     (
         "Polo",
         "TOP",
         (
-            "a studio product photo of a classic pique cotton polo shirt with collar and buttons on a white background",
-            "a photo of a short sleeve knit polo shirt",
-            "a flat lay photo of a smart casual collared golf polo tee",
+            "a studio product photo of a classic pique cotton polo shirt with folded collar and buttoned neck placket on a white background",
+            "a photo of a collared knit polo shirt with open button placket",
+            "a flat lay photo of a smart casual collared golf polo shirt",
         ),
     ),
     (
         "Zip Hoodie",
         "TOP",
         (
-            "a studio product photo of a full zip hooded fleece sweatshirt with front zipper on a white background",
+            "a studio product photo of a full zip hooded fleece sweatshirt with metal front zipper on a white background",
             "a photo of an open front zip up hoodie jacket with drawstring hood",
             "a flat lay photo of a zippered cotton fleece hoodie",
         ),
@@ -148,8 +148,8 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Pullover Hoodie",
         "TOP",
         (
-            "a studio product photo of a pullover fleece hoodie with kangaroo pocket and hood on a white background",
-            "a photo of a heavyweight hooded pullover sweatshirt without zipper",
+            "a studio product photo of a pullover fleece hoodie with kangaroo pocket and drawstring hood on a white background",
+            "a photo of a heavyweight hooded pullover fleece sweatshirt",
             "a flat lay photo of a casual cotton pullover hoodie",
         ),
     ),
@@ -157,8 +157,8 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Sweatshirt",
         "TOP",
         (
-            "a studio product photo of a crewneck fleece sweatshirt without hood on a white background",
-            "a photo of a classic ribbed collar pullover sweatshirt",
+            "a studio product photo of a crewneck fleece sweatshirt pullover on a white background",
+            "a photo of a classic ribbed collar pullover crewneck sweatshirt",
             "a flat lay photo of a plain fleece crewneck jumper sweatshirt",
         ),
     ),
@@ -176,18 +176,18 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Straight-Fit Trousers",
         "BOTTOM",
         (
-            "a studio product photo of straight fit tailored chino trousers on a white background",
-            "a photo of slim straight dress pants slacks without pleats",
-            "a flat lay photo of regular straight leg khaki or black chinos",
+            "a studio product photo of straight fit tailored flat front chino trousers on a white background",
+            "a photo of slim straight flat front dress pants slacks",
+            "a flat lay photo of regular straight leg woven cotton chinos",
         ),
     ),
     (
         "Baggy Trousers",
         "BOTTOM",
         (
-            "a studio product photo of wide leg baggy casual trousers on a white background",
-            "a photo of loose relaxed wide fit streetwear pants",
-            "a flat lay photo of oversized wide leg cotton twill trousers",
+            "a studio product photo of wide leg baggy casual cotton twill trousers on a white background",
+            "a photo of loose relaxed wide fit streetwear chino pants",
+            "a flat lay photo of oversized wide leg woven twill trousers",
         ),
     ),
     (
@@ -203,18 +203,18 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Straight/Slim Jeans",
         "BOTTOM",
         (
-            "a studio product photo of straight leg or slim fit denim jeans on a white background",
-            "a photo of classic tapered indigo or black denim jeans",
-            "a flat lay photo of regular straight cut five pocket jeans",
+            "a studio product photo of straight leg or slim fit five pocket denim jeans on a white background",
+            "a photo of classic tapered washed blue black or grey denim jeans",
+            "a flat lay photo of regular straight cut denim jeans",
         ),
     ),
     (
         "Baggy Jeans",
         "BOTTOM",
         (
-            "a studio product photo of baggy loose wide leg denim jeans on a white background",
+            "a studio product photo of baggy loose wide leg denim jeans in blue black charcoal or washed denim on a white background",
             "a photo of oversized skater carpenter relaxed fit denim jeans",
-            "a flat lay photo of wide leg slouchy streetwear jeans",
+            "a flat lay photo of wide leg slouchy streetwear denim jeans",
         ),
     ),
     (
@@ -250,7 +250,7 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "FOOTWEAR",
         (
             "a studio product photo of minimalist clean monochrome low top leather court sneakers on a white background",
-            "a photo of sleek plain solid color minimalist sneakers",
+            "a photo of sleek plain single shade solid color minimalist sneakers",
             "a product photo of classic simple low profile casual leather trainers",
         ),
     ),
@@ -259,8 +259,8 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "FOOTWEAR",
         (
             "a studio product photo of retro two tone colorblock leather sneakers with contrasting heel or stripe on a white background",
-            "a photo of white and navy or white and black two color casual sneakers",
-            "a product photo of contrast panel court sneakers",
+            "a photo of two color casual court sneakers with contrasting accent panel or stripe",
+            "a product photo of contrast panel retro court sneakers",
         ),
     ),
     (
@@ -277,7 +277,7 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "FOOTWEAR",
         (
             "a studio product photo of lightweight breathable mesh athletic running shoes on a white background",
-            "a photo of technical gym cross training sports sneakers",
+            "a photo of technical gym cross training sports sneakers with cushioned midsole",
             "a product photo of cushioned performance marathon running trainers",
         ),
     ),
@@ -287,7 +287,7 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "a studio product photo of leather or suede chelsea ankle boots with elastic side gusset on a white background",
             "a photo of classic leather lace up dress or work boots",
-            "a product photo of sleek brown or black leather boots",
+            "a product photo of sleek ankle height leather boots",
         ),
     ),
     (
@@ -315,14 +315,14 @@ SUBCATEGORY_SPECS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "a studio product photo of a heavyweight cotton twill overshirt shacket jacket with chest pockets on a white background",
             "a photo of a boxy utility workwear chore coat jacket",
-            "a flat lay photo of an unbuttoned shirt jacket layer",
+            "a flat lay photo of an unbuttoned heavy twill shirt jacket layer",
         ),
     ),
     (
         "Denim Jacket",
         "LAYER",
         (
-            "a studio product photo of a classic button up blue or black denim trucker jacket on a white background",
+            "a studio product photo of a classic button up denim trucker jacket in blue black or washed denim on a white background",
             "a photo of a collared jean jacket with chest flap pockets",
             "a flat lay photo of a washed denim outerwear jacket",
         ),
@@ -351,28 +351,28 @@ PATTERN_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "SOLID",
         (
-            "a solid single color garment with completely plain smooth unpatterned fabric",
-            "minimalist plain solid color apparel with zero prints graphics or stripes",
-            "uniform monochrome solid color clothing item without any pattern",
-            "clean unprinted plain solid fabric texture",
+            "a completely plain single solid color garment with smooth uniform unprinted fabric",
+            "solid plain monochrome single color fabric with no pattern or print",
+            "uniform solid color clothing item with plain smooth finish",
+            "clean plain single shade solid textile garment",
         ),
     ),
     (
         "SUBTLE",
         (
-            "a garment with subtle thin vertical pinstripes or delicate micro check pattern",
-            "clothing with a minimal small embroidered chest logo or discreet two tone trim",
-            "apparel featuring subtle tonal ribbing textured weave or fine herringbone pattern",
-            "clean two tone colorblock sneaker or fine subtle striped shirt",
+            "a garment with thin vertical pinstripes or delicate micro check pattern",
+            "subtle fine striped weave or small delicate tonal check",
+            "clothing with fine pinstriped lines subtle grid check or delicate tonal stripes",
+            "two tone contrast panel sneaker or fine pinstripe dress shirt",
         ),
     ),
     (
         "BUSY",
         (
-            "a garment with a large bold graphic print artwork or big lettering across the front",
-            "clothing covered in a loud colorful plaid tartan camouflage or floral all over print",
-            "apparel with high contrast bold stripes tie dye or busy statement pattern",
-            "boldly patterned streetwear piece with prominent multi color graphic design",
+            "a graphic t shirt or sweatshirt with bold front artwork or printed graphic",
+            "clothing covered in a colorful plaid tartan gingham or floral all over print",
+            "bold statement patterned garment with bright stripes camouflage or tie dye",
+            "multi color patterned garment with prominent floral check or graphic print",
         ),
     ),
 )
@@ -389,16 +389,16 @@ FABRIC_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "DENIM",
         (
-            "rugged woven cotton denim twill fabric with indigo or washed jeans grain",
-            "heavyweight raw or stonewashed denim jeans material",
-            "classic diagonal weave denim trucker jacket fabric",
+            "rugged diagonal twill cotton denim jeans fabric in blue black charcoal grey or washed grain",
+            "heavyweight raw stonewashed or washed cotton denim jeans material",
+            "classic diagonal weave denim jacket or baggy jeans cloth",
         ),
     ),
     (
         "CHINO_TWILL",
         (
             "smooth tightly woven cotton chino twill trouser or cargo fabric",
-            "structured brushed cotton twill overshirt or khaki pants weave",
+            "structured brushed cotton twill overshirt or chino pants weave",
             "matte woven cotton twill workwear fabric",
         ),
     ),
@@ -407,7 +407,7 @@ FABRIC_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "crisp woven cotton oxford cloth or smooth poplin button down dress shirt fabric",
             "lightweight structured collared woven shirting textile",
-            "basketweave oxford cotton shirting material",
+            "basketweave oxford or striped cotton shirting material",
         ),
     ),
     (
@@ -421,9 +421,9 @@ FABRIC_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "POLY_ATHLETIC",
         (
-            "shiny or matte technical polyester athletic mesh dry fit sportswear fabric",
+            "smooth or matte synthetic polyester athletic mesh dry fit sportswear fabric",
             "lightweight synthetic nylon windbreaker or running track pant material",
-            "breathable engineered knit mesh running shoe upper",
+            "breathable engineered knit mesh athletic running shoe upper",
         ),
     ),
     (
@@ -437,8 +437,8 @@ FABRIC_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "CANVAS",
         (
-            "heavy plain weave cotton canvas sneaker or workwear fabric",
-            "durable woven canvas deck shoe or tote textile",
+            "heavy plain weave cotton canvas sneaker or padded utility jacket fabric",
+            "durable woven canvas deck shoe or workwear textile",
             "textured heavy duck canvas fabric",
         ),
     ),
@@ -472,24 +472,24 @@ FIT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "REGULAR",
         (
-            "classic regular standard straight cut everyday fit",
-            "balanced normal fit neither tight nor oversized",
-            "traditional standard straight leg or regular shoulder cut",
+            "classic regular standard straight cut balanced everyday fit",
+            "balanced normal fit neither tight nor oversized including standard low top sneakers",
+            "traditional standard straight leg shirt or regular cut",
         ),
     ),
     (
         "RELAXED_OVERSIZED",
         (
             "oversized boxy drop shoulder baggy relaxed wide leg fit",
-            "loose slouchy wide cut streetwear silhouette",
+            "loose slouchy wide cut streetwear tee hoodie or baggy jeans silhouette",
             "roomy wide drape relaxed tailored fit",
         ),
     ),
     (
         "ATHLETIC",
         (
-            "athletic performance sport cut tapered for gym movement and running",
-            "ergonomic activewear fit workout jersey or tapered track silhouette",
+            "athletic performance sport cut built for gym movement running or tapered trackwear",
+            "ergonomic activewear fit workout jersey track pants or running shoe silhouette",
             "streamlined athletic training and running cut",
         ),
     ),

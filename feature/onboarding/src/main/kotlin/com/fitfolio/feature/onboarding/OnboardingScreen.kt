@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -106,6 +107,7 @@ fun OnboardingRoute(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
     startInCalibration: Boolean = false,
+    startWithAiSetup: Boolean = false,
     viewModel: OnboardingViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -113,9 +115,10 @@ fun OnboardingRoute(
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(startInCalibration) {
-        if (startInCalibration) {
-            viewModel.selectStep(OnboardingStep.COLOR_CALIBRATION)
+    LaunchedEffect(startInCalibration, startWithAiSetup) {
+        when {
+            startWithAiSetup -> viewModel.selectStep(OnboardingStep.AI_MODELS_SETUP)
+            startInCalibration -> viewModel.selectStep(OnboardingStep.COLOR_CALIBRATION)
         }
     }
 
@@ -179,6 +182,7 @@ fun OnboardingRoute(
         },
         onDoneClick = {
             if (!uiState.isBackBlocked) {
+                viewModel.markModelOnboardingCompleted()
                 viewModel.cleanupAndExit(onDone)
             }
         },
@@ -217,6 +221,8 @@ fun OnboardingRoute(
         onSetColorOverride = viewModel::setUserColorOverride,
         onResetProfiles = viewModel::resetAllProfiles,
         onDismissBanner = viewModel::dismissBanner,
+        onDownloadAllModels = viewModel::downloadAllRecommendedModels,
+        onConfirmSkipAiSetup = viewModel::confirmSkipModelDownloads,
         modifier = modifier,
     )
 }
@@ -237,6 +243,8 @@ fun OnboardingScreen(
     onResetProfiles: (Boolean) -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    onDownloadAllModels: () -> Unit = {},
+    onConfirmSkipAiSetup: () -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
 
@@ -301,6 +309,16 @@ fun OnboardingScreen(
             )
 
             when (uiState.step) {
+                OnboardingStep.AI_MODELS_SETUP -> {
+                    AiModelsSetupStepContent(
+                        modelsStatus = uiState.modelsStatus,
+                        onDownloadAllModels = onDownloadAllModels,
+                        onContinueToFaceScan = { onSelectStep(OnboardingStep.FACE_SCAN) },
+                        onConfirmSkipAiSetup = onConfirmSkipAiSetup,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
                 OnboardingStep.FACE_SCAN -> {
                     FaceScanStepContent(
                         uiState = uiState,
@@ -338,10 +356,18 @@ private fun StepToggleRow(
     onSelectStep: (OnboardingStep) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val options = listOf(
-        OnboardingStep.FACE_SCAN to "1. Daylight Scan",
-        OnboardingStep.COLOR_CALIBRATION to "2. Color Calibration",
-    )
+    val options = if (currentStep == OnboardingStep.AI_MODELS_SETUP) {
+        listOf(
+            OnboardingStep.AI_MODELS_SETUP to "1. AI Models",
+            OnboardingStep.FACE_SCAN to "2. Face Scan",
+            OnboardingStep.COLOR_CALIBRATION to "3. Colors",
+        )
+    } else {
+        listOf(
+            OnboardingStep.FACE_SCAN to "1. Daylight Scan",
+            OnboardingStep.COLOR_CALIBRATION to "2. Color Calibration",
+        )
+    }
     SingleChoiceSegmentedButtonRow(modifier = modifier) {
         options.forEachIndexed { index, (step, label) ->
             SegmentedButton(
@@ -353,8 +379,203 @@ private fun StepToggleRow(
                     count = options.size,
                 ),
             ) {
-                Text(label, maxLines = 1)
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+    }
+}
+
+@Composable
+private fun AiModelsSetupStepContent(
+    modelsStatus: MlModelsStatus,
+    onDownloadAllModels: () -> Unit,
+    onContinueToFaceScan: () -> Unit,
+    onConfirmSkipAiSetup: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    var showSkipWarningDialog by remember { mutableStateOf(false) }
+    val isDownloading = modelsStatus.downloadState == ModelDownloadState.QUEUED_WIFI ||
+        modelsStatus.downloadState == ModelDownloadState.DOWNLOADING
+
+    if (showSkipWarningDialog) {
+        AlertDialog(
+            onDismissRequest = { showSkipWarningDialog = false },
+            title = { Text("Skip AI Model Downloads?") },
+            text = {
+                Text(
+                    "If you don't download these models, you will get poor results — garment scanning, clean cutouts, outfit splitting, face color analysis, and local Edge-AI styling will be disabled or fall back to basic heuristics.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSkipWarningDialog = false
+                        onDownloadAllModels()
+                    },
+                ) {
+                    Text("Download All Now")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSkipWarningDialog = false
+                        onConfirmSkipAiSetup()
+                    },
+                ) {
+                    Text(
+                        text = "Skip Anyway (Poor Results)",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        AtelierStudioCard(
+            shape = RoundedCornerShape(26.dp),
+            containerColor = semantic.studioCard,
+            contentPadding = PaddingValues(20.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = semantic.bronzeSoft,
+                ) {
+                    Text(
+                        text = "REQUIRED FOR BEST RESULTS",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+                Text(
+                    text = "Download Full On-Device AI Suite",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                Text(
+                    text = "FitFolio runs vision tagging, background cutouts, outfit splitting, face-undertone scanning, and multimodal Edge-AI 100% locally on your phone. Download all AI models once for best results (~524 MB on Wi-Fi or mobile data).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                AiModelRow("YOLOv8s-Seg + SegFormer-B3 + Matcher", "Bundled Ready", ready = true)
+                AiModelRow("Marqo-FashionSigLIP Vision (INT8 · 94 MB)", if (modelsStatus.visionReady) "Ready" else "Required", ready = modelsStatus.visionReady)
+                AiModelRow("Lumen Cutout High-Res (64 MB)", if (modelsStatus.lumenCutoutReady) "Ready" else "Required", ready = modelsStatus.lumenCutoutReady)
+                AiModelRow("MediaPipe Face Landmarker (3.8 MB)", if (modelsStatus.faceLandmarkerReady) "Ready" else "Required", ready = modelsStatus.faceLandmarkerReady)
+                AiModelRow("SmolVLM2-500M Edge-VLM (346 MB)", if (modelsStatus.smolVlmReady) "Ready" else "Required", ready = modelsStatus.smolVlmReady)
+
+                when (modelsStatus.downloadState) {
+                    ModelDownloadState.QUEUED_WIFI -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = modelsStatus.statusMessage ?: "Queued full AI model download...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.bronzeAccent,
+                        )
+                    }
+                    ModelDownloadState.DOWNLOADING -> {
+                        LinearProgressIndicator(
+                            progress = { modelsStatus.progressFraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "Downloading full AI suite (${(modelsStatus.progressFraction * 100f).roundToInt()}%)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.bronzeAccent,
+                        )
+                    }
+                    else -> Unit
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                if (modelsStatus.allFullStackReady) {
+                    Button(
+                        onClick = onContinueToFaceScan,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .pressableScale(),
+                    ) {
+                        Text("Continue to Daylight Face Scan")
+                    }
+                } else {
+                    Button(
+                        onClick = onDownloadAllModels,
+                        enabled = !isDownloading,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .pressableScale(enabled = !isDownloading),
+                    ) {
+                        Text(
+                            if (isDownloading) {
+                                "Downloading Required AI Models..."
+                            } else {
+                                "Download All AI Models (Required)"
+                            },
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TextButton(onClick = { showSkipWarningDialog = true }) {
+                            Text(
+                                text = "Skip for now",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiModelRow(
+    title: String,
+    badge: String,
+    ready: Boolean,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        Surface(
+            shape = CircleShape,
+            color = if (ready) semantic.bronzeSoft else MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (ready) semantic.bronzeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }

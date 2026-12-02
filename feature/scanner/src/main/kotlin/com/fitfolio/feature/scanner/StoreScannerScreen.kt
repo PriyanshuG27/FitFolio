@@ -859,11 +859,15 @@ private fun ScannerReportStage(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val confPct = (draft.subcategoryConfidence * 100f).toInt().coerceIn(0, 99)
                     Text(
-                        text = if (draft.autoTagged) {
-                            "Auto-tagged via FashionSigLIP • Ephemeral (not saved)"
-                        } else {
-                            "Ephemeral preview • Not saved to closet"
+                        text = when {
+                            draft.autoTagged && draft.subcategoryConfidence > 0f ->
+                                "Auto-tagged via FashionSigLIP ($confPct%) • Ephemeral (not saved)"
+                            draft.autoTagged ->
+                                "Auto-tagged via FashionSigLIP • Ephemeral (not saved)"
+                            else ->
+                                "Ephemeral preview • Not saved to closet"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

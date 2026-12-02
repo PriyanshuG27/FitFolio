@@ -117,7 +117,7 @@ class AddGarmentViewModel private constructor(
         val draft = state.currentDraft ?: return
         val advisor = edgeAiAdvisor ?: return
         if (!state.edgeAiAvailable || state.isRunningEdgeAiTagFallback) return
-        if (draft.subcategoryConfidence >= DefaultEdgeAiAdvisor.LOW_CONFIDENCE_THRESHOLD) return
+        if (!DefaultEdgeAiAdvisor.isLowConfidence(draft.subcategoryConfidence, draft.subcategoryMargin, calibrated = true)) return
 
         _uiState.update { it.copy(isRunningEdgeAiTagFallback = true, edgeAiTagNotice = null, errorMessage = null) }
         viewModelScope.launch {
@@ -129,6 +129,9 @@ class AddGarmentViewModel private constructor(
                         candidateSubCategory = draft.customSubCategory,
                         confidence = draft.subcategoryConfidence,
                         hintText = draft.name,
+                        confidenceMargin = draft.subcategoryMargin,
+                        isCalibratedConfidence = true,
+                        imageCutoutPath = draft.imageCutoutPath,
                     ),
                 )
                 if (suggestion == null) {
@@ -387,8 +390,10 @@ class AddGarmentViewModel private constructor(
             } else {
                 sanitizeGarmentNameInput("${color.displayName()} $subLabel")
             }
+            val nextSecondary = if (draft.selectedSecondaryColor == color) null else draft.selectedSecondaryColor
             draft.copy(
                 selectedPrimaryColor = color,
+                selectedSecondaryColor = nextSecondary,
                 selectedLightnessTier = nextLightness,
                 name = nextName,
             )

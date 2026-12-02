@@ -21,6 +21,7 @@ import javax.inject.Inject
 data class SettingsUiState(
     val modelsStatus: MlModelsStatus = MlModelsStatus(),
     val edgeAiCapability: EdgeAiCapability = EdgeAiCapability.UNAVAILABLE,
+    val isPreparingEdgeAi: Boolean = false,
     val autoScanColorCount: Int = 0,
     val manualOverrideColorCount: Int = 0,
     val savedTripPackCount: Int = 0,
@@ -29,6 +30,7 @@ data class SettingsUiState(
 
 private data class SettingsControlsState(
     val edgeAiCapability: EdgeAiCapability = EdgeAiCapability.UNAVAILABLE,
+    val isPreparingEdgeAi: Boolean = false,
     val statusMessage: String? = null,
 )
 
@@ -44,6 +46,17 @@ class SettingsViewModel @Inject constructor(
     init {
         modelManager.refreshStatus()
         refreshEdgeAiStatus()
+        viewModelScope.launch {
+            var lastVlmReady = modelManager.status.value.smolVlmReady
+            var lastEdgeEnabled = modelManager.status.value.edgeAiEnabled
+            modelManager.status.collect { latest ->
+                if (latest.smolVlmReady != lastVlmReady || latest.edgeAiEnabled != lastEdgeEnabled) {
+                    lastVlmReady = latest.smolVlmReady
+                    lastEdgeEnabled = latest.edgeAiEnabled
+                    refreshEdgeAiStatus()
+                }
+            }
+        }
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -55,6 +68,7 @@ class SettingsViewModel @Inject constructor(
         SettingsUiState(
             modelsStatus = modelsStatus,
             edgeAiCapability = ctrl.edgeAiCapability,
+            isPreparingEdgeAi = ctrl.isPreparingEdgeAi,
             autoScanColorCount = profiles.count { it.source == ColorProfileSource.AUTO_SCAN },
             manualOverrideColorCount = profiles.count { it.source == ColorProfileSource.USER_OVERRIDE },
             savedTripPackCount = tripPacks.size,
@@ -76,16 +90,21 @@ class SettingsViewModel @Inject constructor(
 
     fun toggleLumenCutout(enabled: Boolean) {
         modelManager.setLumenCutoutEnabled(enabled)
+        var queuedAutoDownload = false
+        if (enabled && !modelManager.status.value.lumenCutoutReady) {
+            queuedAutoDownload = runCatching { modelManager.enqueueLumenCutoutDownload() }.isSuccess
+        }
         controls.update {
             it.copy(
-                statusMessage = if (enabled) {
-                    if (modelManager.status.value.lumenCutoutReady) {
+                statusMessage = when {
+                    enabled && modelManager.status.value.lumenCutoutReady ->
                         "Lumen Cutout High-Res enabled."
-                    } else {
+                    enabled && queuedAutoDownload ->
+                        "Lumen Cutout enabled — queued (~63.6 MB) download (using ML Kit fallback until ready)."
+                    enabled ->
                         "Lumen Cutout enabled (using ML Kit fallback until downloaded)."
-                    }
-                } else {
-                    "Using ML Kit Subject Segmentation for garment cutouts."
+                    else ->
+                        "Using ML Kit Subject Segmentation for garment cutouts."
                 },
             )
         }
@@ -93,15 +112,46 @@ class SettingsViewModel @Inject constructor(
 
     fun toggleEdgeAi(enabled: Boolean) {
         modelManager.setEdgeAiEnabled(enabled)
-        refreshEdgeAiStatus()
+        viewModelScope.launch {
+            val cap = runCatching { edgeAiAdvisor.checkCapability() }
+                .getOrDefault(EdgeAiCapability.UNAVAILABLE)
+            controls.update {
+                it.copy(
+                    edgeAiCapability = cap,
+                    statusMessage = when {
+                        !enabled -> "Edge-AI hooks disabled."
+                        cap == EdgeAiCapability.AVAILABLE -> "Edge-AI (AICore / SmolVLM2) is active on this device."
+                        cap == EdgeAiCapability.DOWNLOADABLE -> "Offline Edge-VLM (SmolVLM2 ~346 MB) is downloadable — tap Download to prepare."
+                        else -> "Edge-AI is unavailable on this device."
+                    },
+                )
+            }
+        }
+    }
+
+    fun prepareEdgeAiModel() {
+        if (controls.value.isPreparingEdgeAi) return
         controls.update {
             it.copy(
-                statusMessage = if (enabled) {
-                    "Edge-AI hooks enabled when AICore is supported on this device."
-                } else {
-                    "Edge-AI hooks disabled."
-                },
+                isPreparingEdgeAi = true,
+                statusMessage = "Downloading / preparing offline Edge-AI model...",
             )
+        }
+        viewModelScope.launch {
+            val cap = runCatching { edgeAiAdvisor.prepareModel() }
+                .getOrDefault(EdgeAiCapability.UNAVAILABLE)
+            controls.update {
+                it.copy(
+                    edgeAiCapability = cap,
+                    isPreparingEdgeAi = false,
+                    statusMessage = when (cap) {
+                        EdgeAiCapability.AVAILABLE -> "Edge-AI (AICore / SmolVLM2) ready on device."
+                        EdgeAiCapability.DOWNLOADABLE -> "Queued SmolVLM2 (~346 MB) Edge-VLM download on Wi-Fi / data."
+                        EdgeAiCapability.DISABLED_BY_USER -> "Enable Edge-AI toggle first."
+                        EdgeAiCapability.UNAVAILABLE -> "Edge-AI is unavailable on this device."
+                    },
+                )
+            }
         }
     }
 
@@ -126,6 +176,18 @@ class SettingsViewModel @Inject constructor(
         runCatching { modelManager.enqueueFaceLandmarkerDownload() }
             .onSuccess {
                 controls.update { it.copy(statusMessage = "Queued MediaPipe Face Landmarker download.") }
+            }
+    }
+
+    fun downloadAllModelsOnWifi() {
+        runCatching { modelManager.enqueueAllRecommendedDownloads() }
+            .onSuccess {
+                controls.update {
+                    it.copy(statusMessage = "Queued full AI suite (Vision INT8, Lumen Cutout, Face, SmolVLM2).")
+                }
+            }
+            .onFailure {
+                controls.update { it.copy(statusMessage = "Could not queue full AI suite download.") }
             }
     }
 

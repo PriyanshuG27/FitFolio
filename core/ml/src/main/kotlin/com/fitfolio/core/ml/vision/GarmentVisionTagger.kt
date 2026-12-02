@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.classifier.FashionClassification
 import com.fitfolio.core.ml.classifier.FashionPromptClassifier
+import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.model.GarmentSlot
 import kotlinx.coroutines.CancellationException
@@ -28,10 +29,21 @@ interface GarmentVisionTagger {
         allowedSlotsPerCutout: List<Set<GarmentSlot>?> = List(cutoutBitmaps.size) { null },
     ): VisionBatchOutcome
 
+    suspend fun tagCutoutsWithHints(
+        cutoutBitmaps: List<Bitmap>,
+        allowedSlotsPerCutout: List<Set<GarmentSlot>?> = List(cutoutBitmaps.size) { null },
+        visualHintsPerCutout: List<VisualClassificationHints?> = List(cutoutBitmaps.size) { null },
+    ): VisionBatchOutcome = tagCutouts(cutoutBitmaps, allowedSlotsPerCutout)
+
     suspend fun tagCutout(
         cutoutBitmap: Bitmap,
         allowedSlots: Set<GarmentSlot>? = null,
-    ): VisionBatchOutcome = tagCutouts(listOf(cutoutBitmap), listOf(allowedSlots))
+        visualHints: VisualClassificationHints? = null,
+    ): VisionBatchOutcome = if (visualHints != null) {
+        tagCutoutsWithHints(listOf(cutoutBitmap), listOf(allowedSlots), listOf(visualHints))
+    } else {
+        tagCutouts(listOf(cutoutBitmap), listOf(allowedSlots))
+    }
 }
 
 internal object NoOpGarmentVisionTagger : GarmentVisionTagger {
@@ -50,6 +62,16 @@ class DefaultGarmentVisionTagger @Inject constructor(
     override suspend fun tagCutouts(
         cutoutBitmaps: List<Bitmap>,
         allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+    ): VisionBatchOutcome = tagCutoutsWithHints(
+        cutoutBitmaps = cutoutBitmaps,
+        allowedSlotsPerCutout = allowedSlotsPerCutout,
+        visualHintsPerCutout = emptyList(),
+    )
+
+    override suspend fun tagCutoutsWithHints(
+        cutoutBitmaps: List<Bitmap>,
+        allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+        visualHintsPerCutout: List<VisualClassificationHints?>,
     ): VisionBatchOutcome {
         if (cutoutBitmaps.isEmpty()) return VisionBatchOutcome.Success(emptyList())
         return try {
@@ -62,7 +84,22 @@ class DefaultGarmentVisionTagger @Inject constructor(
                 val unit = Float16Codec.l2Normalize(rawVec)
                 val fp16 = Float16Codec.encodeEmbedding(unit)
                 val allowedSlots = allowedSlotsPerCutout.getOrNull(idx)
-                val classification = promptClassifier.classify(unit, allowedSlots = allowedSlots)
+                val providedHints = visualHintsPerCutout.getOrNull(idx)
+                val cutout = cutoutBitmaps.getOrNull(idx)
+                val hints = when {
+                    providedHints != null && providedHints.aspectRatio != null -> providedHints
+                    cutout != null -> CutoutVisualDescriptors.extract(
+                        cutoutBitmap = cutout,
+                        knownPrimaryColor = providedHints?.primaryColor,
+                        knownSecondaryColor = providedHints?.secondaryColor,
+                    ) ?: providedHints
+                    else -> providedHints
+                }
+                val classification = promptClassifier.classify(
+                    embedding = unit,
+                    allowedSlots = allowedSlots,
+                    visualHints = hints,
+                )
                 VisionTagPrediction(
                     embeddingFp16 = fp16,
                     normalizedEmbedding = unit,

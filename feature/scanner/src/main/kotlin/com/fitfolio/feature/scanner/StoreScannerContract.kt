@@ -74,6 +74,9 @@ data class CandidateScanDraft(
     val subcategoryConfidence: Float
         get() = analysis.subcategoryConfidence
 
+    val subcategoryMargin: Float
+        get() = analysis.subcategoryMargin
+
     fun toCandidateGarment(id: String = CANDIDATE_GARMENT_ID): Garment {
         val effectiveSubCategory = sanitizeSubCategoryInput(customSubCategory)
             .trim()

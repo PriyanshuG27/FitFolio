@@ -1,6 +1,7 @@
 package com.fitfolio.feature.packing
 
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
@@ -10,6 +11,9 @@ import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.NeuralCompatibilityScorer
+import com.fitfolio.core.model.NeuralOutfitPrediction
+import com.fitfolio.core.model.NeuralOutfitTuple
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
@@ -148,6 +152,53 @@ class PackingViewModelAndScreenTest {
         assertNotNull(vm.uiState.value.plan)
         // Rainy >50% must exclude rain-sensitive suede loafers
         assertTrue(vm.uiState.value.plan!!.garments.none { it.id == "s_suede" })
+    }
+
+    @Test
+    fun packingViewModelWiresNeuralCompatibilityScorerAndEmbeddings() = runTest {
+        val closet = seedPackingCloset()
+        val embVec = Float16Codec.encodeEmbedding(FloatArray(768) { idx -> if (idx == 0) 1f else 0f })
+        val embeddings = closet.map { GarmentEmbedding(it.id, embVec) }
+        val baseRepo = FakePackingRepository(closet)
+        val repoWithEmbeddings = object : WardrobeRepository by baseRepo {
+            override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = embeddings
+        }
+        var seenEmbedCount = 0
+        var neuralCalls = 0
+        val fakeNeural = object : NeuralCompatibilityScorer {
+            override fun scoreOutfit(
+                outfit: NeuralOutfitTuple,
+                embeddingsByGarmentId: Map<String, GarmentEmbedding>,
+            ): NeuralOutfitPrediction {
+                neuralCalls++
+                seenEmbedCount = maxOf(seenEmbedCount, embeddingsByGarmentId.size)
+                val boosted = if (outfit.bottom.id == "b_dn") 95.0 else 44.0
+                return NeuralOutfitPrediction(neuralScore = boosted)
+            }
+        }
+        val engine = OutfitScoringEngine(neuralScorer = fakeNeural)
+        val vm = PackingViewModel(
+            repository = repoWithEmbeddings,
+            packingSolver = SetCoverPackingSolver(engine),
+            scoringEngine = engine,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.UNAVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.updateDays(2)
+        vm.updateLaneCount(OccasionLane.REGULAR, 2)
+        vm.generatePlan()
+        advanceUntilIdle()
+
+        val plan = vm.uiState.value.plan
+        assertNotNull(plan)
+        assertTrue("Expected NeuralCompatibilityScorer invocations in Packing", neuralCalls > 0)
+        assertTrue("Expected all closet embeddings loaded", seenEmbedCount == closet.size)
+        val regularOutfits = plan!!.coveredOutfitsByLane[OccasionLane.REGULAR].orEmpty()
+        assertTrue(regularOutfits.isNotEmpty())
+        assertTrue(regularOutfits.any { it.neuralScore == 95.0 || it.neuralScore == 44.0 })
     }
 }
 

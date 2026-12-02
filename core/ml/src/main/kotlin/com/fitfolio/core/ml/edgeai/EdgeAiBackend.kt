@@ -1,5 +1,6 @@
 package com.fitfolio.core.ml.edgeai
 
+import android.graphics.Bitmap
 import com.fitfolio.core.model.EdgeAiCapability
 
 /**
@@ -15,4 +16,7 @@ fun interface EdgeAiCapabilityProbe {
 interface OnDeviceGenAiClient {
     suspend fun generateStructuredJson(prompt: String): String?
     suspend fun generateOneLineTip(prompt: String): String?
+    suspend fun generateStructuredJsonWithImage(prompt: String, bitmap: Bitmap): String? =
+        generateStructuredJson(prompt)
+    suspend fun prepareModel(): EdgeAiCapability = EdgeAiCapability.UNAVAILABLE
 }

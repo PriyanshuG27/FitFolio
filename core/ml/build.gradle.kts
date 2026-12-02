@@ -64,8 +64,11 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.exifinterface)
     implementation(libs.mlkit.subject.seg)
+    implementation(libs.mlkit.genai.prompt)
+    implementation(libs.litertlm.android)
     implementation(libs.onnxruntime.qnn)
     implementation(libs.litert)
+    implementation(libs.litert.gpu)
     implementation(libs.mediapipe.vision)
 
     implementation(libs.camerax.core)

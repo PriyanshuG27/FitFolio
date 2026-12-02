@@ -3,6 +3,8 @@ package com.fitfolio.feature.wardrobe
 import android.net.Uri
 import com.fitfolio.core.database.backup.BackupSecurityException
 import com.fitfolio.core.database.backup.BackupValidationException
+import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelKind
@@ -10,17 +12,24 @@ import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.NeuralCompatibilityScorer
+import com.fitfolio.core.model.NeuralOutfitPrediction
+import com.fitfolio.core.model.NeuralOutfitTuple
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StylingTipResult
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
 import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.scoring.PersonalTasteBandit
 import com.fitfolio.core.weather.WeatherLocation
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.core.weather.WeatherSyncResult
@@ -349,6 +358,8 @@ class Wardrobe1DViewModelsTest {
         vm.toggleLumenCutout(true)
         advanceUntilIdle()
         assertTrue(vm.uiState.value.modelsStatus.lumenCutoutEnabled)
+        assertEquals(ModelDownloadState.QUEUED_WIFI, vm.uiState.value.modelsStatus.downloadState)
+        assertTrue(vm.uiState.value.statusMessage?.contains("queued", ignoreCase = true) == true)
 
         vm.toggleEdgeAi(false)
         advanceUntilIdle()
@@ -358,6 +369,80 @@ class Wardrobe1DViewModelsTest {
         vm.downloadLumenCutoutOnWifi()
         advanceUntilIdle()
         assertEquals(ModelDownloadState.QUEUED_WIFI, vm.uiState.value.modelsStatus.downloadState)
+    }
+
+    @Test
+    fun lockItemBuilderWiresNeuralScorerEmbeddingsAndTasteBandit() = runTest {
+        val closet = Wardrobe1DFixtures.seedCloset()
+        val unitBytes = Float16Codec.encodeEmbedding(FloatArray(768) { idx -> if (idx == 0) 1f else 0f })
+        val embeddings = closet.map { GarmentEmbedding(it.id, unitBytes) }
+        val tasteFlow = MutableStateFlow<UserTasteModelState?>(UserTasteModelState.initial())
+        val baseRepo = FakeWardrobe1DRepository(initialGarments = closet)
+        val repoWithTaste = object : WardrobeRepository by baseRepo {
+            override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = embeddings
+            override fun observeUserTasteModel(): Flow<UserTasteModelState?> = tasteFlow
+            override suspend fun getUserTasteModel(): UserTasteModelState? = tasteFlow.value
+        }
+
+        var neuralInvoked = 0
+        val fakeNeural = object : NeuralCompatibilityScorer {
+            override fun scoreOutfit(
+                outfit: NeuralOutfitTuple,
+                embeddingsByGarmentId: Map<String, GarmentEmbedding>,
+            ): NeuralOutfitPrediction {
+                neuralInvoked++
+                assertEquals(closet.size, embeddingsByGarmentId.size)
+                return NeuralOutfitPrediction(neuralScore = 91.5)
+            }
+        }
+        val vm = LockItemBuilderViewModel(
+            repository = repoWithTaste,
+            scoringEngine = OutfitScoringEngine(neuralScorer = fakeNeural),
+            clockMs = { 1_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        vm.loadLockedGarment("t_blk")
+        advanceUntilIdle()
+        val initialOutfits = vm.uiState.value.outfits
+        assertTrue(initialOutfits.isNotEmpty())
+        assertTrue("Expected NeuralCompatibilityScorer invocation in LockItemBuilder", neuralInvoked > 0)
+        val firstOutfit = initialOutfits.first()
+        assertEquals(91.5, firstOutfit.neuralScore ?: -1.0, 1e-6)
+        assertEquals(50.0, firstOutfit.personalScore, 1e-6)
+
+        val ctx = ScoringContext.fromProfiles(
+            lane = vm.uiState.value.selectedLane,
+            weather = vm.uiState.value.weather,
+            nowEpochMs = 1_000_000L,
+            embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+            banditState = tasteFlow.value,
+        )
+        val feats = PersonalTasteBandit.extractFeatures(
+            top = firstOutfit.top,
+            bottom = firstOutfit.bottom,
+            footwear = firstOutfit.footwear,
+            layer = firstOutfit.layer,
+            context = ctx,
+        )
+        var trained = UserTasteModelState.initial()
+        repeat(15) {
+            trained = PersonalTasteBandit.update(trained, feats, OutfitRatingLevel.LOVE.reward)
+        }
+        tasteFlow.value = trained
+        vm.loadLockedGarment("t_blk")
+        advanceUntilIdle()
+
+        val personalizedFirst = vm.uiState.value.outfits.first {
+            it.top.id == firstOutfit.top.id &&
+                it.bottom.id == firstOutfit.bottom.id &&
+                it.footwear.id == firstOutfit.footwear.id &&
+                it.layer?.id == firstOutfit.layer?.id
+        }
+        assertTrue(
+            "Expected LinUCB taste personalScore > 50, got ${personalizedFirst.personalScore}",
+            personalizedFirst.personalScore > 50.0,
+        )
     }
 
     private class FakeWardrobeWeatherRepository(

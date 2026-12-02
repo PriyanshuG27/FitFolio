@@ -76,6 +76,7 @@ fun SettingsRoute(
         onOpenTripPacking = onOpenTripPacking,
         onToggleLumenCutout = viewModel::toggleLumenCutout,
         onToggleEdgeAi = viewModel::toggleEdgeAi,
+        onPrepareEdgeAi = viewModel::prepareEdgeAiModel,
         onDownloadLumenCutout = viewModel::downloadLumenCutoutOnWifi,
         onDownloadCoreVision = viewModel::downloadCoreVisionOnWifi,
         onDownloadFaceLandmarker = viewModel::downloadFaceLandmarkerOnWifi,
@@ -84,6 +85,7 @@ fun SettingsRoute(
         onDismissStatus = viewModel::dismissStatus,
         themeMode = themeMode,
         onSelectThemeMode = { mode -> FitFolioThemePreferences.setThemeMode(context, mode) },
+        onDownloadAllModels = viewModel::downloadAllModelsOnWifi,
         modifier = modifier,
     )
 }
@@ -107,6 +109,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     themeMode: FitFolioThemeMode = FitFolioThemeMode.EDITORIAL_LIGHT,
     onSelectThemeMode: ((FitFolioThemeMode) -> Unit)? = null,
+    onPrepareEdgeAi: () -> Unit = {},
+    onDownloadAllModels: () -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
 
@@ -342,7 +346,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                             Text(
-                                text = "Edge-AI (AICore)",
+                                text = "Edge-AI (AICore / SmolVLM2)",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
@@ -353,8 +357,13 @@ fun SettingsScreen(
                     }
 
                     val statusText = when (uiState.edgeAiCapability) {
-                        EdgeAiCapability.AVAILABLE -> "Available (on-device AICore active)"
-                        EdgeAiCapability.DOWNLOADABLE -> "Downloadable via system AICore"
+                        EdgeAiCapability.AVAILABLE ->
+                            if (uiState.modelsStatus.smolVlmReady) {
+                                "Available (on-device SmolVLM2-500M active)"
+                            } else {
+                                "Available (on-device AICore active)"
+                            }
+                        EdgeAiCapability.DOWNLOADABLE -> "Downloadable (offline SmolVLM2 ~346 MB)"
                         EdgeAiCapability.UNAVAILABLE -> "Unavailable on this device"
                         EdgeAiCapability.DISABLED_BY_USER -> "Disabled by user"
                     }
@@ -370,10 +379,27 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Powers optional 1-line styling tips, natural-language trip/mood filters, and low-confidence (< 8%) garment tag disambiguation 100% locally. Core daily ranking never requires Edge-AI.",
+                        text = "Powers 1-line styling tips, natural-language trip/mood filters, and low-confidence (< 65%) garment tag disambiguation 100% locally via system AICore or offline SmolVLM2-500M.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (uiState.edgeAiCapability == EdgeAiCapability.DOWNLOADABLE) {
+                        OutlinedButton(
+                            onClick = onPrepareEdgeAi,
+                            enabled = !uiState.isPreparingEdgeAi,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (uiState.isPreparingEdgeAi) {
+                                    "Preparing Offline Edge-VLM..."
+                                } else {
+                                    "Download Offline Edge-VLM (~346 MB)"
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -387,8 +413,10 @@ fun SettingsScreen(
                     Text(
                         text = buildString {
                             append("Vision: ${if (uiState.modelsStatus.visionReady) "Ready" else "Not downloaded"}")
-                            append(" • Splitter: ${if (uiState.modelsStatus.outfitSplitterReady) "Ready" else "Not downloaded"}")
+                            append(" • Splitter: ${if (uiState.modelsStatus.outfitSplitterReady) "Ready" else "Bundled/Pending"}")
+                            append(" • Lumen: ${if (uiState.modelsStatus.lumenCutoutReady) "Ready" else "Not downloaded"}")
                             append(" • Face: ${if (uiState.modelsStatus.faceLandmarkerReady) "Ready" else "Not downloaded"}")
+                            append(" • Edge-VLM: ${if (uiState.modelsStatus.smolVlmReady) "Ready" else "Not downloaded"}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -413,6 +441,16 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    if (!uiState.modelsStatus.allFullStackReady) {
+                        FilledTonalButton(
+                            onClick = onDownloadAllModels,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Download Full AI Suite (Vision + Cutout + Face + Edge-VLM)")
+                        }
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!uiState.modelsStatus.allRequiredReady) {

@@ -370,4 +370,31 @@ class LumenCutoutAndEdgeAiTest {
             ),
         )
     }
+
+    @Test
+    fun `defaultEdgeAiAdvisorPrepareModelTransitionsDownloadableToAvailable`() = runBlocking {
+        var capability = EdgeAiCapability.DOWNLOADABLE
+        var prepareCalls = 0
+        val probe = EdgeAiCapabilityProbe { capability }
+        val client = object : OnDeviceGenAiClient {
+            override suspend fun generateStructuredJson(prompt: String): String? = null
+            override suspend fun generateOneLineTip(prompt: String): String? = null
+            override suspend fun prepareModel(): EdgeAiCapability {
+                prepareCalls++
+                capability = EdgeAiCapability.AVAILABLE
+                return capability
+            }
+        }
+        modelManager.setEdgeAiEnabled(true)
+        val advisor = DefaultEdgeAiAdvisor(modelManager, probe, client)
+
+        assertEquals(EdgeAiCapability.DOWNLOADABLE, advisor.checkCapability())
+        assertEquals(EdgeAiCapability.AVAILABLE, advisor.prepareModel())
+        assertEquals(1, prepareCalls)
+
+        // Disabled user skips preparation
+        modelManager.setEdgeAiEnabled(false)
+        assertEquals(EdgeAiCapability.DISABLED_BY_USER, advisor.prepareModel())
+        assertEquals(1, prepareCalls)
+    }
 }

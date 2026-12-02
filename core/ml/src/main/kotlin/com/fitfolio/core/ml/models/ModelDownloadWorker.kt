@@ -28,7 +28,13 @@ class ModelDownloadWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val rawKinds = inputData.getStringArray(KEY_MODEL_KINDS)
         val requestedKinds: List<ModelKind> = if (rawKinds.isNullOrEmpty()) {
-            listOf(modelManager.getActiveVisionModelKind(), ModelKind.SEGFORMER_B0_CLOTHES)
+            buildList {
+                add(modelManager.getActiveVisionModelKind())
+                add(ModelKind.SEGFORMER_B0_CLOTHES)
+                if (modelManager.isLumenCutoutEnabled()) {
+                    add(ModelKind.LUMEN_CUTOUT)
+                }
+            }
         } else {
             rawKinds.mapNotNull { name -> runCatching { ModelKind.valueOf(name) }.getOrNull() }
                 .distinct()

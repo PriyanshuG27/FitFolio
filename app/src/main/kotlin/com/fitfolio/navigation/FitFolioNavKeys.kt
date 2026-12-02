@@ -31,7 +31,10 @@ data class LockItemBuilderKey(val garmentId: String) : FitFolioNavKey
 data object BackupRestoreKey : FitFolioNavKey
 
 @Serializable
-data class OnboardingKey(val startInCalibration: Boolean = false) : FitFolioNavKey
+data class OnboardingKey(
+    val startInCalibration: Boolean = false,
+    val startWithAiSetup: Boolean = false,
+) : FitFolioNavKey
 
 @Serializable
 data object PackingKey : FitFolioNavKey

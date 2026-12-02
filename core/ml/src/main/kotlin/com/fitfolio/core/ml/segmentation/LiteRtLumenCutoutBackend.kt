@@ -1,6 +1,8 @@
 package com.fitfolio.core.ml.segmentation
 
 import android.graphics.Bitmap
+import android.util.Log
+import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.TensorBuffer
 import kotlinx.coroutines.CancellationException
@@ -13,10 +15,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * LiteRT 2.4.0 `CompiledModel` runner for optional high-resolution `Lumen Cutout`
- * (`lumen_cutout_1024_int8.tflite`). Opens and closes [CompiledModel] and all [TensorBuffer]
- * handles strictly inside `finally`. Never uses legacy `Interpreter`, `play-services-litert`,
- * or `addNnapi()`.
+ * LiteRT 2.4 `CompiledModel` runner for optional high-resolution `Lumen Cutout`
+ * (`lumen_cutout_1024_int8.tflite`). Prefers `Accelerator.GPU` (`litert-gpu`) and gracefully
+ * falls back to `CompiledModel.Options.CPU` if GPU delegation is unsupported on the device.
  */
 @Singleton
 class LiteRtLumenCutoutBackend @Inject constructor() : LumenCutoutBackend {
@@ -29,7 +30,7 @@ class LiteRtLumenCutoutBackend @Inject constructor() : LumenCutoutBackend {
             var inputs: List<TensorBuffer> = emptyList()
             var outputs: List<TensorBuffer> = emptyList()
             try {
-                model = CompiledModel.create(modelFile.absolutePath, CompiledModel.Options.CPU)
+                model = createModelWithGpuFallback(modelFile)
                 inputs = model.createInputBuffers()
                 outputs = model.createOutputBuffers()
                 if (inputs.isEmpty() || outputs.isEmpty()) return@withContext null
@@ -68,4 +69,17 @@ class LiteRtLumenCutoutBackend @Inject constructor() : LumenCutoutBackend {
                 runCatching { model?.close() }
             }
         }
+
+    private fun createModelWithGpuFallback(modelFile: File): CompiledModel =
+        try {
+            CompiledModel.create(modelFile.absolutePath, CompiledModel.Options(Accelerator.GPU))
+        } catch (gpuErr: Throwable) {
+            if (gpuErr is CancellationException) throw gpuErr
+            Log.w(TAG, "LiteRT GPU init failed for Lumen Cutout, falling back to CPU: ${gpuErr.message}")
+            CompiledModel.create(modelFile.absolutePath, CompiledModel.Options.CPU)
+        }
+
+    companion object {
+        private const val TAG = "FitFolioLumen"
+    }
 }

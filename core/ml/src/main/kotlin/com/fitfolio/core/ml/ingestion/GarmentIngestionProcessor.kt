@@ -8,8 +8,10 @@ import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.ml.capture.BitmapExifDecoder
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
+import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.color.CielabColorExtractor
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
+import com.fitfolio.core.ml.vision.CutoutVisualDescriptors
 import com.fitfolio.core.ml.segmentation.GarmentOnlyMaskRefiner
 import com.fitfolio.core.ml.segmentation.OutfitPartSegmenter
 import com.fitfolio.core.ml.segmentation.SegmentedOutfitPart
@@ -106,7 +108,15 @@ class GarmentIngestionProcessor(
 
                 writeStrippedWebp(segmentedBitmap, targetFile)
 
-                val tagOutcome = visionTagger.tagCutout(segmentedBitmap)
+                val visualHints = CutoutVisualDescriptors.extract(
+                    cutoutBitmap = segmentedBitmap,
+                    knownPrimaryColor = colorSummary.primaryColor,
+                    knownSecondaryColor = colorSummary.secondaryColor,
+                ) ?: VisualClassificationHints(
+                    primaryColor = colorSummary.primaryColor,
+                    secondaryColor = colorSummary.secondaryColor,
+                )
+                val tagOutcome = visionTagger.tagCutout(segmentedBitmap, visualHints = visualHints)
                 val availability = tagOutcome.toAvailability()
                 val prediction = (tagOutcome as? VisionBatchOutcome.Success)?.predictions?.firstOrNull()
 
@@ -132,6 +142,7 @@ class GarmentIngestionProcessor(
                         suggestedRainSensitive = cls.rainSensitive,
                         autoTagged = true,
                         subcategoryConfidence = cls.subcategoryConfidence,
+                        subcategoryMargin = cls.subcategoryMargin,
                         modelStatus = availability,
                     )
                 } else {
@@ -240,7 +251,15 @@ class GarmentIngestionProcessor(
 
                 val colorSummary = CielabColorExtractor.extractColors(pixels, width, height)
                 val previewWebpBytes = compressStrippedWebpBytes(segmentedBitmap)
-                val tagOutcome = visionTagger.tagCutout(segmentedBitmap)
+                val visualHints = CutoutVisualDescriptors.extract(
+                    cutoutBitmap = segmentedBitmap,
+                    knownPrimaryColor = colorSummary.primaryColor,
+                    knownSecondaryColor = colorSummary.secondaryColor,
+                ) ?: VisualClassificationHints(
+                    primaryColor = colorSummary.primaryColor,
+                    secondaryColor = colorSummary.secondaryColor,
+                )
+                val tagOutcome = visionTagger.tagCutout(segmentedBitmap, visualHints = visualHints)
                 val availability = tagOutcome.toAvailability()
                 val prediction = (tagOutcome as? VisionBatchOutcome.Success)?.predictions?.firstOrNull()
 
@@ -265,6 +284,7 @@ class GarmentIngestionProcessor(
                         suggestedRainSensitive = cls.rainSensitive,
                         autoTagged = true,
                         subcategoryConfidence = cls.subcategoryConfidence,
+                        subcategoryMargin = cls.subcategoryMargin,
                         modelStatus = availability,
                         previewCutoutWebpBytes = previewWebpBytes,
                     )

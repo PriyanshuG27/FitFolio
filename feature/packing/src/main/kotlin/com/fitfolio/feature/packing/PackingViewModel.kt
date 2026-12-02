@@ -7,6 +7,7 @@ import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.PairEdge
@@ -117,10 +118,11 @@ class PackingViewModel internal constructor(
     constructor(
         repository: WardrobeRepository,
         edgeAiAdvisor: EdgeAiAdvisor,
+        neuralScorer: NeuralCompatibilityScorer,
     ) : this(
         repository = repository,
-        packingSolver = SetCoverPackingSolver.Default,
-        scoringEngine = OutfitScoringEngine.Default,
+        packingSolver = SetCoverPackingSolver(OutfitScoringEngine(neuralScorer = neuralScorer)),
+        scoringEngine = OutfitScoringEngine(neuralScorer = neuralScorer),
         edgeAiAdvisor = edgeAiAdvisor,
         clockMs = System::currentTimeMillis,
     )
@@ -314,6 +316,10 @@ class PackingViewModel internal constructor(
                 }
 
                 val request = buildRequest(state)
+                val embeddingsById = runCatching {
+                    repository.getAllEmbeddings().associateBy { it.garmentId }
+                }.getOrDefault(emptyMap())
+                val banditState = runCatching { repository.getUserTasteModel() }.getOrNull()
                 val contextTemplate = ScoringContext.fromProfiles(
                     lane = OccasionLane.REGULAR,
                     weather = WeatherContext(
@@ -325,6 +331,8 @@ class PackingViewModel internal constructor(
                     profiles = snapshot.profiles,
                     pairEdges = snapshot.edges,
                     totalLoggedWears = snapshot.totalWears,
+                    banditState = banditState,
+                    embeddingsByGarmentId = embeddingsById,
                 )
                 val solved = packingSolver.solve(
                     closet = snapshot.garments,

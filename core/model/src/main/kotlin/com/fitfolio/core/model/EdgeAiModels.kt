@@ -51,7 +51,9 @@ data class StylingTipResult(
 )
 
 /**
- * Request for low-confidence garment auto-tag disambiguation (`subcategoryConfidence < 0.08`).
+ * Request for low-confidence garment auto-tag disambiguation (calibrated confidence `< 0.65` or
+ * narrow top-1/top-2 margin `< 0.18`; legacy uncalibrated threshold `0.08` preserved when
+ * [isCalibratedConfidence] is `false`).
  */
 data class GarmentTagFallbackRequest(
     val primaryColor: ColorBucket,
@@ -59,6 +61,9 @@ data class GarmentTagFallbackRequest(
     val candidateSubCategory: String? = null,
     val confidence: Float = 0f,
     val hintText: String? = null,
+    val confidenceMargin: Float? = null,
+    val isCalibratedConfidence: Boolean = false,
+    val imageCutoutPath: String? = null,
 )
 
 /**
@@ -84,6 +89,8 @@ typealias EdgeAiTagSuggestion = GarmentTagFallbackSuggestion
  */
 interface EdgeAiAdvisor {
     suspend fun checkCapability(): EdgeAiCapability
+
+    suspend fun prepareModel(): EdgeAiCapability = checkCapability()
 
     suspend fun parseWildcardContext(request: WildcardContextRequest): WildcardContextResult
 
