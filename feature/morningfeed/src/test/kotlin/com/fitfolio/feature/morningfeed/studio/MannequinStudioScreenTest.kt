@@ -1,0 +1,242 @@
+package com.fitfolio.feature.morningfeed.studio
+
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.feature.morningfeed.FakeMorningFeedRepository
+import com.fitfolio.feature.morningfeed.MorningFeedFixtures
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.random.Random
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h1200dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MannequinStudioScreenTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun independentSlotSwipesUpdateOnlySwipedSlotAndRespectLocks() {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_1", "Black Crew Tee", GarmentSlot.TOP, primaryColor = ColorBucket.BLACK, formality = 3),
+            MorningFeedFixtures.garment("t_2", "Navy Oxford", GarmentSlot.TOP, primaryColor = ColorBucket.NAVY, formality = 3, fabric = FabricClass.OXFORD_POPLIN),
+            MorningFeedFixtures.garment("b_1", "Beige Chinos", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BEIGE_KHAKI, formality = 3),
+            MorningFeedFixtures.garment("b_2", "Dark Jeans", GarmentSlot.BOTTOM, primaryColor = ColorBucket.DARK_DENIM, fabric = FabricClass.DENIM, formality = 3),
+            MorningFeedFixtures.garment("s_1", "White Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3),
+            MorningFeedFixtures.garment("l_1", "Olive Shacket", GarmentSlot.LAYER, primaryColor = ColorBucket.OLIVE, formality = 3),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = closet)
+        val vm = MannequinStudioViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        val tappedDetailIds = mutableListOf<String>()
+        var backClicks = 0
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MannequinStudioScreen(
+                    uiState = state,
+                    onBackClick = { backClicks++ },
+                    onOpenGarmentDetail = { tappedDetailIds.add(it) },
+                    onSelectLane = vm::selectLane,
+                    onToggleOpenLayerOverlay = vm::toggleOpenLayerOverlay,
+                    onSlotPageSettled = vm::onSlotPageSettled,
+                    onToggleSlotLock = vm::toggleSlotLock,
+                    onRandomizeClean = vm::randomizeClean,
+                    onRateOutfit = vm::onRateOutfit,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onDismissBanner = vm::dismissBanner,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Active: ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Initial: Beiges Chinos (b_1) + Black Crew Tee (t_1) + White Sneaker (s_1) + No Layer
+        composeRule.onNodeWithText("Mannequin Studio").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_open_layer_toggle").assertDoesNotExist()
+        composeRule.onNodeWithText("Active: Black Crew Tee + Beige Chinos + White Sneaker").assertIsDisplayed()
+
+        // Lock BOTTOM slot via studio_lock_BOTTOM
+        composeRule.onNodeWithTag("studio_lock_BOTTOM").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Unlock Bottom").assertIsDisplayed()
+        assertTrue(GarmentSlot.BOTTOM in vm.uiState.value.lockedSlots)
+
+        // Swiping locked studio_pager_BOTTOM leaves BOTTOM unchanged ("b_1")
+        composeRule.onNodeWithTag("studio_pager_BOTTOM").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals("b_1", vm.uiState.value.selectedBottom?.id)
+        composeRule.onNodeWithText("Active: Black Crew Tee + Beige Chinos + White Sneaker").assertIsDisplayed()
+
+        // Swiping unlocked studio_pager_TOP advances TOP to Navy Oxford without mutating locked BOTTOM
+        composeRule.onNodeWithTag("studio_pager_TOP").performTouchInput { swipeLeft() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.selectedTop?.id == "t_2"
+        }
+        assertEquals("t_2", vm.uiState.value.selectedTop?.id)
+        assertEquals("b_1", vm.uiState.value.selectedBottom?.id)
+        composeRule.onNodeWithText("Active: Navy Oxford + Beige Chinos + White Sneaker").assertIsDisplayed()
+
+        // Unlock BOTTOM and swipe studio_pager_BOTTOM -> updates BOTTOM to Dark Jeans while TOP stays Navy Oxford
+        composeRule.onNodeWithTag("studio_lock_BOTTOM").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Lock Bottom").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_pager_BOTTOM").performTouchInput { swipeLeft() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.selectedBottom?.id == "b_2"
+        }
+        assertEquals("t_2", vm.uiState.value.selectedTop?.id)
+        assertEquals("b_2", vm.uiState.value.selectedBottom?.id)
+        composeRule.onNodeWithText("Active: Navy Oxford + Dark Jeans + White Sneaker").assertIsDisplayed()
+
+        // Step LAYER to Olive Shacket -> "Open Layer" overlay toggle appears and toggles
+        composeRule.onNodeWithContentDescription("Next Layer").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.selectedLayer?.id == "l_1"
+        }
+        composeRule.onNodeWithTag("studio_open_layer_toggle").assertIsDisplayed().assertIsNotSelected().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("studio_open_layer_toggle").assertIsSelected()
+
+        // Tapping Back invokes onBackClick
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, backClicks)
+    }
+
+    @Test
+    fun vetoBannerRatingsRandomizeWoreThisAndNeverPairWorkInUi() {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_1", "Black Crew Tee", GarmentSlot.TOP, primaryColor = ColorBucket.BLACK, formality = 3),
+            MorningFeedFixtures.garment("t_2", "White Oxford", GarmentSlot.TOP, primaryColor = ColorBucket.WHITE, formality = 3, fabric = FabricClass.OXFORD_POPLIN),
+            MorningFeedFixtures.garment("b_1", "Beige Chinos", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BEIGE_KHAKI, formality = 3),
+            MorningFeedFixtures.garment("s_wht", "White Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3),
+            MorningFeedFixtures.garment("s_suede", "Camel Suede Loafer", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.BROWN_TAN, formality = 3, rainSensitive = true),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = closet)
+        val vm = MannequinStudioViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+            random = Random(7),
+        )
+        vm.initialize(
+            seedTopId = "t_1",
+            seedBottomId = "b_1",
+            seedFootwearId = "s_suede",
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MannequinStudioScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onToggleOpenLayerOverlay = vm::toggleOpenLayerOverlay,
+                    onSlotPageSettled = vm::onSlotPageSettled,
+                    onToggleSlotLock = vm::toggleSlotLock,
+                    onRandomizeClean = vm::randomizeClean,
+                    onRateOutfit = vm::onRateOutfit,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onDismissBanner = vm::dismissBanner,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Love").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open weather sheet and enable Rain -> triggers RAIN_SENSITIVE_FOOTWEAR veto banner while keeping active mix visible
+        composeRule.onNodeWithText("21°C • Dry").performClick()
+        composeRule.onNodeWithText("Rainy 18°C").performClick()
+        composeRule.onNodeWithText("Apply Weather").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Veto:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("studio_veto_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Veto: Rain", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active: Black Crew Tee + Beige Chinos + Camel Suede Loafer").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_match_pill").assertIsDisplayed()
+
+        // Tap Randomize Clean -> switches to clean dry-compatible footwear (White Sneaker) and clears veto
+        composeRule.onNodeWithText("Randomize Clean").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.activeVeto == null && vm.uiState.value.selectedFootwear?.id == "s_wht"
+        }
+        composeRule.onNodeWithTag("studio_veto_banner").assertDoesNotExist()
+
+        // Tap Love rating -> highlights Love & shows "Saved to personal taste" without logging wear
+        composeRule.onNodeWithText("Love").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Saved to personal taste").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Love").assertIsSelected()
+        assertEquals(1, repo.ratingCalls)
+        assertEquals(0, repo.woreCalls)
+
+        // Tap Never Pair icon -> confirm dialog -> permanently vetoes pair while keeping outfit visible
+        composeRule.onNodeWithContentDescription("Never Pair").performClick()
+        composeRule.onNodeWithText("Never Pair Together").assertIsDisplayed()
+        composeRule.onNodeWithText("Never Pair").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.neverPairCalls == 1 &&
+                composeRule.onAllNodesWithText("Veto: Pair marked Never Pair.").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertNotNull(vm.uiState.value.activeOutfit)
+
+        // Tap Wore This -> logs wear event
+        composeRule.onNodeWithText("Wore This").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.woreCalls == 1
+        }
+        assertEquals(1, repo.woreCalls)
+    }
+}

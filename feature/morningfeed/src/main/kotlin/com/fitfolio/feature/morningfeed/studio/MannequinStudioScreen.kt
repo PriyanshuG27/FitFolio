@@ -1,0 +1,773 @@
+package com.fitfolio.feature.morningfeed.studio
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitRatingLevel
+import com.fitfolio.core.ui.R as CoreUiR
+import com.fitfolio.core.ui.components.AtelierEmptyState
+import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierPillChip
+import com.fitfolio.core.ui.components.AtelierTopHeader
+import com.fitfolio.core.ui.components.MannequinStudioStage
+import com.fitfolio.core.ui.components.NeverPairDialog
+import com.fitfolio.core.ui.components.OccasionLaneSelector
+import com.fitfolio.core.ui.components.OutfitActionHelper
+import com.fitfolio.core.ui.components.WeatherOverrideSheet
+import com.fitfolio.core.ui.components.WeatherPill
+import com.fitfolio.core.ui.components.deriveMannequinSkinToneTint
+import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
+import kotlin.math.roundToInt
+
+@Composable
+fun MannequinStudioRoute(
+    seedTopId: String? = null,
+    seedBottomId: String? = null,
+    seedFootwearId: String? = null,
+    seedLayerId: String? = null,
+    lockedSlot: GarmentSlot? = null,
+    onBack: () -> Unit,
+    onOpenGarmentDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: MannequinStudioViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(seedTopId, seedBottomId, seedFootwearId, seedLayerId, lockedSlot) {
+        viewModel.initialize(
+            seedTopId = seedTopId,
+            seedBottomId = seedBottomId,
+            seedFootwearId = seedFootwearId,
+            seedLayerId = seedLayerId,
+            lockedSlot = lockedSlot,
+        )
+    }
+
+    MannequinStudioScreen(
+        uiState = uiState,
+        onBackClick = onBack,
+        onOpenGarmentDetail = onOpenGarmentDetail,
+        onSelectLane = viewModel::selectLane,
+        onToggleOpenLayerOverlay = viewModel::toggleOpenLayerOverlay,
+        onSlotPageSettled = viewModel::onSlotPageSettled,
+        onToggleSlotLock = viewModel::toggleSlotLock,
+        onRandomizeClean = viewModel::randomizeClean,
+        onRateOutfit = viewModel::onRateOutfit,
+        onWoreThis = viewModel::onWoreThis,
+        onOpenNeverPair = viewModel::openNeverPairDialog,
+        onDismissNeverPair = viewModel::dismissNeverPairDialog,
+        onConfirmNeverPair = viewModel::confirmNeverPair,
+        onOpenWeatherSheet = viewModel::openWeatherSheet,
+        onDismissWeatherSheet = viewModel::dismissWeatherSheet,
+        onApplyWeather = viewModel::updateWeather,
+        onDismissBanner = viewModel::dismissBanner,
+        onRefreshLiveWeather = viewModel::refreshLiveWeather,
+        onSelectPresetCity = viewModel::selectPresetCity,
+        onCitySearchQueryChange = viewModel::updateCitySearchQuery,
+        onSelectSearchedCity = viewModel::selectSearchedCity,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun MannequinStudioScreen(
+    uiState: MannequinStudioUiState,
+    onBackClick: () -> Unit,
+    onOpenGarmentDetail: (String) -> Unit,
+    onSelectLane: (OccasionLane) -> Unit,
+    onToggleOpenLayerOverlay: () -> Unit,
+    onSlotPageSettled: (GarmentSlot, Int) -> Unit,
+    onToggleSlotLock: (GarmentSlot) -> Unit,
+    onRandomizeClean: () -> Unit,
+    onRateOutfit: (OutfitRatingLevel) -> Unit,
+    onWoreThis: () -> Unit,
+    onOpenNeverPair: () -> Unit,
+    onDismissNeverPair: () -> Unit,
+    onConfirmNeverPair: (itemId1: String, itemId2: String) -> Unit,
+    onOpenWeatherSheet: () -> Unit,
+    onDismissWeatherSheet: () -> Unit,
+    onApplyWeather: (tempC: Double, precipProb: Double) -> Unit,
+    onDismissBanner: () -> Unit,
+    modifier: Modifier = Modifier,
+    onRefreshLiveWeather: (() -> Unit)? = null,
+    onSelectPresetCity: ((String) -> Unit)? = null,
+    onCitySearchQueryChange: ((String) -> Unit)? = null,
+    onSelectSearchedCity: ((Int) -> Unit)? = null,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val skinToneTint = remember(uiState.colorProfiles) {
+        deriveMannequinSkinToneTint(uiState.colorProfiles)
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            AtelierTopHeader(
+                eyebrow = "MIX & MATCH",
+                title = "Mannequin Studio",
+                onBackClick = onBackClick,
+                actions = {
+                    uiState.activeOutfit?.let { outfit ->
+                        StudioMatchScorePill(
+                            score = outfit.score,
+                            isVetoed = uiState.activeVeto != null,
+                        )
+                    }
+                    WeatherPill(
+                        weather = uiState.weather,
+                        onClick = onOpenWeatherSheet,
+                    )
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OccasionLaneSelector(
+                    selectedLane = uiState.selectedLane,
+                    onSelectLane = onSelectLane,
+                    modifier = Modifier.weight(1f),
+                )
+                if (uiState.selectedLayer != null) {
+                    AtelierPillChip(
+                        label = "Open Layer",
+                        selected = uiState.openLayerOverlay,
+                        onClick = onToggleOpenLayerOverlay,
+                        modifier = Modifier
+                            .testTag("studio_open_layer_toggle")
+                            .semantics { selected = uiState.openLayerOverlay },
+                    )
+                }
+            }
+
+            AtelierNoticeBanner(
+                text = uiState.feedbackBanner,
+                onDismiss = onDismissBanner,
+            )
+
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AtelierPulseIndicator()
+                    }
+                }
+
+                uiState.topItems.isEmpty() || uiState.bottomItems.isEmpty() || uiState.footwearItems.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AtelierEmptyState(
+                            eyebrow = "MANNEQUIN STUDIO",
+                            title = "Add pieces to dress the mannequin",
+                            body = "Mannequin Studio needs at least one Top, Bottom, and Footwear in your closet.",
+                            primaryLabel = "Back",
+                            onPrimaryClick = onBackClick,
+                            iconRes = CoreUiR.drawable.ic_fitfolio_layers,
+                        )
+                    }
+                }
+
+                else -> {
+                    val layerPagerState = rememberPagerState(
+                        initialPage = uiState.layerPageIndex.coerceIn(0, (uiState.layerItems.size - 1).coerceAtLeast(0)),
+                        pageCount = { uiState.layerItems.size },
+                    )
+                    val topPagerState = rememberPagerState(
+                        initialPage = uiState.topPageIndex.coerceIn(0, (uiState.topItems.size - 1).coerceAtLeast(0)),
+                        pageCount = { uiState.topItems.size },
+                    )
+                    val bottomPagerState = rememberPagerState(
+                        initialPage = uiState.bottomPageIndex.coerceIn(0, (uiState.bottomItems.size - 1).coerceAtLeast(0)),
+                        pageCount = { uiState.bottomItems.size },
+                    )
+                    val footwearPagerState = rememberPagerState(
+                        initialPage = uiState.footwearPageIndex.coerceIn(0, (uiState.footwearItems.size - 1).coerceAtLeast(0)),
+                        pageCount = { uiState.footwearItems.size },
+                    )
+
+                    SyncSlotPagerEffect(
+                        slot = GarmentSlot.LAYER,
+                        pagerState = layerPagerState,
+                        vmPageIndex = uiState.layerPageIndex,
+                        itemCount = uiState.layerItems.size,
+                        onSlotPageSettled = onSlotPageSettled,
+                    )
+                    SyncSlotPagerEffect(
+                        slot = GarmentSlot.TOP,
+                        pagerState = topPagerState,
+                        vmPageIndex = uiState.topPageIndex,
+                        itemCount = uiState.topItems.size,
+                        onSlotPageSettled = onSlotPageSettled,
+                    )
+                    SyncSlotPagerEffect(
+                        slot = GarmentSlot.BOTTOM,
+                        pagerState = bottomPagerState,
+                        vmPageIndex = uiState.bottomPageIndex,
+                        itemCount = uiState.bottomItems.size,
+                        onSlotPageSettled = onSlotPageSettled,
+                    )
+                    SyncSlotPagerEffect(
+                        slot = GarmentSlot.FOOTWEAR,
+                        pagerState = footwearPagerState,
+                        vmPageIndex = uiState.footwearPageIndex,
+                        itemCount = uiState.footwearItems.size,
+                        onSlotPageSettled = onSlotPageSettled,
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // Interactive 2:3 Layered Mannequin Stage
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = semantic.cutoutStage,
+                            border = BorderStroke(1.dp, semantic.cutoutBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MannequinStudioStage(
+                                    layerItems = uiState.layerItems,
+                                    layerPagerState = layerPagerState,
+                                    layerLocked = GarmentSlot.LAYER in uiState.lockedSlots,
+                                    onToggleLayerLock = { onToggleSlotLock(GarmentSlot.LAYER) },
+                                    topItems = uiState.topItems,
+                                    topPagerState = topPagerState,
+                                    topLocked = GarmentSlot.TOP in uiState.lockedSlots,
+                                    onToggleTopLock = { onToggleSlotLock(GarmentSlot.TOP) },
+                                    bottomItems = uiState.bottomItems,
+                                    bottomPagerState = bottomPagerState,
+                                    bottomLocked = GarmentSlot.BOTTOM in uiState.lockedSlots,
+                                    onToggleBottomLock = { onToggleSlotLock(GarmentSlot.BOTTOM) },
+                                    footwearItems = uiState.footwearItems,
+                                    footwearPagerState = footwearPagerState,
+                                    footwearLocked = GarmentSlot.FOOTWEAR in uiState.lockedSlots,
+                                    onToggleFootwearLock = { onToggleSlotLock(GarmentSlot.FOOTWEAR) },
+                                    openLayerOverlay = uiState.openLayerOverlay,
+                                    skinToneTint = skinToneTint,
+                                    nowEpochMs = uiState.nowEpochMs,
+                                    onGarmentTap = { garment -> onOpenGarmentDetail(garment.id) },
+                                    modifier = Modifier
+                                        .widthIn(max = 300.dp)
+                                        .fillMaxWidth(),
+                                )
+                            }
+                        }
+
+                        // Human-readable Stage 1 veto warning banner (keeps active mix visible)
+                        AnimatedVisibility(
+                            visible = uiState.vetoWarning != null,
+                            enter = fadeIn(tween(180)) + expandVertically(),
+                            exit = fadeOut(tween(150)) + shrinkVertically(),
+                        ) {
+                            uiState.vetoWarning?.let { warning ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = lerp(semantic.laundryContainer, MaterialTheme.colorScheme.errorContainer, 0.5f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.38f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("studio_veto_banner"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_block),
+                                            contentDescription = "Veto warning",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = warning,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Concise 1-line "Active: ..." piece bar
+                        val activeSummary = remember(
+                            uiState.selectedLayer,
+                            uiState.selectedTop,
+                            uiState.selectedBottom,
+                            uiState.selectedFootwear,
+                        ) {
+                            val parts = buildList {
+                                uiState.selectedLayer?.let { add(it.name) }
+                                uiState.selectedTop?.let { add(it.name) }
+                                uiState.selectedBottom?.let { add(it.name) }
+                                uiState.selectedFootwear?.let { add(it.name) }
+                            }
+                            if (parts.isEmpty()) "Active: Select pieces" else "Active: ${parts.joinToString(" + ")}"
+                        }
+                        Text(
+                            text = activeSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                                .testTag("studio_active_summary"),
+                        )
+
+                        // Phase 1 4-level tap-rating bar (Pass / Meh / Good / Love)
+                        val activeRating = uiState.activeOutfit?.let { outfit ->
+                            uiState.ratedOutfitsByKey[OutfitActionHelper.outfitKey(outfit)]
+                        }
+                        StudioOutfitRatingBar(
+                            currentRating = activeRating,
+                            enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback,
+                            onRateOutfit = onRateOutfit,
+                        )
+
+                        // Action bar: Randomize Clean + Wore This + compact Never Pair icon button
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = onRandomizeClean,
+                                enabled = !uiState.isSubmittingFeedback,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .defaultMinSize(minHeight = 46.dp)
+                                    .pressableScale(enabled = !uiState.isSubmittingFeedback),
+                            ) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Randomize Clean",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onWoreThis()
+                                },
+                                enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .weight(1.0f)
+                                    .defaultMinSize(minHeight = 46.dp)
+                                    .pressableScale(enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Wore This",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Surface(
+                                onClick = onOpenNeverPair,
+                                enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .pressableScale(
+                                        enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback,
+                                        pressedScale = 0.92f,
+                                    ),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_block),
+                                        contentDescription = "Never Pair",
+                                        tint = if (uiState.activeOutfit == null || uiState.isSubmittingFeedback) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (uiState.showWeatherSheet) {
+        WeatherOverrideSheet(
+            currentWeather = uiState.weather,
+            onApplyWeather = onApplyWeather,
+            onDismiss = onDismissWeatherSheet,
+            cityName = uiState.weatherLocationName,
+            presetCities = uiState.presetCities,
+            citySearchQuery = uiState.citySearchQuery,
+            citySearchResults = uiState.citySearchResults,
+            isRefreshingWeather = uiState.isRefreshingWeather,
+            isSearchingCity = uiState.isSearchingCity,
+            weatherStatusMessage = uiState.weatherStatusMessage,
+            onRefreshLiveWeather = onRefreshLiveWeather,
+            onSelectPresetCity = onSelectPresetCity,
+            onCitySearchQueryChange = onCitySearchQueryChange,
+            onSelectSearchedCity = onSelectSearchedCity,
+        )
+    }
+
+    uiState.neverPairTarget?.let { outfit ->
+        NeverPairDialog(
+            outfit = outfit,
+            onConfirmNeverPair = onConfirmNeverPair,
+            onDismiss = onDismissNeverPair,
+        )
+    }
+}
+
+@Composable
+private fun SyncSlotPagerEffect(
+    slot: GarmentSlot,
+    pagerState: PagerState,
+    vmPageIndex: Int,
+    itemCount: Int,
+    onSlotPageSettled: (GarmentSlot, Int) -> Unit,
+) {
+    val currentVmPage by rememberUpdatedState(vmPageIndex)
+    val currentItemCount by rememberUpdatedState(itemCount)
+    val currentOnSettled by rememberUpdatedState(onSlotPageSettled)
+
+    LaunchedEffect(vmPageIndex, itemCount) {
+        if (itemCount > 0) {
+            val target = vmPageIndex.coerceIn(0, itemCount - 1)
+            if (pagerState.currentPage != target) {
+                pagerState.scrollToPage(target)
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        var initialized = false
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .collect { (settled, inProgress) ->
+                if (!initialized) {
+                    initialized = true
+                    return@collect
+                }
+                if (!inProgress &&
+                    settled != currentVmPage &&
+                    settled in 0 until currentItemCount
+                ) {
+                    currentOnSettled(slot, settled)
+                }
+            }
+    }
+}
+
+@Composable
+private fun StudioMatchScorePill(
+    score: Double,
+    isVetoed: Boolean,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val warningContainer = lerp(semantic.laundryContainer, MaterialTheme.colorScheme.errorContainer, 0.5f)
+    val targetContainer = if (isVetoed) warningContainer else semantic.scorePositiveContainer
+    val targetContent = if (isVetoed) MaterialTheme.colorScheme.onErrorContainer else semantic.scorePositiveContent
+    val targetBorder = if (isVetoed) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+    } else {
+        semantic.scorePositiveContent.copy(alpha = 0.2f)
+    }
+
+    val containerColor by animateColorAsState(
+        targetValue = targetContainer,
+        animationSpec = tween(180),
+        label = "studioScoreBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = targetContent,
+        animationSpec = tween(180),
+        label = "studioScoreFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = targetBorder,
+        animationSpec = tween(180),
+        label = "studioScoreBorder",
+    )
+    val rounded = score.roundToInt()
+    val a11yLabel = if (isVetoed) "$rounded Match, veto warning active" else "$rounded Match"
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .testTag("studio_match_pill")
+            .semantics { contentDescription = a11yLabel },
+    ) {
+        Text(
+            text = "$rounded Match",
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun StudioOutfitRatingBar(
+    currentRating: OutfitRatingLevel?,
+    enabled: Boolean,
+    onRateOutfit: (OutfitRatingLevel) -> Unit,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutfitRatingLevel.entries.forEach { level ->
+                    val isSelected = level == currentRating
+                    val (activeContainer, activeContent, activeBorder) = when (level) {
+                        OutfitRatingLevel.PASS -> Triple(
+                            MaterialTheme.colorScheme.errorContainer,
+                            MaterialTheme.colorScheme.onErrorContainer,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                        )
+                        OutfitRatingLevel.MEH -> Triple(
+                            semantic.bronzeSoft,
+                            MaterialTheme.colorScheme.onTertiaryContainer,
+                            semantic.bronzeAccent.copy(alpha = 0.35f),
+                        )
+                        OutfitRatingLevel.GOOD -> Triple(
+                            semantic.scorePositiveContainer,
+                            semantic.scorePositiveContent,
+                            semantic.scorePositiveContent.copy(alpha = 0.28f),
+                        )
+                        OutfitRatingLevel.LOVE -> Triple(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.onPrimary,
+                            MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    val containerColor by animateColorAsState(
+                        targetValue = if (isSelected) activeContainer else Color.Transparent,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "studioRatingBg_${level.name}",
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "studioRatingFg_${level.name}",
+                    )
+                    val borderColor by animateColorAsState(
+                        targetValue = if (isSelected) activeBorder else Color.Transparent,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "studioRatingBorder_${level.name}",
+                    )
+
+                    Surface(
+                        selected = isSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(
+                                if (level == OutfitRatingLevel.LOVE) {
+                                    HapticFeedbackType.LongPress
+                                } else {
+                                    HapticFeedbackType.TextHandleMove
+                                },
+                            )
+                            onRateOutfit(level)
+                        },
+                        enabled = enabled,
+                        shape = CircleShape,
+                        color = containerColor,
+                        contentColor = contentColor,
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 36.dp)
+                            .pressableScale(enabled = enabled, pressedScale = 0.95f),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = level.label,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelLarge
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
+                                color = if (enabled) contentColor else contentColor.copy(alpha = 0.5f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = currentRating != null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = semantic.scorePositiveContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = semantic.scorePositiveContent,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "Saved to personal taste",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.scorePositiveContent,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}

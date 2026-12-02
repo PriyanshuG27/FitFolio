@@ -2,6 +2,11 @@ package com.fitfolio.feature.morningfeed
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -14,8 +19,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.ui.theme.DisplayStageMode
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -520,5 +527,96 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithContentDescription("AI context filter").assertIsSelected()
         composeRule.onNodeWithText("Filter").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Clear AI filter").assertIsDisplayed()
+    }
+
+    @Test
+    fun flatLayMannequinTogglePreservesLookPagerPageAndKeepsTopBarVisible() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        val clickedGarments = mutableListOf<String>()
+        val openedStudioLooks = mutableListOf<OutfitCandidate>()
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            var stageMode by remember { mutableStateOf(DisplayStageMode.FLAT_LAY) }
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = { clickedGarments.add(it) },
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    displayStageMode = stageMode,
+                    onSelectDisplayStageMode = { stageMode = it },
+                    onOpenStudio = { openedStudioLooks.add(it) },
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("LOOK 1 OF", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Top bar controls stay visible and unsqueezed on w411dp alongside the stage mode toggle
+        composeRule.onNodeWithText("21°C • Dry").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Flat-Lay").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText("Mannequin").assertIsDisplayed().assertIsNotSelected()
+
+        // Advance pager to Look 2
+        composeRule.onNodeWithContentDescription("Next look").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("LOOK 2 OF", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val look2 = vm.uiState.value.outfits[1]
+
+        // Toggle to Mannequin -> Look 2 stays Look 2 and cutouts remain interactive
+        composeRule.onNodeWithText("Mannequin").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mannequin").assertIsSelected()
+        composeRule.onNodeWithText("Flat-Lay").assertIsNotSelected()
+        composeRule.onNodeWithText("LOOK 2 OF", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription(look2.bottom.name)
+            .firstDisplayed()
+            .performClick()
+        assertEquals(listOf(look2.bottom.id), clickedGarments)
+
+        // Studio pill on Look 2 triggers callback with Look 2
+        composeRule.onAllNodesWithText("Studio").firstDisplayed().performClick()
+        assertEquals(listOf(look2), openedStudioLooks)
+
+        // Toggle back to Flat-Lay -> Look 2 is still preserved
+        composeRule.onNodeWithText("Flat-Lay").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Flat-Lay").assertIsSelected()
+        composeRule.onNodeWithText("LOOK 2 OF", substring = true).assertIsDisplayed()
+
+        // Swap 1 dialog also triggers Studio callback with Look 2
+        composeRule.onAllNodesWithText("Swap 1").firstDisplayed().performClick()
+        composeRule.onNodeWithText("Open Mix & Match Studio").assertIsDisplayed().performClick()
+        assertEquals(listOf(look2, look2), openedStudioLooks)
+    }
+
+    private fun SemanticsNodeInteractionCollection.firstDisplayed(): SemanticsNodeInteraction {
+        val count = fetchSemanticsNodes().size
+        return (0 until count)
+            .map { get(it) }
+            .first { runCatching { it.assertIsDisplayed() }.isSuccess }
     }
 }

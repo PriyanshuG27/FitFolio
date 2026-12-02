@@ -50,7 +50,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,7 +74,9 @@ import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.DisplayStageMode
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioThemePreferences
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.pressableScale
@@ -87,8 +92,11 @@ fun MorningFeedRoute(
     viewModel: MorningFeedViewModel = hiltViewModel(),
     onOpenStoreScanner: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenMannequinStudio: (OutfitCandidate) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val displayStageMode by FitFolioThemePreferences.displayStageMode.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         viewModel.refreshEdgeAiCapability()
@@ -125,6 +133,11 @@ fun MorningFeedRoute(
         onClearWildcardFilter = viewModel::clearWildcardFilter,
         onRateSwap = viewModel::rateSwap,
         onRateOutfit = viewModel::onRateOutfit,
+        displayStageMode = displayStageMode,
+        onSelectDisplayStageMode = { mode ->
+            FitFolioThemePreferences.setDisplayStageMode(context, mode)
+        },
+        onOpenStudio = onOpenMannequinStudio,
     )
 }
 
@@ -160,6 +173,9 @@ fun MorningFeedScreen(
     onClearWildcardFilter: (() -> Unit)? = null,
     onRateSwap: ((OutfitCandidate, Boolean) -> Unit)? = null,
     onRateOutfit: ((OutfitCandidate, OutfitRatingLevel) -> Unit)? = null,
+    displayStageMode: DisplayStageMode = DisplayStageMode.FLAT_LAY,
+    onSelectDisplayStageMode: ((DisplayStageMode) -> Unit)? = null,
+    onOpenStudio: ((OutfitCandidate) -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val showWildcardToggle = uiState.edgeAiAvailable &&
@@ -355,6 +371,9 @@ fun MorningFeedScreen(
                     LookbookFeedContent(
                         uiState = uiState,
                         pagerState = pagerState,
+                        displayStageMode = displayStageMode,
+                        onSelectDisplayStageMode = onSelectDisplayStageMode,
+                        onOpenStudio = onOpenStudio,
                         onWoreThis = onWoreThis,
                         onOpenSwapSheet = onOpenSwapSheet,
                         onOpenNeverPair = onOpenNeverPair,
@@ -412,6 +431,9 @@ fun MorningFeedScreen(
 private fun LookbookFeedContent(
     uiState: MorningFeedUiState,
     pagerState: PagerState,
+    displayStageMode: DisplayStageMode,
+    onSelectDisplayStageMode: ((DisplayStageMode) -> Unit)?,
+    onOpenStudio: ((OutfitCandidate) -> Unit)?,
     onWoreThis: (OutfitCandidate) -> Unit,
     onOpenSwapSheet: (OutfitCandidate, GarmentSlot) -> Unit,
     onOpenNeverPair: (OutfitCandidate) -> Unit,
@@ -430,43 +452,61 @@ private fun LookbookFeedContent(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        // Editorial Lookbook Carousel Controls Row
-        if (outfits.size > 1) {
-            item(key = "lookbook_header") {
-                Row(
+        // Editorial Lookbook Carousel Controls Row (Stage toggle + look pagination)
+        item(key = "lookbook_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (outfits.size > 1) {
+                        "LOOK ${pagerState.currentPage + 1} OF ${outfits.size}"
+                    } else {
+                        "CURATED LOOK"
+                    },
+                    style = FitFolioEditorialText.eyebrow,
+                    color = semantic.bronzeAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .weight(1f, fill = false)
+                        .padding(end = 6.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "LOOK ${pagerState.currentPage + 1} OF ${outfits.size}",
-                        style = FitFolioEditorialText.eyebrow,
-                        color = semantic.bronzeAccent,
+                    DisplayStageModeSegmentedToggle(
+                        selectedMode = displayStageMode,
+                        onSelectMode = { mode -> onSelectDisplayStageMode?.invoke(mode) },
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PagerStepButton(
-                            enabled = pagerState.currentPage > 0,
-                            onClick = {
-                                scope.launch {
-                                    pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                                }
-                            },
-                            isNext = false,
-                        )
-                        PagerStepButton(
-                            enabled = pagerState.currentPage < outfits.lastIndex,
-                            onClick = {
-                                scope.launch {
-                                    pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
-                                }
-                            },
-                            isNext = true,
-                        )
+                    if (outfits.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PagerStepButton(
+                                enabled = pagerState.currentPage > 0,
+                                onClick = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                                    }
+                                },
+                                isNext = false,
+                            )
+                            PagerStepButton(
+                                enabled = pagerState.currentPage < outfits.lastIndex,
+                                onClick = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
+                                    }
+                                },
+                                isNext = true,
+                            )
+                        }
                     }
                 }
             }
@@ -509,6 +549,8 @@ private fun LookbookFeedContent(
                         onRateSwap = onRateSwap?.let { rate -> { better -> rate(outfit, better) } },
                         currentRating = uiState.ratedOutfitsByKey[key],
                         onRateOutfit = onRateOutfit?.let { rate -> { level -> rate(outfit, level) } },
+                        displayStageMode = displayStageMode,
+                        onOpenStudio = onOpenStudio?.let { open -> { open(outfit) } },
                         modifier = Modifier.graphicsLayer {
                             val scale = 1f - (pageOffset * 0.04f)
                             scaleX = scale
@@ -553,6 +595,71 @@ private fun LookbookFeedContent(
                                 .width(dotWidth)
                                 .height(6.dp),
                         ) {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplayStageModeSegmentedToggle(
+    selectedMode: DisplayStageMode,
+    onSelectMode: (DisplayStageMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("display_stage_mode_toggle"),
+    ) {
+        Row(
+            modifier = Modifier.padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DisplayStageMode.entries.forEach { mode ->
+                val isSelected = mode == selectedMode
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(160),
+                    label = "stageToggleBg_${mode.name}",
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(160),
+                    label = "stageToggleFg_${mode.name}",
+                )
+                Surface(
+                    selected = isSelected,
+                    onClick = { onSelectMode(mode) },
+                    shape = CircleShape,
+                    color = bgColor,
+                    contentColor = fgColor,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 30.dp)
+                        .pressableScale(pressedScale = 0.95f)
+                        .testTag("display_stage_mode_${mode.name}"),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fgColor,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
