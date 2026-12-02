@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -71,6 +73,7 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.DisplayStageMode
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.LookArchetypeNamer
@@ -103,6 +106,8 @@ fun OutfitCandidateCard(
     onRateSwap: ((preferSwapped: Boolean) -> Unit)? = null,
     currentRating: OutfitRatingLevel? = null,
     onRateOutfit: ((OutfitRatingLevel) -> Unit)? = null,
+    displayStageMode: DisplayStageMode = DisplayStageMode.FLAT_LAY,
+    onOpenStudio: (() -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
@@ -181,7 +186,7 @@ fun OutfitCandidateCard(
                 )
             }
 
-            // 2. Warm Oat Lookbook Studio Stage (Flat-lay composition + Serif title)
+            // 2. Warm Oat Lookbook Studio Stage (Flat-lay or Mannequin composition + Serif title)
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = semantic.cutoutStage,
@@ -195,10 +200,53 @@ fun OutfitCandidateCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    EditorialFlatLayCollage(
-                        outfit = outfit,
-                        onGarmentClick = onGarmentClick,
-                    )
+                    if (onOpenStudio != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                onClick = onOpenStudio,
+                                enabled = !isFeedbackBusy,
+                                shape = CircleShape,
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.95f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_fitfolio_layers),
+                                        contentDescription = null,
+                                        tint = semantic.bronzeAccent,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = "Studio",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    when (displayStageMode) {
+                        DisplayStageMode.FLAT_LAY -> EditorialFlatLayCollage(
+                            outfit = outfit,
+                            onGarmentClick = onGarmentClick,
+                        )
+                        DisplayStageMode.MANNEQUIN -> MannequinStage(
+                            outfit = outfit,
+                            onGarmentClick = onGarmentClick,
+                            modifier = Modifier.height(270.dp),
+                        )
+                    }
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -660,7 +708,10 @@ fun OutfitCandidateCard(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         text = "Pick which slot to replace from your closet:",
                         style = MaterialTheme.typography.bodyMedium,
@@ -682,6 +733,32 @@ fun OutfitCandidateCard(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("${slot.displayName()}: $label", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (onOpenStudio != null) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 2.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        Button(
+                            onClick = {
+                                showSlotPicker = false
+                                onOpenStudio()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_fitfolio_layers),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Open Mix & Match Studio",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

@@ -57,6 +57,7 @@ fun CutoutImage(
     cornerRadius: Dp = 18.dp,
     contentScale: ContentScale = ContentScale.Fit,
     showFrame: Boolean = true,
+    alignment: Alignment = Alignment.Center,
 ) {
     val context = LocalContext.current
     val cutoutsDir = rememberCutoutsDirCompat()
@@ -85,7 +86,7 @@ fun CutoutImage(
 
     Box(
         modifier = containerModifier,
-        contentAlignment = Alignment.Center,
+        contentAlignment = alignment,
     ) {
         if (safeFile != null) {
             val request = remember(context, safeFile) {
@@ -98,6 +99,7 @@ fun CutoutImage(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                alignment = alignment,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(if (showFrame) 8.dp else 4.dp),

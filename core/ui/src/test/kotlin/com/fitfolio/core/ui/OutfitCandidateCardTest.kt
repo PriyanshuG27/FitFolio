@@ -27,6 +27,7 @@ import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapPreference
 import com.fitfolio.core.ui.components.SwappedLookPin
+import com.fitfolio.core.ui.theme.DisplayStageMode
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -278,6 +279,74 @@ class OutfitCandidateCardTest {
             .assertIsDisplayed()
             .performClick()
         assertEquals(1, neverPairClicks)
+    }
+
+    @Test
+    fun mannequinModeRendersClickableCutoutsAndStudioTriggers() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+        val clickedIds = mutableListOf<String>()
+        var openStudioCalls = 0
+        var mode by mutableStateOf(DisplayStageMode.FLAT_LAY)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                    onGarmentClick = { clickedIds.add(it.id) },
+                    displayStageMode = mode,
+                    onOpenStudio = { openStudioCalls++ },
+                )
+            }
+        }
+
+        // Studio pill visible in FLAT_LAY mode and invokes callback
+        composeRule.onNodeWithText("Studio").assertIsDisplayed().performClick()
+        assertEquals(1, openStudioCalls)
+
+        // Switch to MANNEQUIN mode -> garment cutouts stay clickable
+        composeRule.runOnIdle {
+            mode = DisplayStageMode.MANNEQUIN
+        }
+        composeRule.onNodeWithContentDescription("Navy Oxford").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Beige Trousers").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Neon Runner").assertIsDisplayed().performClick()
+        assertEquals(listOf("t1", "b1", "f1"), clickedIds)
+
+        // Studio pill also works in MANNEQUIN mode
+        composeRule.onNodeWithText("Studio").assertIsDisplayed().performClick()
+        assertEquals(2, openStudioCalls)
+
+        // Swap 1 slot picker includes "Open Mix & Match Studio"
+        composeRule.onNodeWithText("Swap 1").performClick()
+        composeRule.onNodeWithText("Open Mix & Match Studio").assertIsDisplayed().performClick()
+        assertEquals(3, openStudioCalls)
+        composeRule.onNodeWithText("Swap One Piece").assertDoesNotExist()
+    }
+
+    @Test
+    fun studioTriggersHiddenWhenOnOpenStudioIsNull() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                    displayStageMode = DisplayStageMode.MANNEQUIN,
+                    onOpenStudio = null,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Studio").assertDoesNotExist()
+        composeRule.onNodeWithText("Swap 1").performClick()
+        composeRule.onNodeWithText("Swap One Piece").assertIsDisplayed()
+        composeRule.onNodeWithText("Open Mix & Match Studio").assertDoesNotExist()
     }
 
     private fun sampleOutfit(
