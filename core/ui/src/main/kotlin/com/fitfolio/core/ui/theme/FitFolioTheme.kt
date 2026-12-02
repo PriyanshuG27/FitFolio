@@ -40,25 +40,55 @@ enum class FitFolioThemeMode(val storageKey: String, val label: String) {
 }
 
 /**
+ * Lookbook card stage rendering mode persisted alongside theme mode.
+ */
+enum class DisplayStageMode(val storageKey: String, val label: String) {
+    FLAT_LAY("flat_lay", "Flat-Lay"),
+    MANNEQUIN("mannequin", "Mannequin"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): DisplayStageMode =
+            entries.firstOrNull { it.storageKey == raw } ?: FLAT_LAY
+    }
+}
+
+/**
  * Lightweight persisted theme preference store for FitFolio's root activity and Settings UI.
  */
 object FitFolioThemePreferences {
     private const val PREFS_NAME = "fitfolio_ui_prefs"
     private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_DISPLAY_STAGE_MODE = "display_stage_mode"
 
     private val _themeMode = MutableStateFlow(FitFolioThemeMode.EDITORIAL_LIGHT)
     val themeMode: StateFlow<FitFolioThemeMode> = _themeMode.asStateFlow()
 
+    private val _displayStageMode = MutableStateFlow(DisplayStageMode.FLAT_LAY)
+    val displayStageMode: StateFlow<DisplayStageMode> = _displayStageMode.asStateFlow()
+
     fun init(context: Context) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _themeMode.value = FitFolioThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, null))
+        _displayStageMode.value = DisplayStageMode.fromKey(prefs.getString(KEY_DISPLAY_STAGE_MODE, null))
     }
 
     fun setThemeMode(context: Context, mode: FitFolioThemeMode) {
         _themeMode.value = mode
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_THEME_MODE, mode.storageKey)
+            .apply()
+    }
+
+    fun setDisplayStageMode(context: Context, mode: DisplayStageMode) {
+        _displayStageMode.value = mode
+        (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DISPLAY_STAGE_MODE, mode.storageKey)
             .apply()
     }
 }
