@@ -3,14 +3,17 @@ package com.fitfolio.feature.wardrobe
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.model.CategoryDefaults
@@ -40,6 +43,8 @@ import com.fitfolio.feature.wardrobe.lock.LockItemBuilderScreen
 import com.fitfolio.feature.wardrobe.lock.LockItemBuilderViewModel
 import com.fitfolio.feature.wardrobe.settings.SettingsScreen
 import com.fitfolio.feature.wardrobe.settings.SettingsUiState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -161,8 +166,98 @@ class Wardrobe1DScreensTest {
             composeRule.onAllNodesWithText("Lock & Build").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Lock & Build").assertIsDisplayed()
+        composeRule.onNodeWithText("Adjust Mannequin Fit").assertIsDisplayed()
         composeRule.onNodeWithText("Clean Now").assertIsDisplayed()
         composeRule.onNodeWithText("Save Changes").assertIsDisplayed()
+    }
+
+    @Test
+    fun detailScreenAdjustMannequinFitModalRendersControlsAndSaves() {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = GarmentDetailViewModel(repository = repo, clockMs = { 1_000_000L })
+        vm.loadGarment("t_blk")
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                GarmentDetailScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onBuildOutfitWithThis = {},
+                    onCleanNow = vm::markCleanNow,
+                    onUpdateName = vm::updateName,
+                    onUpdateStockCount = vm::updateStockCount,
+                    onUpdatePrimaryColor = vm::updatePrimaryColor,
+                    onUpdateSecondaryColor = vm::updateSecondaryColor,
+                    onUpdateFit = vm::updateFit,
+                    onUpdatePattern = vm::updatePattern,
+                    onUpdateWarmth = vm::updateWarmth,
+                    onUpdateFormality = vm::updateFormality,
+                    onToggleOccasion = vm::toggleOccasion,
+                    onToggleVersatileBridge = vm::toggleVersatileBridge,
+                    onToggleRainSensitive = vm::toggleRainSensitive,
+                    onSaveChanges = vm::saveChanges,
+                    onRequestDelete = vm::requestDeleteConfirmation,
+                    onDismissDelete = vm::dismissDeleteConfirmation,
+                    onConfirmDelete = { vm.confirmDelete {} },
+                    onDismissStatus = vm::dismissStatusMessage,
+                    onOpenMannequinFitModal = vm::openMannequinFitModal,
+                    onDismissMannequinFitModal = vm::dismissMannequinFitModal,
+                    onSaveMannequinFit = vm::saveMannequinFit,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Adjust Mannequin Fit").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Adjust Mannequin Fit").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Save Fit").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("MANNEQUIN CALIBRATION").assertIsDisplayed()
+        composeRule.onNodeWithTag("mannequin_fit_preview_canvas").assertIsDisplayed()
+        composeRule.onNodeWithText("Horizontal Nudge").assertIsDisplayed()
+        composeRule.onNodeWithText("Vertical Nudge").assertIsDisplayed()
+        composeRule.onNodeWithText("Scale").assertIsDisplayed()
+        composeRule.onNodeWithText("Reset Fit").assertIsDisplayed()
+        composeRule.onNodeWithText("Save Fit").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("mannequin_slider_x")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
+        composeRule.onNodeWithTag("mannequin_slider_y")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.15f) }
+        composeRule.onNodeWithTag("mannequin_slider_scale")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1.20f) }
+
+        composeRule.onNodeWithText("+0.25").assertIsDisplayed()
+        composeRule.onNodeWithText("-0.15").assertIsDisplayed()
+        composeRule.onNodeWithText("1.20x").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Reset Fit").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("1.00x").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(2, composeRule.onAllNodesWithText("0.00").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("mannequin_slider_x")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.30f) }
+        composeRule.onNodeWithTag("mannequin_slider_y")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.20f) }
+        composeRule.onNodeWithTag("mannequin_slider_scale")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1.15f) }
+
+        composeRule.onNodeWithText("Save Fit").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.upsertedGarments.isNotEmpty() && !vm.uiState.value.showMannequinFitModal
+        }
+
+        val saved = repo.upsertedGarments.last().mannequinOffset
+        assertEquals(0.30f, saved.offsetX, 1e-4f)
+        assertEquals(-0.20f, saved.offsetY, 1e-4f)
+        assertEquals(1.15f, saved.scale, 1e-4f)
+        assertFalse(vm.uiState.value.showMannequinFitModal)
     }
 
     @Test
@@ -215,6 +310,50 @@ class Wardrobe1DScreensTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Wore This").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText("Open in Mannequin Studio").assertDoesNotExist()
+    }
+
+    @Test
+    fun lockScreenOpenInMannequinStudioRendersAndInvokesCallback() {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = LockItemBuilderViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+        )
+        vm.loadLockedGarment("t_blk")
+        var studioClicks = 0
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                LockItemBuilderScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onToggleIgnoreCooldown = vm::toggleIgnoreLockedCooldown,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onOpenMannequinStudio = { studioClicks += 1 },
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Open in Mannequin Studio").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Open in Mannequin Studio").assertIsDisplayed().performClick()
+        assertEquals(1, studioClicks)
     }
 
     @Test

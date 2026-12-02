@@ -14,6 +14,7 @@ import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.NeuralOutfitPrediction
 import com.fitfolio.core.model.NeuralOutfitTuple
@@ -159,6 +160,71 @@ class Wardrobe1DViewModelsTest {
         assertTrue(deleted)
         assertEquals(listOf("t_laundry"), repo.deletedIds)
         assertNull(repo.getGarmentById("t_laundry", 1_000_000L))
+    }
+
+    @Test
+    fun detailMannequinOffsetClampResetAndPersist() = runTest {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = GarmentDetailViewModel(repository = repo, clockMs = { 1_000_000L })
+
+        vm.loadGarment("t_blk")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showMannequinFitModal)
+        assertEquals(MannequinAnchorOffset.IDENTITY, vm.uiState.value.garment!!.mannequinOffset)
+
+        vm.openMannequinFitModal()
+        assertTrue(vm.uiState.value.showMannequinFitModal)
+        vm.dismissMannequinFitModal()
+        assertFalse(vm.uiState.value.showMannequinFitModal)
+
+        vm.openMannequinFitModal()
+        vm.updateMannequinOffset(offsetX = 1.4f, offsetY = -2.5f, scale = 0.2f)
+        assertEquals(
+            MannequinAnchorOffset(
+                offsetX = MannequinAnchorOffset.MAX_OFFSET,
+                offsetY = MannequinAnchorOffset.MIN_OFFSET,
+                scale = MannequinAnchorOffset.MIN_SCALE,
+            ),
+            vm.uiState.value.garment!!.mannequinOffset,
+        )
+        assertTrue(repo.upsertedGarments.isEmpty())
+
+        vm.updateMannequinOffset(offsetX = Float.NaN, offsetY = Float.POSITIVE_INFINITY, scale = 9.0f)
+        assertEquals(
+            MannequinAnchorOffset(
+                offsetX = 0f,
+                offsetY = 0f,
+                scale = MannequinAnchorOffset.MAX_SCALE,
+            ),
+            vm.uiState.value.garment!!.mannequinOffset,
+        )
+
+        vm.resetMannequinOffset()
+        assertEquals(MannequinAnchorOffset.IDENTITY, vm.uiState.value.garment!!.mannequinOffset)
+
+        vm.saveMannequinFit(offsetX = 0.85f, offsetY = -0.22f, scale = 1.75f)
+        advanceUntilIdle()
+
+        assertEquals(1, repo.upsertedGarments.size)
+        val expectedPersisted = MannequinAnchorOffset(
+            offsetX = MannequinAnchorOffset.MAX_OFFSET,
+            offsetY = -0.22f,
+            scale = MannequinAnchorOffset.MAX_SCALE,
+        )
+        val persisted = repo.getGarmentById("t_blk", 1_000_000L)!!
+        assertEquals(expectedPersisted, persisted.mannequinOffset)
+        assertEquals(expectedPersisted, vm.uiState.value.garment!!.mannequinOffset)
+        assertFalse(vm.uiState.value.showMannequinFitModal)
+        assertEquals("Mannequin fit saved.", vm.uiState.value.statusMessage)
+
+        vm.openMannequinFitModal()
+        vm.saveMannequinFit(offsetX = 0f, offsetY = 0f, scale = 1f)
+        advanceUntilIdle()
+        assertEquals(2, repo.upsertedGarments.size)
+        assertEquals(
+            MannequinAnchorOffset.IDENTITY,
+            repo.getGarmentById("t_blk", 1_000_000L)!!.mannequinOffset,
+        )
     }
 
     @Test

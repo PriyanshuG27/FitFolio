@@ -7,15 +7,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -24,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -50,6 +56,7 @@ import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
+import com.fitfolio.core.ui.theme.pressableScale
 import java.util.Locale
 
 @Composable
@@ -59,6 +66,7 @@ fun LockItemBuilderRoute(
     onOpenGarmentDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: LockItemBuilderViewModel = hiltViewModel(),
+    onOpenMannequinStudio: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -89,6 +97,9 @@ fun LockItemBuilderRoute(
         onCitySearchQueryChange = viewModel::updateCitySearchQuery,
         onSelectSearchedCity = viewModel::selectSearchedCity,
         onRateSwap = viewModel::rateSwap,
+        onOpenMannequinStudio = {
+            onOpenMannequinStudio(uiState.lockedGarment?.id ?: garmentId)
+        },
     )
 }
 
@@ -116,6 +127,7 @@ fun LockItemBuilderScreen(
     onCitySearchQueryChange: ((String) -> Unit)? = null,
     onSelectSearchedCity: ((Int) -> Unit)? = null,
     onRateSwap: ((OutfitCandidate, Boolean) -> Unit)? = null,
+    onOpenMannequinStudio: (() -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
 
@@ -224,6 +236,31 @@ fun LockItemBuilderScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                        }
+                        if (onOpenMannequinStudio != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            FilledTonalButton(
+                                onClick = onOpenMannequinStudio,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .pressableScale(),
+                            ) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Open in Mannequin Studio",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }

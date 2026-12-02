@@ -8,12 +8,14 @@ import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.feature.wardrobe.add.MAX_GARMENT_NAME_LENGTH
 import com.fitfolio.feature.wardrobe.add.sanitizeGarmentNameInput
 import com.fitfolio.feature.wardrobe.grid.WardrobeGridViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,7 @@ data class GarmentDetailUiState(
     val daysRemainingInLaundry: Int = 0,
     val isSaving: Boolean = false,
     val showDeleteConfirmation: Boolean = false,
+    val showMannequinFitModal: Boolean = false,
     val statusMessage: String? = null,
 )
 
@@ -52,7 +55,14 @@ class GarmentDetailViewModel internal constructor(
     fun loadGarment(garmentId: String) {
         if (activeGarmentId == garmentId && _uiState.value.garment != null) return
         activeGarmentId = garmentId
-        _uiState.update { it.copy(isLoading = true, notFound = false, statusMessage = null) }
+        _uiState.update {
+            it.copy(
+                isLoading = true,
+                notFound = false,
+                showMannequinFitModal = false,
+                statusMessage = null,
+            )
+        }
         viewModelScope.launch {
             refreshLoadedGarment(garmentId)
         }
@@ -139,29 +149,87 @@ class GarmentDetailViewModel internal constructor(
         }
     }
 
+    fun openMannequinFitModal() {
+        _uiState.update { it.copy(showMannequinFitModal = true) }
+    }
+
+    fun dismissMannequinFitModal() {
+        _uiState.update { it.copy(showMannequinFitModal = false) }
+    }
+
+    fun updateMannequinOffset(offsetX: Float, offsetY: Float, scale: Float) {
+        val coerced = MannequinAnchorOffset.coerce(
+            offsetX = offsetX,
+            offsetY = offsetY,
+            scale = scale,
+        )
+        updateGarment { it.copy(mannequinOffset = coerced) }
+    }
+
+    fun resetMannequinOffset() {
+        updateGarment { it.copy(mannequinOffset = MannequinAnchorOffset.IDENTITY) }
+    }
+
+    fun saveMannequinFit(offsetX: Float, offsetY: Float, scale: Float) {
+        val garment = _uiState.value.garment ?: return
+        if (_uiState.value.isSaving) return
+        val coerced = MannequinAnchorOffset.coerce(
+            offsetX = offsetX,
+            offsetY = offsetY,
+            scale = scale,
+        )
+        val sanitized = sanitizeForPersistence(garment.copy(mannequinOffset = coerced))
+        _uiState.update {
+            it.copy(
+                garment = sanitized,
+                isSaving = true,
+                showMannequinFitModal = false,
+                statusMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                repository.upsertGarment(sanitized)
+                refreshLoadedGarment(sanitized.id, message = "Mannequin fit saved.")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(isSaving = false, statusMessage = "Unable to save mannequin fit.")
+                }
+            }
+        }
+    }
+
     fun saveChanges() {
         val garment = _uiState.value.garment ?: return
         if (_uiState.value.isSaving) return
-        val safeName = sanitizeGarmentNameInput(garment.name)
-            .trim()
-            .ifBlank { garment.subCategory }
-            .take(MAX_GARMENT_NAME_LENGTH)
-        val sanitized = garment.copy(
-            name = safeName,
-            stockCount = garment.stockCount.coerceIn(1, IngestionResult.MAX_STOCK_COUNT),
-            formality = garment.formality.coerceIn(1, 5),
-        )
+        val sanitized = sanitizeForPersistence(garment)
         _uiState.update { it.copy(isSaving = true, statusMessage = null) }
         viewModelScope.launch {
             try {
                 repository.upsertGarment(sanitized)
                 refreshLoadedGarment(sanitized.id, message = "Changes saved.")
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
                 _uiState.update {
                     it.copy(isSaving = false, statusMessage = "Unable to save garment changes.")
                 }
             }
         }
+    }
+
+    private fun sanitizeForPersistence(garment: Garment): Garment {
+        val safeName = sanitizeGarmentNameInput(garment.name)
+            .trim()
+            .ifBlank { garment.subCategory }
+            .take(MAX_GARMENT_NAME_LENGTH)
+        return garment.copy(
+            name = safeName,
+            stockCount = garment.stockCount.coerceIn(1, IngestionResult.MAX_STOCK_COUNT),
+            formality = garment.formality.coerceIn(1, 5),
+        )
     }
 
     fun requestDeleteConfirmation() {

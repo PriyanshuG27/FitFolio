@@ -48,6 +48,7 @@ internal class FakeWardrobe1DRepository(
     val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
 
     val deletedIds = mutableListOf<String>()
+    val upsertedGarments = mutableListOf<Garment>()
     var didLaundryCalls = 0
     val cleanNowIds = mutableListOf<String>()
 
@@ -65,6 +66,7 @@ internal class FakeWardrobe1DRepository(
         garmentsFlow.value.firstOrNull { it.id == id }
 
     override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {
+        upsertedGarments.add(garment)
         garmentsFlow.value = garmentsFlow.value.filterNot { it.id == garment.id } + garment
     }
 
