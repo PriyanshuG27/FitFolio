@@ -296,7 +296,9 @@ class WardrobeGridViewModel internal constructor(
     fun confirmDraft(draftId: String) {
         if (filterState.value.isProcessingDraftAction) return
         val drafts = uiState.value.draftGarments
-        val target = drafts.firstOrNull { it.id == draftId } ?: return
+        val target = filterState.value.draftEditsById[draftId]?.garment
+            ?: drafts.firstOrNull { it.id == draftId }
+            ?: return
         val nextFocusId = nextFocusedIdAfterRemoval(drafts, draftId)
         val sanitized = sanitizeConfirmedDraft(target)
 
@@ -333,7 +335,9 @@ class WardrobeGridViewModel internal constructor(
         if (drafts.isEmpty()) return
 
         val editsSnapshot = filterState.value.draftEditsById
-        val editedDrafts = drafts.filter { it.id in editsSnapshot }.map { sanitizeConfirmedDraft(it) }
+        val editedDrafts = drafts
+            .filter { it.id in editsSnapshot }
+            .map { sanitizeConfirmedDraft(editsSnapshot.getValue(it.id).garment) }
         val uneditedIds = drafts.filterNot { it.id in editsSnapshot }.map { it.id }
 
         filterState.update { it.copy(isProcessingDraftAction = true, statusMessage = null) }

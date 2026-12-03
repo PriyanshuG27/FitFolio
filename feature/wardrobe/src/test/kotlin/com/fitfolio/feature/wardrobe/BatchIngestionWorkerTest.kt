@@ -378,8 +378,17 @@ class BatchIngestionWorkerTest {
             context = context,
             storagePaths = storagePaths,
             foregroundSegmenter = object : ForegroundSegmenter {
-                override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap =
-                    Bitmap.createBitmap(sourceBitmap.width, sourceBitmap.height, Bitmap.Config.ARGB_8888)
+                override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap {
+                    val out = Bitmap.createBitmap(
+                        sourceBitmap.width,
+                        sourceBitmap.height,
+                        Bitmap.Config.ARGB_8888,
+                    )
+                    val pixels = IntArray(sourceBitmap.width * sourceBitmap.height)
+                    sourceBitmap.getPixels(pixels, 0, sourceBitmap.width, 0, 0, sourceBitmap.width, sourceBitmap.height)
+                    out.setPixels(pixels, 0, sourceBitmap.width, 0, 0, sourceBitmap.width, sourceBitmap.height)
+                    return out
+                }
             },
             cameraTempFileHelper = tempHelper,
         )
