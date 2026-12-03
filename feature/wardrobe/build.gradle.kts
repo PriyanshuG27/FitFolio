@@ -103,6 +103,7 @@ dependencies {
 
     testImplementation(libs.work.testing)
     testImplementation(libs.kotlinx.coroutines.guava)
+    testImplementation(libs.androidx.exifinterface)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core.ktx)
