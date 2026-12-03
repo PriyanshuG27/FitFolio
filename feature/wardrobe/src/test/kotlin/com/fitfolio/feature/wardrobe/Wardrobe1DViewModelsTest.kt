@@ -536,6 +536,7 @@ class Wardrobe1DViewModelsTest {
 
         // Open review deck, edit draft 1 (slot -> ONE_PIECE, category -> Jumpsuit, custom name), confirm individual draft
         vm.openDraftReview()
+        advanceUntilIdle()
         assertTrue(vm.uiState.value.isDraftReviewOpen)
         vm.updateDraftSlot("d1", GarmentSlot.ONE_PIECE)
         val jumpsuitPreset = CategoryDefaults.findBySubCategory("Jumpsuit")!!
@@ -623,6 +624,7 @@ class Wardrobe1DViewModelsTest {
         // Verify swap & wear on ONE_PIECE outfit
         val firstOp = onePieceOutfits.first()
         vm.openSwapSheet(firstOp, GarmentSlot.FOOTWEAR)
+        advanceUntilIdle()
         assertNotNull(vm.uiState.value.activeSwapState)
         vm.dismissSwapSheet()
 

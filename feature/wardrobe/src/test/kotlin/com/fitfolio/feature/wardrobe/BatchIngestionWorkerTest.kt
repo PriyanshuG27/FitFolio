@@ -412,9 +412,10 @@ class BatchIngestionWorkerTest {
         }
 
         val workId = gateway.enqueueBatch(sourceUris)
-        val info = WorkManager.getInstance(context).getWorkInfoById(workId).await()
-        assertNotNull(info)
-        assertEquals(WorkInfo.State.SUCCEEDED, info!!.state)
+        val info = WorkManager.getInstance(context)
+            .getWorkInfoByIdFlow(workId)
+            .first { it != null && it.state.isFinished }!!
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
         val progress = gateway.observeBatchProgress().first { it.status == BatchIngestionStatus.SUCCEEDED }
         assertEquals(BatchIngestionWorker.MAX_BATCH_SIZE, progress.totalCount)
         assertEquals(BatchIngestionWorker.MAX_BATCH_SIZE, progress.completedCount)
