@@ -70,13 +70,17 @@ data class UserColorProfile(
 
 /**
  * Historical user outfit feedback event (`outfit_logs` table).
+ * Supports either `(topId, bottomId)` or `(onePieceId)` exclusively alongside `footwearId`,
+ * optional `layerId`, and optional `accessoryIds`.
  */
 data class OutfitLog(
     val id: String,
-    val topId: String,
-    val bottomId: String,
+    val topId: String? = null,
+    val bottomId: String? = null,
     val footwearId: String,
     val layerId: String? = null,
+    val onePieceId: String? = null,
+    val accessoryIds: List<String> = emptyList(),
     val lane: OccasionLane,
     val tempC: Double? = null,
     val action: OutfitAction,
@@ -87,14 +91,32 @@ data class OutfitLog(
     val loggedAtEpochMs: Long = 0L,
     val ratingValue: Double? = null,
 ) {
+    val isOnePiece: Boolean
+        get() = onePieceId != null
+
     init {
         require(id.isNotBlank()) { "OutfitLog id must not be blank" }
+        require(footwearId.isNotBlank()) { "OutfitLog footwearId must not be blank" }
+        val hasStandard = onePieceId == null && !topId.isNullOrBlank() && !bottomId.isNullOrBlank()
+        val hasOnePiece = !onePieceId.isNullOrBlank() && topId == null && bottomId == null
+        require(hasStandard || hasOnePiece) {
+            "OutfitLog must specify either (topId, bottomId) or (onePieceId) exclusively"
+        }
+        if (layerId != null) {
+            require(layerId.isNotBlank()) { "OutfitLog layerId must not be blank when provided" }
+        }
+        for (accId in accessoryIds) {
+            require(accId.isNotBlank()) { "OutfitLog accessoryIds must not contain blank ids" }
+        }
         if (ratingValue != null) {
             require(ratingValue.isFinite() && ratingValue in -1.0..1.0) {
                 "OutfitLog ratingValue must be finite and in [-1.0, 1.0], got $ratingValue"
             }
         }
     }
+
+    fun garmentIds(): List<String> =
+        listOfNotNull(onePieceId, topId, bottomId, footwearId, layerId) + accessoryIds
 }
 
 /**

@@ -1,29 +1,37 @@
 package com.fitfolio.core.database.mapper
 
+import com.fitfolio.core.database.entity.DailyWeatherCacheEntity
+import com.fitfolio.core.database.entity.FavoriteOutfitEntity
 import com.fitfolio.core.database.entity.GarmentEmbeddingRow
 import com.fitfolio.core.database.entity.GarmentEntity
 import com.fitfolio.core.database.entity.GarmentRow
 import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.OutfitLogEntity
+import com.fitfolio.core.database.entity.PlannedOutfitEntity
+import com.fitfolio.core.database.entity.StoreWishlistEntity
 import com.fitfolio.core.database.entity.TripPackEntity
 import com.fitfolio.core.database.entity.UserColorProfileEntity
 import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.entity.WeatherCacheEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.DailyWeatherForecast
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import kotlinx.serialization.json.Json
 
-private val tripPackJson = Json { ignoreUnknownKeys = false }
+private val dbJson = Json { ignoreUnknownKeys = false }
 
 fun GarmentRow.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garment {
     val validatedPath = CutoutPathValidator.validateRelativeCutoutName(imageCutoutPath, allowEmpty = true)
@@ -58,6 +66,7 @@ fun GarmentRow.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garment 
             scale = mannequinScale,
             rotationDegrees = mannequinRotationDeg,
         ),
+        isDraft = isDraft,
     )
 }
 
@@ -94,6 +103,7 @@ fun GarmentEntity.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garme
             scale = mannequinScale,
             rotationDegrees = mannequinRotationDeg,
         ),
+        isDraft = isDraft,
     )
 }
 
@@ -130,6 +140,7 @@ fun Garment.toEntity(embeddingFp16: ByteArray? = null): GarmentEntity {
         mannequinOffsetY = mannequinOffset.offsetY,
         mannequinScale = mannequinOffset.scale,
         mannequinRotationDeg = mannequinOffset.rotationDegrees,
+        isDraft = isDraft,
     )
 }
 
@@ -163,6 +174,8 @@ fun OutfitLogEntity.toDomain(): OutfitLog =
         bottomId = bottomId,
         footwearId = footwearId,
         layerId = layerId,
+        onePieceId = onePieceId,
+        accessoryIds = decodeStringListJson(accessoryIdsJson),
         lane = lane,
         tempC = tempC,
         action = action,
@@ -181,6 +194,8 @@ fun OutfitLog.toEntity(): OutfitLogEntity =
         bottomId = bottomId,
         footwearId = footwearId,
         layerId = layerId,
+        onePieceId = onePieceId,
+        accessoryIdsJson = encodeStringListJson(accessoryIds),
         lane = lane,
         tempC = tempC,
         action = action,
@@ -231,7 +246,7 @@ fun TripPackEntity.toDomain(): TripPack =
         title = title,
         days = days,
         targetTempC = targetTempC,
-        garmentIds = tripPackJson.decodeFromString<List<String>>(garmentIdsJson),
+        garmentIds = decodeStringListJson(garmentIdsJson),
         createdAtEpochMs = createdAtEpochMs,
     )
 
@@ -241,7 +256,7 @@ fun TripPack.toEntity(): TripPackEntity =
         title = title,
         days = days,
         targetTempC = targetTempC,
-        garmentIdsJson = tripPackJson.encodeToString(garmentIds),
+        garmentIdsJson = encodeStringListJson(garmentIds),
         createdAtEpochMs = createdAtEpochMs,
     )
 
@@ -262,3 +277,135 @@ fun UserTasteModelState.toEntity(
         updateCount = updateCount,
         updatedAtEpochMs = updatedAtEpochMs,
     )
+
+fun PlannedOutfitEntity.toDomain(): PlannedOutfit =
+    PlannedOutfit(
+        dateIso = dateIso,
+        lane = lane,
+        topId = topId,
+        bottomId = bottomId,
+        onePieceId = onePieceId,
+        footwearId = footwearId,
+        layerId = layerId,
+        accessoryIds = decodeStringListJson(accessoryIdsJson),
+        notes = notes,
+        createdAtEpochMs = createdAtEpochMs,
+    )
+
+fun PlannedOutfit.toEntity(): PlannedOutfitEntity =
+    PlannedOutfitEntity(
+        dateIso = dateIso,
+        lane = lane,
+        topId = topId,
+        bottomId = bottomId,
+        onePieceId = onePieceId,
+        footwearId = footwearId,
+        layerId = layerId,
+        accessoryIdsJson = encodeStringListJson(accessoryIds),
+        notes = notes,
+        createdAtEpochMs = createdAtEpochMs,
+    )
+
+fun FavoriteOutfitEntity.toDomain(): FavoriteOutfit =
+    FavoriteOutfit(
+        id = id,
+        title = title,
+        lane = lane,
+        topId = topId,
+        bottomId = bottomId,
+        onePieceId = onePieceId,
+        footwearId = footwearId,
+        layerId = layerId,
+        accessoryIds = decodeStringListJson(accessoryIdsJson),
+        createdAtEpochMs = createdAtEpochMs,
+    )
+
+fun FavoriteOutfit.toEntity(): FavoriteOutfitEntity =
+    FavoriteOutfitEntity(
+        id = id,
+        title = title,
+        lane = lane,
+        topId = topId,
+        bottomId = bottomId,
+        onePieceId = onePieceId,
+        footwearId = footwearId,
+        layerId = layerId,
+        accessoryIdsJson = encodeStringListJson(accessoryIds),
+        createdAtEpochMs = createdAtEpochMs,
+    )
+
+fun StoreWishlistEntity.toDomain(): StoreWishlistItem {
+    val validatedPath = CutoutPathValidator.validateRelativeWishlistPath(cutoutPath, allowEmpty = true)
+    val lanes = decodeStringListJson(occasionsJson)
+        .mapTo(LinkedHashSet()) { OccasionLane.fromWireName(it) }
+    return StoreWishlistItem(
+        id = id,
+        slot = slot,
+        subCategory = subCategory,
+        primaryColor = primaryColor,
+        lightnessTier = lightnessTier,
+        formality = formalityLevel,
+        warmth = warmthTier,
+        fit = fit,
+        fabric = fabric,
+        occasions = lanes,
+        cutoutPath = validatedPath,
+        embeddingFp16 = embeddingFp16,
+        priceNote = priceNote,
+        brandNote = brandNote,
+        addedEpochMs = addedEpochMs,
+        lastVersatilityPct = lastVersatilityPct,
+        lastNewOutfitsCount = lastNewOutfitsCount,
+    )
+}
+
+fun StoreWishlistItem.toEntity(): StoreWishlistEntity {
+    val validatedPath = CutoutPathValidator.validateRelativeWishlistPath(cutoutPath, allowEmpty = true)
+    return StoreWishlistEntity(
+        id = id,
+        slot = slot,
+        subCategory = subCategory,
+        primaryColor = primaryColor,
+        lightnessTier = lightnessTier,
+        formalityLevel = formality,
+        warmthTier = warmth,
+        fit = fit,
+        fabric = fabric,
+        occasionsJson = encodeStringListJson(occasions.map { it.name }),
+        cutoutPath = validatedPath,
+        embeddingFp16 = embeddingFp16,
+        priceNote = priceNote,
+        brandNote = brandNote,
+        addedEpochMs = addedEpochMs,
+        lastVersatilityPct = lastVersatilityPct,
+        lastNewOutfitsCount = lastNewOutfitsCount,
+    )
+}
+
+fun DailyWeatherCacheEntity.toDomain(): DailyWeatherForecast =
+    DailyWeatherForecast(
+        dateIso = dateIso,
+        tempMinC = tempMinC,
+        tempMaxC = tempMaxC,
+        precipProbPct = precipProbPct,
+        weatherCode = weatherCode,
+        conditionSummary = conditionSummary,
+        fetchedEpochMs = fetchedEpochMs,
+    )
+
+fun DailyWeatherForecast.toEntity(): DailyWeatherCacheEntity =
+    DailyWeatherCacheEntity(
+        dateIso = dateIso,
+        tempMinC = tempMinC,
+        tempMaxC = tempMaxC,
+        precipProbPct = precipProbPct,
+        weatherCode = weatherCode,
+        conditionSummary = conditionSummary,
+        fetchedEpochMs = fetchedEpochMs,
+    )
+
+internal fun decodeStringListJson(raw: String): List<String> =
+    if (raw.isBlank()) emptyList() else dbJson.decodeFromString<List<String>>(raw)
+
+internal fun encodeStringListJson(items: List<String>): String =
+    dbJson.encodeToString(items)

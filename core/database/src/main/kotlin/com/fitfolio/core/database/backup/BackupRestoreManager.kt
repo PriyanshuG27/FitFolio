@@ -8,8 +8,16 @@ import com.fitfolio.core.database.FitFolioDatabase
 import com.fitfolio.core.database.FitFolioDatabaseManager
 import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
+import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.GarmentFit
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.MannequinAnchorOffset
+import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.WarmthTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,13 +41,15 @@ import java.util.zip.ZipOutputStream
  * Hardened WAL-safe local ZIP backup & restore manager.
  *
  * Security invariants enforced on every restore:
- * - Stages inside private `cacheDir`, never overwriting live DB/cutouts directly.
+ * - Stages inside private `cacheDir`, never overwriting live DB/cutouts/wishlist directly.
  * - Strict Zip-Slip containment (`canonicalPath` prefix check) + path whitelist
- *   (`manifest.json`, `database/fitfolio.db`, `cutouts/<safe>.webp`), rejecting `\`, `/`, `..`, NUL, and duplicates.
+ *   (`manifest.json`, `database/fitfolio.db`, `cutouts/<safe>.webp`, `wishlist/<safe>.webp`),
+ *   rejecting `\`, `/`, `..`, NUL, and duplicates.
  * - Counts actual streaming decompressed bytes (ignores untrusted `ZipEntry.size`) against zip-bomb limits.
  * - Strict `manifest.json` schema (`<= 1 MB`, `ignoreUnknownKeys = false`) + SHA-256 verification.
  * - Verifies SQLite magic header, `PRAGMA integrity_check`, required tables, `item_pair_graph` key ordering,
- *   and second-order `garments.image_cutout_path` containment before closing Room DB and performing an atomic
+ *   v1..v5 schema columns/invariants, and second-order `garments.image_cutout_path` &
+ *   `store_wishlist.cutout_path` containment before closing Room DB and performing an atomic
  *   rollback-safe swap.
  */
 class BackupRestoreManager(
@@ -76,10 +86,16 @@ class BackupRestoreManager(
                 }
 
                 val dbSha256 = sha256Hex(snapshotDbFile)
-                val cutoutFiles = collectValidCutouts(storagePaths.cutoutsDir)
+                val cutoutFiles = collectValidWebpFiles(storagePaths.cutoutsDir, isWishlist = false)
                 val cutoutChecksums = LinkedHashMap<String, String>(cutoutFiles.size)
                 for (file in cutoutFiles) {
                     cutoutChecksums[file.name] = sha256Hex(file)
+                }
+
+                val wishlistFiles = collectValidWebpFiles(storagePaths.wishlistDir, isWishlist = true)
+                val wishlistChecksums = LinkedHashMap<String, String>(wishlistFiles.size)
+                for (file in wishlistFiles) {
+                    wishlistChecksums[file.name] = sha256Hex(file)
                 }
 
                 val manifest = BackupManifest(
@@ -88,6 +104,7 @@ class BackupRestoreManager(
                     createdAtEpochMs = nowEpochMs,
                     dbSha256 = dbSha256,
                     cutoutChecksums = cutoutChecksums,
+                    wishlistChecksums = wishlistChecksums,
                 )
                 val manifestBytes = strictJson.encodeToString(manifest).toByteArray(Charsets.UTF_8)
                 if (manifestBytes.size > limits.maxManifestBytes) {
@@ -111,6 +128,14 @@ class BackupRestoreManager(
                         zipOut.closeEntry()
                     }
 
+                    for (wishlistFile in wishlistFiles) {
+                        zipOut.putNextEntry(
+                            ZipEntry("$WISHLIST_PREFIX${wishlistFile.name}").apply { time = nowEpochMs },
+                        )
+                        writeFileToStream(wishlistFile, zipOut)
+                        zipOut.closeEntry()
+                    }
+
                     zipOut.finish()
                     zipOut.flush()
                 }
@@ -119,6 +144,7 @@ class BackupRestoreManager(
                     manifest = manifest,
                     cutoutCount = cutoutFiles.size,
                     dbBytes = snapshotDbFile.length(),
+                    wishlistCount = wishlistFiles.size,
                 )
             } finally {
                 snapshotDir.deleteRecursively()
@@ -144,6 +170,7 @@ class BackupRestoreManager(
                 val manifest = parseAndValidateManifest(
                     manifestFile = staged.manifestFile,
                     extractedCutouts = staged.cutoutFiles.keys,
+                    extractedWishlist = staged.wishlistFiles.keys,
                 )
 
                 verifySha256(staged.dbFile, manifest.dbSha256, "database checksum mismatch")
@@ -152,15 +179,21 @@ class BackupRestoreManager(
                         ?: throw BackupValidationException("Unexpected cutout missing from manifest")
                     verifySha256(file, expectedSha, "cutout checksum mismatch")
                 }
+                for ((name, file) in staged.wishlistFiles) {
+                    val expectedSha = manifest.wishlistChecksums[name]
+                        ?: throw BackupValidationException("Unexpected wishlist cutout missing from manifest")
+                    verifySha256(file, expectedSha, "wishlist cutout checksum mismatch")
+                }
 
                 verifySqliteMagicHeader(staged.dbFile)
                 verifyStagedDatabase(staged.dbFile)
 
-                performAtomicSwap(staged.dbFile, staged.cutoutFiles)
+                performAtomicSwap(staged.dbFile, staged.cutoutFiles, staged.wishlistFiles)
 
                 BackupRestoreResult(
                     manifest = manifest,
                     restoredCutouts = staged.cutoutFiles.size,
+                    restoredWishlistCutouts = staged.wishlistFiles.size,
                 )
             } finally {
                 stagingDir.deleteRecursively()
@@ -172,6 +205,7 @@ class BackupRestoreManager(
         val manifestFile: File,
         val dbFile: File,
         val cutoutFiles: Map<String, File>,
+        val wishlistFiles: Map<String, File>,
     )
 
     private fun extractAndGuardArchive(
@@ -183,6 +217,7 @@ class BackupRestoreManager(
         var manifestFile: File? = null
         var dbFile: File? = null
         val cutoutFiles = LinkedHashMap<String, File>()
+        val wishlistFiles = LinkedHashMap<String, File>()
 
         ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
             val buffer = ByteArray(IO_BUFFER_SIZE)
@@ -209,6 +244,13 @@ class BackupRestoreManager(
                         val cutoutName = entryName.removePrefix(CUTOUTS_PREFIX)
                         if (!CutoutPathValidator.SAFE_CUTOUT_FILENAME_REGEX.matches(cutoutName)) {
                             throw BackupSecurityException("Disallowed cutout entry name")
+                        }
+                        limits.maxCutoutBytes
+                    }
+                    entryName.startsWith(WISHLIST_PREFIX) -> {
+                        val wishName = entryName.removePrefix(WISHLIST_PREFIX)
+                        if (!CutoutPathValidator.SAFE_CUTOUT_FILENAME_REGEX.matches(wishName)) {
+                            throw BackupSecurityException("Disallowed wishlist entry name")
                         }
                         limits.maxCutoutBytes
                     }
@@ -248,6 +290,9 @@ class BackupRestoreManager(
                     entryName.startsWith(CUTOUTS_PREFIX) -> {
                         cutoutFiles[entryName.removePrefix(CUTOUTS_PREFIX)] = targetFile
                     }
+                    entryName.startsWith(WISHLIST_PREFIX) -> {
+                        wishlistFiles[entryName.removePrefix(WISHLIST_PREFIX)] = targetFile
+                    }
                 }
             }
         }
@@ -261,6 +306,7 @@ class BackupRestoreManager(
             manifestFile = resolvedManifest,
             dbFile = resolvedDb,
             cutoutFiles = cutoutFiles,
+            wishlistFiles = wishlistFiles,
         )
     }
 
@@ -281,6 +327,7 @@ class BackupRestoreManager(
     private fun parseAndValidateManifest(
         manifestFile: File,
         extractedCutouts: Set<String>,
+        extractedWishlist: Set<String>,
     ): BackupManifest {
         if (manifestFile.length() > limits.maxManifestBytes) {
             throw BackupSecurityException("Manifest exceeds size limit")
@@ -304,21 +351,38 @@ class BackupRestoreManager(
         if (!SHA256_HEX_REGEX.matches(manifest.dbSha256)) {
             throw BackupValidationException("Invalid dbSha256 format in backup manifest")
         }
-        if (manifest.cutoutChecksums.size > limits.maxEntries) {
-            throw BackupValidationException("Too many cutouts listed in backup manifest")
+        validateManifestChecksums(
+            checksums = manifest.cutoutChecksums,
+            extractedNames = extractedCutouts,
+            kindLabel = "cutout",
+        )
+        validateManifestChecksums(
+            checksums = manifest.wishlistChecksums,
+            extractedNames = extractedWishlist,
+            kindLabel = "wishlist",
+        )
+        return manifest
+    }
+
+    private fun validateManifestChecksums(
+        checksums: Map<String, String>,
+        extractedNames: Set<String>,
+        kindLabel: String,
+    ) {
+        if (checksums.size > limits.maxEntries) {
+            throw BackupValidationException("Too many $kindLabel files listed in backup manifest")
         }
-        for ((cutoutName, sha) in manifest.cutoutChecksums) {
-            if (!CutoutPathValidator.SAFE_CUTOUT_FILENAME_REGEX.matches(cutoutName)) {
-                throw BackupSecurityException("Unsafe cutout filename in backup manifest")
+        for ((name, sha) in checksums) {
+            if (!CutoutPathValidator.SAFE_CUTOUT_FILENAME_REGEX.matches(name)) {
+                throw BackupSecurityException("Unsafe $kindLabel filename in backup manifest")
             }
             if (!SHA256_HEX_REGEX.matches(sha)) {
-                throw BackupValidationException("Invalid cutout SHA-256 format in backup manifest")
+                throw BackupValidationException("Invalid $kindLabel SHA-256 format in backup manifest")
             }
         }
-        if (manifest.cutoutChecksums.keys != extractedCutouts) {
-            throw BackupValidationException("Manifest cutout list does not match archive contents")
+        if (checksums.keys != extractedNames) {
+            throw BackupValidationException("Manifest $kindLabel list does not match archive contents")
         }
-        return manifest
     }
 
     private fun verifySqliteMagicHeader(dbFile: File) {
@@ -371,10 +435,10 @@ class BackupRestoreManager(
                     presentTables.add(stmt.getText(0))
                 }
             }
-            val requiredTables = if (userVersion >= 2L) {
-                FitFolioDatabase.REQUIRED_TABLES
-            } else {
-                FitFolioDatabase.V1_REQUIRED_TABLES
+            val requiredTables = when {
+                userVersion >= 5L -> FitFolioDatabase.V5_REQUIRED_TABLES
+                userVersion >= 2L -> FitFolioDatabase.V2_REQUIRED_TABLES
+                else -> FitFolioDatabase.V1_REQUIRED_TABLES
             }
             if (!presentTables.containsAll(requiredTables)) {
                 throw BackupValidationException("Backup database is missing required schema tables")
@@ -427,9 +491,22 @@ class BackupRestoreManager(
             }
 
             validateGarmentMannequinOffsets(connection, userVersion)
-            validateOutfitLogRatings(connection, userVersion)
+            validateGarmentDraftColumn(connection, userVersion)
+            validateOutfitLogRatingsAndV5Columns(connection, userVersion)
             if ("user_taste_model" in presentTables) {
                 validateUserTasteModelTable(connection)
+            }
+            if ("planned_outfits" in presentTables) {
+                validatePlannedOutfitsTable(connection)
+            }
+            if ("favorite_outfits" in presentTables) {
+                validateFavoriteOutfitsTable(connection)
+            }
+            if ("store_wishlist" in presentTables) {
+                validateStoreWishlistTable(connection)
+            }
+            if ("daily_weather_cache" in presentTables) {
+                validateDailyWeatherCacheTable(connection)
             }
         } finally {
             connection.close()
@@ -490,27 +567,284 @@ class BackupRestoreManager(
         }
     }
 
-    private fun validateOutfitLogRatings(connection: SQLiteConnection, userVersion: Long) {
-        val columns = readTableColumns(connection, "outfit_logs")
-        if (userVersion >= 2L && "rating_value" !in columns) {
-            throw BackupValidationException("Backup v$userVersion outfit_logs missing rating_value column")
+    private fun validateGarmentDraftColumn(connection: SQLiteConnection, userVersion: Long) {
+        val columns = readTableColumns(connection, "garments")
+        if (userVersion >= 5L && "is_draft" !in columns) {
+            throw BackupValidationException("Backup v$userVersion garments missing is_draft column")
         }
-        if ("rating_value" !in columns) return
+        if ("is_draft" !in columns) return
 
-        connection.prepare("SELECT rating_value FROM outfit_logs").use { stmt ->
+        connection.prepare("SELECT is_draft FROM garments").use { stmt ->
             while (stmt.step()) {
-                if (stmt.isNull(0)) continue
-                val colType = stmt.getColumnType(0)
-                if (colType != SQLITE_DATA_FLOAT && colType != SQLITE_DATA_INTEGER) {
-                    throw BackupValidationException("Invalid outfit_logs.rating_value column type in backup database")
+                if (stmt.isNull(0) || stmt.getColumnType(0) != SQLITE_DATA_INTEGER) {
+                    throw BackupValidationException("Invalid garments.is_draft value in backup database")
                 }
-                val ratingValue = stmt.getDouble(0)
-                if (!ratingValue.isFinite() || ratingValue !in -1.0..1.0) {
-                    throw BackupValidationException("Invalid outfit_logs.rating_value in backup database: $ratingValue")
+                val flag = stmt.getLong(0)
+                if (flag != 0L && flag != 1L) {
+                    throw BackupValidationException("Invalid garments.is_draft flag in backup database: $flag")
                 }
             }
         }
     }
+
+    private fun validateOutfitLogRatingsAndV5Columns(connection: SQLiteConnection, userVersion: Long) {
+        val columns = readTableColumns(connection, "outfit_logs")
+        if (userVersion >= 2L && "rating_value" !in columns) {
+            throw BackupValidationException("Backup v$userVersion outfit_logs missing rating_value column")
+        }
+        if (userVersion >= 5L && ("one_piece_id" !in columns || "accessory_ids_json" !in columns)) {
+            throw BackupValidationException("Backup v$userVersion outfit_logs missing v5 columns")
+        }
+
+        if ("rating_value" in columns) {
+            connection.prepare("SELECT rating_value FROM outfit_logs").use { stmt ->
+                while (stmt.step()) {
+                    if (stmt.isNull(0)) continue
+                    val colType = stmt.getColumnType(0)
+                    if (colType != SQLITE_DATA_FLOAT && colType != SQLITE_DATA_INTEGER) {
+                        throw BackupValidationException("Invalid outfit_logs.rating_value column type in backup database")
+                    }
+                    val ratingValue = stmt.getDouble(0)
+                    if (!ratingValue.isFinite() || ratingValue !in -1.0..1.0) {
+                        throw BackupValidationException("Invalid outfit_logs.rating_value in backup database: $ratingValue")
+                    }
+                }
+            }
+        }
+
+        if ("one_piece_id" in columns && "accessory_ids_json" in columns) {
+            connection.prepare(
+                "SELECT top_id, bottom_id, one_piece_id, footwear_id, accessory_ids_json FROM outfit_logs",
+            ).use { stmt ->
+                while (stmt.step()) {
+                    val topId = if (stmt.isNull(0)) null else stmt.getText(0)
+                    val bottomId = if (stmt.isNull(1)) null else stmt.getText(1)
+                    val onePieceId = if (stmt.isNull(2)) null else stmt.getText(2)
+                    val footwearId = if (stmt.isNull(3)) null else stmt.getText(3)
+                    val accJson = if (stmt.isNull(4)) null else stmt.getText(4)
+
+                    validateTupleColumns("outfit_logs", topId, bottomId, onePieceId, footwearId, accJson)
+                }
+            }
+        }
+    }
+
+    private fun validatePlannedOutfitsTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "planned_outfits")
+        val required = setOf(
+            "date_iso", "lane", "top_id", "bottom_id", "one_piece_id",
+            "footwear_id", "layer_id", "accessory_ids_json", "notes", "created_at_epoch_ms",
+        )
+        if (!columns.containsAll(required)) {
+            throw BackupValidationException("Backup planned_outfits table is missing required columns")
+        }
+        connection.prepare(
+            "SELECT date_iso, lane, top_id, bottom_id, one_piece_id, footwear_id, accessory_ids_json, created_at_epoch_ms FROM planned_outfits",
+        ).use { stmt ->
+            while (stmt.step()) {
+                if (stmt.isNull(0) || stmt.isNull(1) || stmt.isNull(7)) {
+                    throw BackupValidationException("NULL planned_outfits required column in backup database")
+                }
+                val dateIso = stmt.getText(0)
+                if (!ISO_DATE_REGEX.matches(dateIso)) {
+                    throw BackupValidationException("Invalid planned_outfits.date_iso in backup database: $dateIso")
+                }
+                parseEnumOrThrow<OccasionLane>(stmt.getText(1), "planned_outfits.lane")
+                val topId = if (stmt.isNull(2)) null else stmt.getText(2)
+                val bottomId = if (stmt.isNull(3)) null else stmt.getText(3)
+                val onePieceId = if (stmt.isNull(4)) null else stmt.getText(4)
+                val footwearId = if (stmt.isNull(5)) null else stmt.getText(5)
+                val accJson = if (stmt.isNull(6)) null else stmt.getText(6)
+                validateTupleColumns("planned_outfits", topId, bottomId, onePieceId, footwearId, accJson)
+                if (stmt.getLong(7) < 0L) {
+                    throw BackupValidationException("Negative planned_outfits.created_at_epoch_ms in backup database")
+                }
+            }
+        }
+    }
+
+    private fun validateFavoriteOutfitsTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "favorite_outfits")
+        val required = setOf(
+            "id", "title", "lane", "top_id", "bottom_id", "one_piece_id",
+            "footwear_id", "layer_id", "accessory_ids_json", "created_at_epoch_ms",
+        )
+        if (!columns.containsAll(required)) {
+            throw BackupValidationException("Backup favorite_outfits table is missing required columns")
+        }
+        connection.prepare(
+            "SELECT id, title, lane, top_id, bottom_id, one_piece_id, footwear_id, accessory_ids_json, created_at_epoch_ms FROM favorite_outfits",
+        ).use { stmt ->
+            while (stmt.step()) {
+                if (stmt.isNull(0) || stmt.isNull(1) || stmt.isNull(2) || stmt.isNull(8)) {
+                    throw BackupValidationException("NULL favorite_outfits required column in backup database")
+                }
+                if (stmt.getText(0).isBlank() || stmt.getText(1).isBlank()) {
+                    throw BackupValidationException("Blank favorite_outfits id or title in backup database")
+                }
+                parseEnumOrThrow<OccasionLane>(stmt.getText(2), "favorite_outfits.lane")
+                val topId = if (stmt.isNull(3)) null else stmt.getText(3)
+                val bottomId = if (stmt.isNull(4)) null else stmt.getText(4)
+                val onePieceId = if (stmt.isNull(5)) null else stmt.getText(5)
+                val footwearId = if (stmt.isNull(6)) null else stmt.getText(6)
+                val accJson = if (stmt.isNull(7)) null else stmt.getText(7)
+                validateTupleColumns("favorite_outfits", topId, bottomId, onePieceId, footwearId, accJson)
+                if (stmt.getLong(8) < 0L) {
+                    throw BackupValidationException("Negative favorite_outfits.created_at_epoch_ms in backup database")
+                }
+            }
+        }
+    }
+
+    private fun validateStoreWishlistTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "store_wishlist")
+        val required = setOf(
+            "id", "slot", "sub_category", "primary_color", "lightness_tier", "formality_level",
+            "warmth_tier", "fit", "fabric", "occasions_json", "cutout_path", "embedding_fp16",
+            "price_note", "brand_note", "added_epoch_ms", "last_versatility_pct", "last_new_outfits_count",
+        )
+        if (!columns.containsAll(required)) {
+            throw BackupValidationException("Backup store_wishlist table is missing required columns")
+        }
+        connection.prepare(
+            "SELECT id, slot, sub_category, primary_color, lightness_tier, formality_level, " +
+                "warmth_tier, fit, fabric, occasions_json, cutout_path, embedding_fp16, " +
+                "added_epoch_ms, last_versatility_pct, last_new_outfits_count FROM store_wishlist",
+        ).use { stmt ->
+            while (stmt.step()) {
+                for (colIdx in 0..14) {
+                    if (stmt.isNull(colIdx)) {
+                        throw BackupValidationException("NULL store_wishlist required column at index $colIdx")
+                    }
+                }
+                if (stmt.getText(0).isBlank() || stmt.getText(2).isBlank()) {
+                    throw BackupValidationException("Blank store_wishlist id or sub_category in backup database")
+                }
+                parseEnumOrThrow<GarmentSlot>(stmt.getText(1), "store_wishlist.slot")
+                parseEnumOrThrow<ColorBucket>(stmt.getText(3), "store_wishlist.primary_color")
+                parseEnumOrThrow<LightnessTier>(stmt.getText(4), "store_wishlist.lightness_tier")
+                val formality = stmt.getLong(5)
+                if (formality !in 1L..5L) {
+                    throw BackupValidationException("Invalid store_wishlist.formality_level: $formality")
+                }
+                parseEnumOrThrow<WarmthTier>(stmt.getText(6), "store_wishlist.warmth_tier")
+                parseEnumOrThrow<GarmentFit>(stmt.getText(7), "store_wishlist.fit")
+                parseEnumOrThrow<FabricClass>(stmt.getText(8), "store_wishlist.fabric")
+
+                val occasionsRaw = stmt.getText(9)
+                try {
+                    val lanes = strictJson.decodeFromString<List<String>>(occasionsRaw)
+                    lanes.forEach { OccasionLane.fromWireName(it) }
+                } catch (e: Exception) {
+                    throw BackupValidationException("Invalid store_wishlist.occasions_json in backup database", e)
+                }
+
+                // Second-order path traversal guard on store_wishlist.cutout_path
+                val cutoutPath = stmt.getText(10)
+                val safePath = CutoutPathValidator.validateRelativeWishlistPath(cutoutPath, allowEmpty = true)
+                if (safePath.isNotEmpty()) {
+                    CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, safePath)
+                }
+
+                if (stmt.getColumnType(11) != SQLITE_DATA_BLOB) {
+                    throw BackupValidationException("Invalid store_wishlist.embedding_fp16 column type")
+                }
+                val emb = stmt.getBlob(11)
+                if (emb.isNotEmpty() && emb.size != Float16Codec.EMBEDDING_BYTE_SIZE) {
+                    throw BackupValidationException("Invalid store_wishlist.embedding_fp16 length: ${emb.size}")
+                }
+                if (stmt.getLong(12) < 0L) {
+                    throw BackupValidationException("Negative store_wishlist.added_epoch_ms")
+                }
+                if (stmt.getLong(13) !in 0L..100L) {
+                    throw BackupValidationException("Out-of-range store_wishlist.last_versatility_pct")
+                }
+                if (stmt.getLong(14) < 0L) {
+                    throw BackupValidationException("Negative store_wishlist.last_new_outfits_count")
+                }
+            }
+        }
+    }
+
+    private fun validateDailyWeatherCacheTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "daily_weather_cache")
+        val required = setOf(
+            "date_iso", "temp_min_c", "temp_max_c", "precip_prob_pct",
+            "weather_code", "condition_summary", "fetched_epoch_ms",
+        )
+        if (!columns.containsAll(required)) {
+            throw BackupValidationException("Backup daily_weather_cache table is missing required columns")
+        }
+        connection.prepare(
+            "SELECT date_iso, temp_min_c, temp_max_c, precip_prob_pct, weather_code, condition_summary, fetched_epoch_ms FROM daily_weather_cache",
+        ).use { stmt ->
+            while (stmt.step()) {
+                for (colIdx in 0..6) {
+                    if (stmt.isNull(colIdx)) {
+                        throw BackupValidationException("NULL daily_weather_cache required column at index $colIdx")
+                    }
+                }
+                val dateIso = stmt.getText(0)
+                if (!ISO_DATE_REGEX.matches(dateIso)) {
+                    throw BackupValidationException("Invalid daily_weather_cache.date_iso: $dateIso")
+                }
+                val minC = stmt.getDouble(1)
+                val maxC = stmt.getDouble(2)
+                if (!minC.isFinite() || !maxC.isFinite() || minC !in -60.0..65.0 || maxC !in -60.0..65.0 || maxC < minC) {
+                    throw BackupValidationException("Invalid daily_weather_cache temps ($minC, $maxC)")
+                }
+                val precip = stmt.getLong(3)
+                if (precip !in 0L..100L) {
+                    throw BackupValidationException("Invalid daily_weather_cache.precip_prob_pct: $precip")
+                }
+                val code = stmt.getLong(4)
+                if (code < 0L) {
+                    throw BackupValidationException("Invalid daily_weather_cache.weather_code: $code")
+                }
+                if (stmt.getLong(6) < 0L) {
+                    throw BackupValidationException("Negative daily_weather_cache.fetched_epoch_ms")
+                }
+            }
+        }
+    }
+
+    private fun validateTupleColumns(
+        tableName: String,
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String?,
+        accessoryIdsJson: String?,
+    ) {
+        if (footwearId.isNullOrBlank()) {
+            throw BackupValidationException("Invalid $tableName.footwear_id in backup database")
+        }
+        val hasStandard = onePieceId == null && !topId.isNullOrBlank() && !bottomId.isNullOrBlank()
+        val hasOnePiece = !onePieceId.isNullOrBlank() && topId == null && bottomId == null
+        if (!hasStandard && !hasOnePiece) {
+            throw BackupValidationException("Invalid $tableName XOR slot combination in backup database")
+        }
+        if (accessoryIdsJson == null) {
+            throw BackupValidationException("NULL $tableName.accessory_ids_json in backup database")
+        }
+        try {
+            val accIds = strictJson.decodeFromString<List<String>>(accessoryIdsJson)
+            if (accIds.any { it.isBlank() }) {
+                throw BackupValidationException("Blank accessory id in $tableName.accessory_ids_json")
+            }
+        } catch (e: BackupValidationException) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupValidationException("Invalid $tableName.accessory_ids_json in backup database", e)
+        }
+    }
+
+    private inline fun <reified E : Enum<E>> parseEnumOrThrow(raw: String, field: String): E =
+        try {
+            enumValueOf<E>(raw)
+        } catch (e: IllegalArgumentException) {
+            throw BackupValidationException("Invalid enum value '$raw' for $field in backup database", e)
+        }
 
     private fun validateUserTasteModelTable(connection: SQLiteConnection) {
         val columns = readTableColumns(connection, "user_taste_model")
@@ -569,36 +903,42 @@ class BackupRestoreManager(
     private suspend fun performAtomicSwap(
         stagedDbFile: File,
         stagedCutouts: Map<String, File>,
+        stagedWishlist: Map<String, File>,
     ) {
         databaseManager.withExclusiveDatabaseReset {
             val rollbackDir = File(storagePaths.restoreStagingRoot, "rollback_${UUID.randomUUID()}")
                 .apply { mkdirs() }
             val liveDb = storagePaths.databaseFile
             val liveCutoutsDir = storagePaths.cutoutsDir
+            val liveWishlistDir = storagePaths.wishlistDir
             val rollbackDb = File(rollbackDir, liveDb.name)
             val rollbackCutoutsDir = File(rollbackDir, "cutouts").apply { mkdirs() }
+            val rollbackWishlistDir = File(rollbackDir, "wishlist").apply { mkdirs() }
 
             try {
                 if (liveDb.exists()) {
                     copyFile(liveDb, rollbackDb)
                 }
-                for (existingCutout in collectValidCutouts(liveCutoutsDir)) {
+                for (existingCutout in collectValidWebpFiles(liveCutoutsDir, isWishlist = false)) {
                     copyFile(existingCutout, File(rollbackCutoutsDir, existingCutout.name))
+                }
+                for (existingWish in collectValidWebpFiles(liveWishlistDir, isWishlist = true)) {
+                    copyFile(existingWish, File(rollbackWishlistDir, existingWish.name))
                 }
 
                 deleteWalSiblings(liveDb)
                 copyFile(stagedDbFile, liveDb)
 
-                liveCutoutsDir.mkdirs()
-                for (existingFile in liveCutoutsDir.listFiles().orEmpty()) {
-                    if (existingFile.isFile) {
-                        existingFile.delete()
-                    }
-                }
-                for ((name, stagedFile) in stagedCutouts) {
-                    val dest = CutoutPathValidator.resolveCutoutFile(liveCutoutsDir, name)
-                    copyFile(stagedFile, dest)
-                }
+                replaceDirectoryFiles(
+                    liveDir = liveCutoutsDir,
+                    stagedFiles = stagedCutouts,
+                    resolver = { dir, name -> CutoutPathValidator.resolveCutoutFile(dir, name) },
+                )
+                replaceDirectoryFiles(
+                    liveDir = liveWishlistDir,
+                    stagedFiles = stagedWishlist,
+                    resolver = { dir, name -> CutoutPathValidator.resolveWishlistFile(dir, name) },
+                )
             } catch (swapError: Throwable) {
                 runCatching {
                     deleteWalSiblings(liveDb)
@@ -607,19 +947,53 @@ class BackupRestoreManager(
                     } else {
                         liveDb.delete()
                     }
-                    for (existingFile in liveCutoutsDir.listFiles().orEmpty()) {
-                        if (existingFile.isFile) existingFile.delete()
-                    }
-                    for (prevCutout in rollbackCutoutsDir.listFiles().orEmpty()) {
-                        if (prevCutout.isFile) {
-                            val dest = CutoutPathValidator.resolveCutoutFile(liveCutoutsDir, prevCutout.name)
-                            copyFile(prevCutout, dest)
-                        }
-                    }
+                    restoreDirectoryFiles(
+                        liveDir = liveCutoutsDir,
+                        rollbackDir = rollbackCutoutsDir,
+                        resolver = { dir, name -> CutoutPathValidator.resolveCutoutFile(dir, name) },
+                    )
+                    restoreDirectoryFiles(
+                        liveDir = liveWishlistDir,
+                        rollbackDir = rollbackWishlistDir,
+                        resolver = { dir, name -> CutoutPathValidator.resolveWishlistFile(dir, name) },
+                    )
                 }
                 throw swapError
             } finally {
                 rollbackDir.deleteRecursively()
+            }
+        }
+    }
+
+    private fun replaceDirectoryFiles(
+        liveDir: File,
+        stagedFiles: Map<String, File>,
+        resolver: (File, String) -> File,
+    ) {
+        liveDir.mkdirs()
+        for (existingFile in liveDir.listFiles().orEmpty()) {
+            if (existingFile.isFile) {
+                existingFile.delete()
+            }
+        }
+        for ((name, stagedFile) in stagedFiles) {
+            val dest = resolver(liveDir, name)
+            copyFile(stagedFile, dest)
+        }
+    }
+
+    private fun restoreDirectoryFiles(
+        liveDir: File,
+        rollbackDir: File,
+        resolver: (File, String) -> File,
+    ) {
+        for (existingFile in liveDir.listFiles().orEmpty()) {
+            if (existingFile.isFile) existingFile.delete()
+        }
+        for (prevFile in rollbackDir.listFiles().orEmpty()) {
+            if (prevFile.isFile) {
+                val dest = resolver(liveDir, prevFile.name)
+                copyFile(prevFile, dest)
             }
         }
     }
@@ -632,15 +1006,19 @@ class BackupRestoreManager(
         File(parent, "$name-journal").delete()
     }
 
-    private fun collectValidCutouts(cutoutsDir: File): List<File> {
-        if (!cutoutsDir.exists() || !cutoutsDir.isDirectory) return emptyList()
-        return cutoutsDir.listFiles()
+    private fun collectValidWebpFiles(dir: File, isWishlist: Boolean): List<File> {
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return dir.listFiles()
             .orEmpty()
             .filter { file ->
                 file.isFile &&
                     CutoutPathValidator.SAFE_CUTOUT_FILENAME_REGEX.matches(file.name) &&
                     runCatching {
-                        CutoutPathValidator.resolveCutoutFile(cutoutsDir, file.name)
+                        if (isWishlist) {
+                            CutoutPathValidator.resolveWishlistFile(dir, file.name)
+                        } else {
+                            CutoutPathValidator.resolveCutoutFile(dir, file.name)
+                        }
                     }.isSuccess
             }
             .sortedBy { it.name }
@@ -697,9 +1075,11 @@ class BackupRestoreManager(
         const val MANIFEST_ENTRY = "manifest.json"
         const val DB_ENTRY = "database/fitfolio.db"
         const val CUTOUTS_PREFIX = "cutouts/"
+        const val WISHLIST_PREFIX = "wishlist/"
         private const val IO_BUFFER_SIZE = 8192
         private const val MAX_APP_VERSION_LENGTH = 64
         private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
+        private val ISO_DATE_REGEX = Regex("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$")
         private val SQLITE_HEADER_BYTES = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
     }
 }

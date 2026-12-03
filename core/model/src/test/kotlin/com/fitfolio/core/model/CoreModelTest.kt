@@ -69,6 +69,8 @@ class CoreModelTest {
             wearLimit = 1,
             cooldownUntilEpochMs = 1_000L,
         )
+        assertFalse(multiPackTee.isDraft)
+        assertTrue(multiPackTee.copy(isDraft = true).isDraft)
         assertTrue(multiPackTee.isNeutral)
         assertFalse(multiPackTee.isDenim)
         assertEquals(4, multiPackTee.totalCleanWearsCapacity)
@@ -123,12 +125,31 @@ class CoreModelTest {
     }
 
     @Test
-    fun `category defaults expose all 30 Phase 2 presets and distinguish Hoodie from Sweatshirt`() {
-        assertEquals(30, CategoryDefaults.all.size)
+    fun `category defaults expose all 42 presets including ONE_PIECE and ACCESSORY and distinguish Hoodie from Sweatshirt`() {
+        assertEquals(42, CategoryDefaults.all.size)
         assertEquals(11, CategoryDefaults.forSlot(GarmentSlot.TOP).size)
         assertEquals(8, CategoryDefaults.forSlot(GarmentSlot.BOTTOM).size)
         assertEquals(7, CategoryDefaults.forSlot(GarmentSlot.FOOTWEAR).size)
         assertEquals(4, CategoryDefaults.forSlot(GarmentSlot.LAYER).size)
+        assertEquals(5, CategoryDefaults.forSlot(GarmentSlot.ONE_PIECE).size)
+        assertEquals(7, CategoryDefaults.forSlot(GarmentSlot.ACCESSORY).size)
+
+        val dress = CategoryDefaults.findBySubCategory("Dress")
+        val jumpsuit = CategoryDefaults.findBySubCategory("Jumpsuit")
+        val coord = CategoryDefaults.findBySubCategory("Co-ord Set")
+        assertEquals(GarmentSlot.ONE_PIECE, dress?.slot)
+        assertEquals(GarmentSlot.ONE_PIECE, jumpsuit?.slot)
+        assertEquals(GarmentSlot.ONE_PIECE, coord?.slot)
+
+        val watch = CategoryDefaults.findBySubCategory("Watch")
+        val scarf = CategoryDefaults.findBySubCategory("Scarf")
+        val tote = CategoryDefaults.findBySubCategory("Tote Bag")
+        assertEquals(GarmentSlot.ACCESSORY, watch?.slot)
+        assertTrue(watch?.isVersatileBridge == true)
+        assertEquals(GarmentSlot.ACCESSORY, scarf?.slot)
+        assertEquals(FabricClass.WOOL, scarf?.fabric)
+        assertEquals(GarmentSlot.ACCESSORY, tote?.slot)
+        assertTrue(tote?.isVersatileBridge == true)
 
         val pullHoodie = CategoryDefaults.findBySubCategory("Pullover Hoodie")
         val zipHoodie = CategoryDefaults.findBySubCategory("Zip Hoodie")

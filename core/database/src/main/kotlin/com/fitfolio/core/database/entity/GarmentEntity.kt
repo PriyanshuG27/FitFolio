@@ -20,6 +20,7 @@ import com.fitfolio.core.model.WarmthTier
     tableName = "garments",
     indices = [
         Index(value = ["slot", "is_available", "cooldown_until_epoch"]),
+        Index(value = ["is_draft"]),
     ],
 )
 data class GarmentEntity(
@@ -84,6 +85,8 @@ data class GarmentEntity(
     val mannequinScale: Float = 1f,
     @ColumnInfo(name = "mannequin_rotation_deg", defaultValue = "0.0")
     val mannequinRotationDeg: Float = 0f,
+    @ColumnInfo(name = "is_draft", defaultValue = "0")
+    val isDraft: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "Garment id must not be blank" }
@@ -150,7 +153,8 @@ data class GarmentEntity(
             mannequinOffsetX.compareTo(other.mannequinOffsetX) == 0 &&
             mannequinOffsetY.compareTo(other.mannequinOffsetY) == 0 &&
             mannequinScale.compareTo(other.mannequinScale) == 0 &&
-            mannequinRotationDeg.compareTo(other.mannequinRotationDeg) == 0
+            mannequinRotationDeg.compareTo(other.mannequinRotationDeg) == 0 &&
+            isDraft == other.isDraft
     }
 
     override fun hashCode(): Int {
@@ -184,6 +188,7 @@ data class GarmentEntity(
         result = 31 * result + mannequinOffsetY.hashCode()
         result = 31 * result + mannequinScale.hashCode()
         result = 31 * result + mannequinRotationDeg.hashCode()
+        result = 31 * result + isDraft.hashCode()
         return result
     }
 }
@@ -227,6 +232,7 @@ data class GarmentRow(
     @ColumnInfo(name = "mannequin_offset_y") val mannequinOffsetY: Float = 0f,
     @ColumnInfo(name = "mannequin_scale") val mannequinScale: Float = 1f,
     @ColumnInfo(name = "mannequin_rotation_deg") val mannequinRotationDeg: Float = 0f,
+    @ColumnInfo(name = "is_draft") val isDraft: Boolean = false,
 )
 
 /**

@@ -23,13 +23,17 @@ data class OutfitLogEntity(
     @ColumnInfo(name = "id")
     val id: String,
     @ColumnInfo(name = "top_id")
-    val topId: String,
+    val topId: String? = null,
     @ColumnInfo(name = "bottom_id")
-    val bottomId: String,
+    val bottomId: String? = null,
     @ColumnInfo(name = "footwear_id")
     val footwearId: String,
     @ColumnInfo(name = "layer_id")
     val layerId: String? = null,
+    @ColumnInfo(name = "one_piece_id")
+    val onePieceId: String? = null,
+    @ColumnInfo(name = "accessory_ids_json", defaultValue = "'[]'")
+    val accessoryIdsJson: String = "[]",
     @ColumnInfo(name = "lane")
     val lane: OccasionLane,
     @ColumnInfo(name = "temp_c")

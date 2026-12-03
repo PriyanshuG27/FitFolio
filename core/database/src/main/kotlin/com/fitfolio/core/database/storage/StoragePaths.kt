@@ -17,6 +17,9 @@ data class StoragePaths(
     val cutoutsDir: File
         get() = File(filesDir, CUTOUTS_DIR_NAME)
 
+    val wishlistDir: File
+        get() = File(filesDir, WISHLIST_DIR_NAME)
+
     val modelsDir: File
         get() = File(noBackupFilesDir, MODELS_DIR_NAME)
 
@@ -31,6 +34,7 @@ data class StoragePaths(
 
     fun ensureDirectories() {
         cutoutsDir.mkdirs()
+        wishlistDir.mkdirs()
         modelsDir.mkdirs()
         databasesDir.mkdirs()
         cameraTempDir.mkdirs()
@@ -40,9 +44,16 @@ data class StoragePaths(
     companion object {
         const val DEFAULT_DATABASE_NAME = "fitfolio.db"
         const val CUTOUTS_DIR_NAME = "cutouts"
+        const val WISHLIST_DIR_NAME = "wishlist"
         const val MODELS_DIR_NAME = "models"
         const val CAMERA_TEMP_DIR_NAME = "camera_temp"
         const val RESTORE_STAGING_DIR_NAME = "restore_staging"
+
+        fun cutoutsDir(context: Context): File =
+            File(context.applicationContext.filesDir, CUTOUTS_DIR_NAME)
+
+        fun wishlistDir(context: Context): File =
+            File(context.applicationContext.filesDir, WISHLIST_DIR_NAME)
 
         fun fromContext(context: Context, databaseName: String = DEFAULT_DATABASE_NAME): StoragePaths {
             val appContext = context.applicationContext

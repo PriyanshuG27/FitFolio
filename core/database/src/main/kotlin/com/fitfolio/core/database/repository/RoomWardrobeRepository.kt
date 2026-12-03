@@ -4,34 +4,51 @@ import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import com.fitfolio.core.database.FitFolioDatabase
 import com.fitfolio.core.database.FitFolioDatabaseManager
+import com.fitfolio.core.database.dao.ItemPairDao
 import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.OutfitLogEntity
+import com.fitfolio.core.database.mapper.encodeStringListJson
 import com.fitfolio.core.database.mapper.toDomain
 import com.fitfolio.core.database.mapper.toEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.DailyWeatherForecast
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
+import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
  * Room 3 backed [WardrobeRepository] enforcing atomic write transactions, canonical
- * pairwise graph keys, multi-pack `stock_count` cooldown rotation, and safe cutout cleanup.
+ * pairwise graph keys, multi-pack `stock_count` cooldown rotation, draft isolation,
+ * planner/favorites/wishlist persistence, and safe cutout/wishlist path containment.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RoomWardrobeRepository(
@@ -94,19 +111,56 @@ class RoomWardrobeRepository(
                 garmentDao.deleteById(id)
             }
         }
-        if (cutoutPathToRemove.isNotEmpty()) {
-            val file = runCatching {
-                CutoutPathValidator.resolveCutoutFile(databaseManager.storagePaths.cutoutsDir, cutoutPathToRemove)
-            }.getOrNull()
-            if (file != null && file.exists()) {
-                file.delete()
-            }
-        }
+        deleteCutoutFileIfPresent(cutoutPathToRemove)
     }
 
     override suspend fun updateStockCount(id: String, stockCount: Int) {
         require(stockCount >= 1) { "stockCount must be >= 1, got $stockCount" }
         db().garmentDao().updateStockCount(id, stockCount)
+    }
+
+    override fun observeActiveGarmentCount(): Flow<Int> =
+        databaseManager.generation.flatMapLatest {
+            db().garmentDao().observeActiveGarmentCount()
+        }
+
+    override suspend fun getActiveGarmentCount(): Int =
+        db().garmentDao().getActiveGarmentCount()
+
+    override fun observeDraftGarments(): Flow<List<Garment>> =
+        databaseManager.generation.flatMapLatest {
+            db().garmentDao().observeDraftRows().map { rows ->
+                val now = clockMs()
+                rows.map { it.toDomain(now) }
+            }
+        }
+
+    override suspend fun getDraftGarments(nowEpochMs: Long): List<Garment> =
+        db().garmentDao().getDraftRows().map { it.toDomain(nowEpochMs) }
+
+    override suspend fun confirmDraftGarments(ids: List<String>) {
+        if (ids.isEmpty()) return
+        db().garmentDao().confirmDrafts(ids)
+    }
+
+    override suspend fun confirmDraftGarment(garment: Garment) {
+        upsertGarment(garment.copy(isDraft = false), embeddingFp16 = null)
+    }
+
+    override suspend fun discardDraftGarment(id: String) {
+        val database = db()
+        var cutoutPathToRemove = ""
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val garmentDao = database.garmentDao()
+                val existing = garmentDao.getRowById(id) ?: return@immediateTransaction
+                if (!existing.isDraft) return@immediateTransaction
+                cutoutPathToRemove = existing.imageCutoutPath
+                database.itemPairDao().deleteForGarment(id)
+                garmentDao.deleteDraftById(id)
+            }
+        }
+        deleteCutoutFileIfPresent(cutoutPathToRemove)
     }
 
     override suspend fun getGarmentEmbedding(id: String): GarmentEmbedding? {
@@ -174,7 +228,44 @@ class RoomWardrobeRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
-        val outfitIds = collectDistinctOutfitIds(topId, bottomId, footwearId, layerId)
+        recordWoreOutfit(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordWoreOutfit(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        val outfitIds = collectDistinctOutfitIds(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = accessoryIds,
+        )
         val database = db()
         database.useWriterConnection { transactor ->
             transactor.immediateTransaction {
@@ -185,6 +276,9 @@ class RoomWardrobeRepository(
                 val entities = garmentDao.getEntitiesByIds(outfitIds)
                 require(entities.size == outfitIds.size) {
                     "Cannot log wear: one or more outfit garments do not exist"
+                }
+                require(entities.none { it.isDraft }) {
+                    "Cannot log wear for draft garments"
                 }
 
                 val updatedGarments = entities.map { entity ->
@@ -209,29 +303,13 @@ class RoomWardrobeRepository(
                 }
                 garmentDao.upsertAll(updatedGarments)
 
-                val existingPairs = pairDao.getPairsForIds(outfitIds)
-                    .associateBy { it.itemAId to it.itemBId }
-
-                val updatedPairs = ArrayList<ItemPairEntity>(6)
-                for (i in outfitIds.indices) {
-                    for (j in i + 1 until outfitIds.size) {
-                        val (a, b) = PairEdge.canonicalKey(outfitIds[i], outfitIds[j])
-                        val current = existingPairs[a to b]
-                        val nextAffinity = ((current?.affinityScore ?: 0.0) + WORE_AFFINITY_DELTA)
-                            .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
-                        updatedPairs.add(
-                            ItemPairEntity(
-                                itemAId = a,
-                                itemBId = b,
-                                affinityScore = nextAffinity,
-                                pairWearCount = (current?.pairWearCount ?: 0) + 1,
-                                vetoed = current?.vetoed ?: false,
-                                updatedAtEpochMs = nowEpochMs,
-                            ),
-                        )
-                    }
-                }
-                pairDao.upsertAll(updatedPairs)
+                applyUniformPairDelta(
+                    pairDao = pairDao,
+                    outfitIds = outfitIds,
+                    affinityDelta = WORE_AFFINITY_DELTA,
+                    wearIncrement = 1,
+                    nowEpochMs = nowEpochMs,
+                )
 
                 logDao.insert(
                     OutfitLogEntity(
@@ -240,6 +318,8 @@ class RoomWardrobeRepository(
                         bottomId = bottomId,
                         footwearId = footwearId,
                         layerId = layerId,
+                        onePieceId = onePieceId,
+                        accessoryIdsJson = encodeStringListJson(accessoryIds),
                         lane = lane,
                         tempC = tempC,
                         action = OutfitAction.WORE,
@@ -268,13 +348,53 @@ class RoomWardrobeRepository(
         keptPairBonus: Double,
         nowEpochMs: Long,
     ) {
-        val rejectedId = when (swappedSlot) {
-            GarmentSlot.TOP -> topId
-            GarmentSlot.BOTTOM -> bottomId
-            GarmentSlot.FOOTWEAR -> footwearId
-            GarmentSlot.LAYER -> requireNotNull(layerId) { "Cannot swap null LAYER slot" }
+        recordSwapOutfitPiece(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            swappedSlot = swappedSlot,
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            keptPairBonus = keptPairBonus,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordSwapOutfitPiece(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        swappedSlot: GarmentSlot,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        keptPairBonus: Double,
+        nowEpochMs: Long,
+    ) {
+        val outfitIds = collectDistinctOutfitIds(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = accessoryIds,
+        )
+        val rejectedId = requireNotNull(
+            slotIdFor(topId, bottomId, onePieceId, footwearId, layerId, accessoryIds, swappedSlot),
+        ) {
+            "Cannot swap missing $swappedSlot slot"
         }
-        val outfitIds = collectDistinctOutfitIds(topId, bottomId, footwearId, layerId)
         val database = db()
         database.useWriterConnection { transactor ->
             transactor.immediateTransaction {
@@ -283,7 +403,7 @@ class RoomWardrobeRepository(
                 val existingPairs = pairDao.getPairsForIds(outfitIds)
                     .associateBy { it.itemAId to it.itemBId }
 
-                val updatedPairs = ArrayList<ItemPairEntity>(6)
+                val updatedPairs = ArrayList<ItemPairEntity>(outfitIds.size * (outfitIds.size - 1) / 2)
                 for (i in outfitIds.indices) {
                     for (j in i + 1 until outfitIds.size) {
                         val id1 = outfitIds[i]
@@ -321,6 +441,8 @@ class RoomWardrobeRepository(
                         bottomId = bottomId,
                         footwearId = footwearId,
                         layerId = layerId,
+                        onePieceId = onePieceId,
+                        accessoryIdsJson = encodeStringListJson(accessoryIds),
                         lane = lane,
                         tempC = tempC,
                         action = OutfitAction.SWAPPED,
@@ -353,11 +475,23 @@ class RoomWardrobeRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
-        val origIds = collectDistinctOutfitIds(originalTopId, originalBottomId, originalFootwearId, originalLayerId)
-        val swapIds = collectDistinctOutfitIds(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId)
+        val origIds = collectDistinctOutfitIds(
+            topId = originalTopId,
+            bottomId = originalBottomId,
+            onePieceId = null,
+            footwearId = originalFootwearId,
+            layerId = originalLayerId,
+        )
+        val swapIds = collectDistinctOutfitIds(
+            topId = swappedTopId,
+            bottomId = swappedBottomId,
+            onePieceId = null,
+            footwearId = swappedFootwearId,
+            layerId = swappedLayerId,
+        )
         val allIds = (origIds + swapIds).distinct()
-        val origSlotId = slotIdFor(originalTopId, originalBottomId, originalFootwearId, originalLayerId, swappedSlot)
-        val swapSlotId = slotIdFor(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId, swappedSlot)
+        val origSlotId = slotIdFor(originalTopId, originalBottomId, null, originalFootwearId, originalLayerId, emptyList(), swappedSlot)
+        val swapSlotId = slotIdFor(swappedTopId, swappedBottomId, null, swappedFootwearId, swappedLayerId, emptyList(), swappedSlot)
 
         val deltaByKey = LinkedHashMap<Pair<String, String>, Double>()
         if (preferSwapped) {
@@ -473,7 +607,45 @@ class RoomWardrobeRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
+        recordNeverPairOutfit(
+            itemId1 = itemId1,
+            itemId2 = itemId2,
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordNeverPairOutfit(
+        itemId1: String,
+        itemId2: String,
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String?,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane?,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
         val (a, b) = PairEdge.canonicalKey(itemId1, itemId2)
+        val hasValidStandard = onePieceId == null && !topId.isNullOrBlank() && !bottomId.isNullOrBlank()
+        val hasValidOnePiece = !onePieceId.isNullOrBlank() && topId == null && bottomId == null
+        val canLogOutfit = (hasValidStandard || hasValidOnePiece) && !footwearId.isNullOrBlank() && lane != null
+
         val database = db()
         database.useWriterConnection { transactor ->
             transactor.immediateTransaction {
@@ -489,7 +661,7 @@ class RoomWardrobeRepository(
                         updatedAtEpochMs = nowEpochMs,
                     ),
                 )
-                if (topId != null && bottomId != null && footwearId != null && lane != null) {
+                if (canLogOutfit) {
                     database.outfitLogDao().insert(
                         OutfitLogEntity(
                             id = UUID.randomUUID().toString(),
@@ -497,6 +669,8 @@ class RoomWardrobeRepository(
                             bottomId = bottomId,
                             footwearId = footwearId,
                             layerId = layerId,
+                            onePieceId = onePieceId,
+                            accessoryIdsJson = encodeStringListJson(accessoryIds),
                             lane = lane,
                             tempC = tempC,
                             action = OutfitAction.REJECTED,
@@ -589,6 +763,27 @@ class RoomWardrobeRepository(
         db().weatherCacheDao().upsert(weather.toEntity())
     }
 
+    override fun observeWeeklyForecastCache(): Flow<List<DailyWeatherForecast>> =
+        databaseManager.generation.flatMapLatest {
+            db().dailyWeatherCacheDao().observeAll().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override suspend fun getWeeklyForecastCache(): List<DailyWeatherForecast> =
+        db().dailyWeatherCacheDao().getAll().map { it.toDomain() }
+
+    override suspend fun saveWeeklyForecastCache(forecasts: List<DailyWeatherForecast>) {
+        val database = db()
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val dao = database.dailyWeatherCacheDao()
+                dao.deleteAll()
+                if (forecasts.isNotEmpty()) {
+                    dao.upsertAll(forecasts.map { it.toEntity() })
+                }
+            }
+        }
+    }
+
     override fun observeTripPacks(): Flow<List<TripPack>> =
         databaseManager.generation.flatMapLatest {
             db().tripPackDao().observeAll().map { list -> list.map { it.toDomain() } }
@@ -603,6 +798,174 @@ class RoomWardrobeRepository(
 
     override suspend fun deleteTripPack(id: String) {
         db().tripPackDao().deleteById(id)
+    }
+
+    override fun observePlannedOutfits(): Flow<List<PlannedOutfit>> =
+        databaseManager.generation.flatMapLatest {
+            db().plannedOutfitDao().observeAll().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override suspend fun getPlannedOutfits(): List<PlannedOutfit> =
+        db().plannedOutfitDao().getAll().map { it.toDomain() }
+
+    override suspend fun getPlannedOutfit(dateIso: String): PlannedOutfit? =
+        db().plannedOutfitDao().getByDateIso(dateIso)?.toDomain()
+
+    override suspend fun upsertPlannedOutfit(plannedOutfit: PlannedOutfit) {
+        db().plannedOutfitDao().upsert(plannedOutfit.toEntity())
+    }
+
+    override suspend fun deletePlannedOutfit(dateIso: String) {
+        db().plannedOutfitDao().deleteByDateIso(dateIso)
+    }
+
+    override fun observeFavoriteOutfits(): Flow<List<FavoriteOutfit>> =
+        databaseManager.generation.flatMapLatest {
+            db().favoriteOutfitDao().observeAll().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override suspend fun getFavoriteOutfits(): List<FavoriteOutfit> =
+        db().favoriteOutfitDao().getAll().map { it.toDomain() }
+
+    override suspend fun getFavoriteOutfit(id: String): FavoriteOutfit? =
+        db().favoriteOutfitDao().getById(id)?.toDomain()
+
+    override suspend fun upsertFavoriteOutfit(favoriteOutfit: FavoriteOutfit) {
+        db().favoriteOutfitDao().upsert(favoriteOutfit.toEntity())
+    }
+
+    override suspend fun deleteFavoriteOutfit(id: String) {
+        db().favoriteOutfitDao().deleteById(id)
+    }
+
+    override fun observeWishlistItems(): Flow<List<StoreWishlistItem>> =
+        databaseManager.generation.flatMapLatest {
+            db().storeWishlistDao().observeAll().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override suspend fun getWishlistItems(): List<StoreWishlistItem> =
+        db().storeWishlistDao().getAll().map { it.toDomain() }
+
+    override suspend fun getWishlistItem(id: String): StoreWishlistItem? =
+        db().storeWishlistDao().getById(id)?.toDomain()
+
+    override suspend fun upsertWishlistItem(item: StoreWishlistItem) {
+        CutoutPathValidator.validateRelativeWishlistPath(item.cutoutPath, allowEmpty = true)
+        if (item.embeddingFp16.isNotEmpty()) {
+            require(item.embeddingFp16.size == Float16Codec.EMBEDDING_BYTE_SIZE) {
+                "Expected empty or ${Float16Codec.EMBEDDING_BYTE_SIZE}-byte fp16 embedding"
+            }
+        }
+        db().storeWishlistDao().upsert(item.toEntity())
+    }
+
+    override suspend fun deleteWishlistItem(id: String) {
+        val database = db()
+        var cutoutPathToRemove = ""
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val dao = database.storeWishlistDao()
+                val existing = dao.getById(id)
+                cutoutPathToRemove = existing?.cutoutPath.orEmpty()
+                dao.deleteById(id)
+            }
+        }
+        deleteWishlistFileIfPresent(cutoutPathToRemove)
+    }
+
+    override suspend fun promoteWishlistItemToCloset(wishlistId: String, name: String): Garment? {
+        require(wishlistId.isNotBlank()) { "wishlistId must not be blank" }
+        val database = db()
+        var promoted: Garment? = null
+
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val wishlistDao = database.storeWishlistDao()
+                val garmentDao = database.garmentDao()
+                val entity = wishlistDao.getById(wishlistId) ?: return@immediateTransaction
+                val item = entity.toDomain()
+
+                val embeddingForGarment = if (item.embeddingFp16.isEmpty()) {
+                    null
+                } else {
+                    require(item.embeddingFp16.size == Float16Codec.EMBEDDING_BYTE_SIZE) {
+                        "Invalid wishlist embedding size: ${item.embeddingFp16.size}"
+                    }
+                    item.embeddingFp16
+                }
+
+                val newGarmentId = UUID.randomUUID().toString()
+                val finalName = name.trim().ifBlank { item.subCategory }
+                val preset = CategoryDefaults.findBySubCategory(item.subCategory)
+
+                var movedSrcFile: File? = null
+                var movedDstFile: File? = null
+                val targetCutoutName: String
+
+                if (item.cutoutPath.isNotEmpty()) {
+                    val storagePaths = databaseManager.storagePaths
+                    val srcFile = CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, item.cutoutPath)
+                    if (!srcFile.exists() || !srcFile.isFile) {
+                        throw IllegalStateException("Wishlist cutout file missing: ${item.cutoutPath}")
+                    }
+                    val preferredName = CutoutPathValidator.extractWishlistFilename(item.cutoutPath)
+                    val preferredDst = CutoutPathValidator.resolveCutoutFile(storagePaths.cutoutsDir, preferredName)
+                    val resolvedPair = if (!preferredDst.exists()) {
+                        preferredName to preferredDst
+                    } else {
+                        val fallbackName = "${newGarmentId}.webp"
+                        fallbackName to CutoutPathValidator.resolveCutoutFile(storagePaths.cutoutsDir, fallbackName)
+                    }
+                    targetCutoutName = resolvedPair.first
+                    val dstFile = resolvedPair.second
+                    withContext(Dispatchers.IO) {
+                        moveFileAtomically(srcFile, dstFile)
+                    }
+                    movedSrcFile = srcFile
+                    movedDstFile = dstFile
+                } else {
+                    targetCutoutName = ""
+                }
+
+                val garment = Garment(
+                    id = newGarmentId,
+                    name = finalName,
+                    slot = item.slot,
+                    subCategory = item.subCategory,
+                    primaryColor = item.primaryColor,
+                    lightnessTier = item.lightnessTier,
+                    formality = item.formality,
+                    fit = item.fit,
+                    pattern = GarmentPattern.SOLID,
+                    fabric = item.fabric,
+                    warmth = item.warmth,
+                    occasions = item.occasions,
+                    isVersatileBridge = preset?.isVersatileBridge ?: false,
+                    rainSensitive = preset?.rainSensitive ?: false,
+                    imageCutoutPath = targetCutoutName,
+                    wearLimit = preset?.wearLimit ?: 1,
+                    createdAtEpochMs = clockMs(),
+                    isDraft = false,
+                )
+
+                try {
+                    garmentDao.upsert(garment.toEntity(embeddingFp16 = embeddingForGarment))
+                    wishlistDao.deleteById(wishlistId)
+                } catch (dbFailure: Throwable) {
+                    if (movedSrcFile != null && movedDstFile != null && movedDstFile.exists()) {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                moveFileAtomically(movedDstFile, movedSrcFile)
+                            }
+                        }
+                    }
+                    throw dbFailure
+                }
+
+                promoted = garment
+            }
+        }
+        return promoted
     }
 
     override fun observeUserTasteModel(): Flow<UserTasteModelState?> =
@@ -632,6 +995,42 @@ class RoomWardrobeRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
+        recordOutfitRatingFull(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ratingValue = ratingValue,
+            pairRewardDelta = pairRewardDelta,
+            updatedTasteModel = updatedTasteModel,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordOutfitRatingFull(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane,
+        tempC: Double?,
+        ratingValue: Double?,
+        pairRewardDelta: Double,
+        updatedTasteModel: UserTasteModelState?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
         if (ratingValue != null) {
             require(ratingValue.isFinite() && ratingValue in -1.0..1.0) {
                 "ratingValue must be finite and in [-1.0, 1.0], got $ratingValue"
@@ -640,39 +1039,27 @@ class RoomWardrobeRepository(
         require(pairRewardDelta.isFinite()) {
             "pairRewardDelta must be finite, got $pairRewardDelta"
         }
-        val outfitIds = collectDistinctOutfitIds(topId, bottomId, footwearId, layerId)
+        val outfitIds = collectDistinctOutfitIds(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = accessoryIds,
+        )
         val delta = (RATING_PAIR_SCALE * pairRewardDelta)
             .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
         val database = db()
         database.useWriterConnection { transactor ->
             transactor.immediateTransaction {
                 if (delta != 0.0) {
-                    val pairDao = database.itemPairDao()
-                    val existingPairs = pairDao.getPairsForIds(outfitIds)
-                        .associateBy { it.itemAId to it.itemBId }
-
-                    val updatedPairs = ArrayList<ItemPairEntity>(6)
-                    for (i in outfitIds.indices) {
-                        for (j in i + 1 until outfitIds.size) {
-                            val (a, b) = PairEdge.canonicalKey(outfitIds[i], outfitIds[j])
-                            val current = existingPairs[a to b]
-                            val nextAffinity = ((current?.affinityScore ?: 0.0) + delta)
-                                .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
-                            updatedPairs.add(
-                                ItemPairEntity(
-                                    itemAId = a,
-                                    itemBId = b,
-                                    affinityScore = nextAffinity,
-                                    pairWearCount = current?.pairWearCount ?: 0,
-                                    vetoed = current?.vetoed ?: false,
-                                    updatedAtEpochMs = nowEpochMs,
-                                ),
-                            )
-                        }
-                    }
-                    if (updatedPairs.isNotEmpty()) {
-                        pairDao.upsertAll(updatedPairs)
-                    }
+                    applyUniformPairDelta(
+                        pairDao = database.itemPairDao(),
+                        outfitIds = outfitIds,
+                        affinityDelta = delta,
+                        wearIncrement = 0,
+                        nowEpochMs = nowEpochMs,
+                    )
                 }
 
                 database.outfitLogDao().insert(
@@ -682,6 +1069,8 @@ class RoomWardrobeRepository(
                         bottomId = bottomId,
                         footwearId = footwearId,
                         layerId = layerId,
+                        onePieceId = onePieceId,
+                        accessoryIdsJson = encodeStringListJson(accessoryIds),
                         lane = lane,
                         tempC = tempC,
                         action = OutfitAction.RATED,
@@ -703,29 +1092,129 @@ class RoomWardrobeRepository(
         }
     }
 
+    private suspend fun applyUniformPairDelta(
+        pairDao: ItemPairDao,
+        outfitIds: List<String>,
+        affinityDelta: Double,
+        wearIncrement: Int,
+        nowEpochMs: Long,
+    ) {
+        if (outfitIds.size < 2) return
+        val existingPairs = pairDao.getPairsForIds(outfitIds)
+            .associateBy { it.itemAId to it.itemBId }
+
+        val updatedPairs = ArrayList<ItemPairEntity>(outfitIds.size * (outfitIds.size - 1) / 2)
+        for (i in outfitIds.indices) {
+            for (j in i + 1 until outfitIds.size) {
+                val (a, b) = PairEdge.canonicalKey(outfitIds[i], outfitIds[j])
+                val current = existingPairs[a to b]
+                val nextAffinity = ((current?.affinityScore ?: 0.0) + affinityDelta)
+                    .coerceIn(PairEdge.MIN_AFFINITY, PairEdge.MAX_AFFINITY)
+                updatedPairs.add(
+                    ItemPairEntity(
+                        itemAId = a,
+                        itemBId = b,
+                        affinityScore = nextAffinity,
+                        pairWearCount = (current?.pairWearCount ?: 0) + wearIncrement,
+                        vetoed = current?.vetoed ?: false,
+                        updatedAtEpochMs = nowEpochMs,
+                    ),
+                )
+            }
+        }
+        if (updatedPairs.isNotEmpty()) {
+            pairDao.upsertAll(updatedPairs)
+        }
+    }
+
     private fun slotIdFor(
-        topId: String,
-        bottomId: String,
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
         footwearId: String,
         layerId: String?,
+        accessoryIds: List<String>,
         slot: GarmentSlot,
     ): String? = when (slot) {
         GarmentSlot.TOP -> topId
         GarmentSlot.BOTTOM -> bottomId
+        GarmentSlot.ONE_PIECE -> onePieceId
         GarmentSlot.FOOTWEAR -> footwearId
         GarmentSlot.LAYER -> layerId
+        GarmentSlot.ACCESSORY -> accessoryIds.firstOrNull()
     }
 
     private fun collectDistinctOutfitIds(
-        topId: String,
-        bottomId: String,
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
         footwearId: String,
         layerId: String?,
+        accessoryIds: List<String> = emptyList(),
     ): List<String> {
-        val raw = listOfNotNull(topId, bottomId, footwearId, layerId)
+        require(footwearId.isNotBlank()) { "footwearId must not be blank" }
+        val hasStandard = onePieceId == null && !topId.isNullOrBlank() && !bottomId.isNullOrBlank()
+        val hasOnePiece = !onePieceId.isNullOrBlank() && topId == null && bottomId == null
+        require(hasStandard || hasOnePiece) {
+            "Outfit must specify either (topId, bottomId) or (onePieceId) exclusively"
+        }
+        val raw = listOfNotNull(onePieceId, topId, bottomId, footwearId, layerId) + accessoryIds
         val distinct = raw.distinct()
         require(distinct.size == raw.size) { "Outfit slots must reference distinct garment ids" }
         return distinct
+    }
+
+    private fun deleteCutoutFileIfPresent(cutoutPath: String) {
+        if (cutoutPath.isEmpty()) return
+        val file = runCatching {
+            CutoutPathValidator.resolveCutoutFile(databaseManager.storagePaths.cutoutsDir, cutoutPath)
+        }.getOrNull()
+        if (file != null && file.exists()) {
+            file.delete()
+        }
+    }
+
+    private fun deleteWishlistFileIfPresent(cutoutPath: String) {
+        if (cutoutPath.isEmpty()) return
+        val file = runCatching {
+            CutoutPathValidator.resolveWishlistFile(databaseManager.storagePaths.wishlistDir, cutoutPath)
+        }.getOrNull()
+        if (file != null && file.exists()) {
+            file.delete()
+        }
+    }
+
+    private fun moveFileAtomically(srcFile: File, dstFile: File) {
+        dstFile.parentFile?.mkdirs()
+        try {
+            Files.move(
+                srcFile.toPath(),
+                dstFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            val tmpFile = File(dstFile.parentFile, "${dstFile.name}.tmp_${UUID.randomUUID()}")
+            try {
+                FileInputStream(srcFile).use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
+                Files.move(
+                    tmpFile.toPath(),
+                    dstFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                if (!srcFile.delete()) {
+                    throw IllegalStateException("Failed to delete source wishlist cutout after move: ${srcFile.name}")
+                }
+            } catch (t: Throwable) {
+                tmpFile.delete()
+                throw t
+            }
+        }
     }
 
     companion object {

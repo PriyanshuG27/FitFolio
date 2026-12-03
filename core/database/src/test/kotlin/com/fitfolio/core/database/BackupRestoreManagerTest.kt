@@ -17,7 +17,9 @@ import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
@@ -27,6 +29,8 @@ import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
+import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -87,6 +91,7 @@ class BackupRestoreManagerTest {
                         FitFolioDatabase.MIGRATION_1_2,
                         FitFolioDatabase.MIGRATION_2_3,
                         FitFolioDatabase.MIGRATION_3_4,
+                        FitFolioDatabase.MIGRATION_4_5,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -698,6 +703,185 @@ class BackupRestoreManagerTest {
         }
     }
 
+    @Test
+    fun `v5WishlistPlannedFavoritesAndDraftsRoundTrip`() = runBlocking {
+        val (_, cutoutBytes1) = seedPopulatedState()
+        val wishBytes = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x11, 0x22, 0x33)
+        File(storagePaths.wishlistDir, "wish_1.webp").writeBytes(wishBytes)
+
+        val wishEmb = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.25f })
+        val wishItem = StoreWishlistItem(
+            id = "wish_1",
+            slot = GarmentSlot.LAYER,
+            subCategory = "Overshirt/Shacket",
+            primaryColor = ColorBucket.OLIVE,
+            lightnessTier = LightnessTier.MID,
+            formality = 3,
+            warmth = WarmthTier.MID,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            fabric = FabricClass.CHINO_TWILL,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING),
+            cutoutPath = "wishlist/wish_1.webp",
+            embeddingFp16 = wishEmb,
+            priceNote = "$45",
+            brandNote = "Uniqlo",
+            addedEpochMs = 21_000L,
+            lastVersatilityPct = 82,
+            lastNewOutfitsCount = 16,
+        )
+        repository.upsertWishlistItem(wishItem)
+
+        val dress = testGarment("op1", "Navy Dress", GarmentSlot.ONE_PIECE, cutoutPath = "")
+        val watch = testGarment("acc1", "Watch", GarmentSlot.ACCESSORY, cutoutPath = "").copy(wearLimit = 0)
+        val draft = testGarment("draft1", "Draft Tee", GarmentSlot.TOP, cutoutPath = "").copy(isDraft = true)
+        repository.upsertGarment(dress)
+        repository.upsertGarment(watch)
+        repository.upsertGarment(draft)
+        repository.recordWoreOutfit(
+            onePieceId = dress.id,
+            footwearId = "g3",
+            accessoryIds = listOf(watch.id),
+            lane = OccasionLane.DATE,
+            nowEpochMs = 22_000L,
+        )
+
+        val planned = PlannedOutfit(
+            dateIso = "2026-12-06",
+            lane = OccasionLane.DATE,
+            onePieceId = dress.id,
+            footwearId = "g3",
+            accessoryIds = listOf(watch.id),
+            notes = "Weekend dinner",
+            createdAtEpochMs = 23_000L,
+        )
+        repository.upsertPlannedOutfit(planned)
+
+        val favorite = FavoriteOutfit(
+            id = "fav_v5",
+            title = "Clean Date Look",
+            lane = OccasionLane.DATE,
+            onePieceId = dress.id,
+            footwearId = "g3",
+            accessoryIds = listOf(watch.id),
+            createdAtEpochMs = 24_000L,
+        )
+        repository.upsertFavoriteOutfit(favorite)
+
+        val forecast = DailyWeatherForecast(
+            dateIso = "2026-12-06",
+            tempMinC = 13.0,
+            tempMaxC = 22.0,
+            precipProbPct = 10,
+            weatherCode = 0,
+            conditionSummary = "Clear sky",
+            fetchedEpochMs = 25_000L,
+        )
+        repository.saveWeeklyForecastCache(listOf(forecast))
+
+        val exportOut = ByteArrayOutputStream()
+        val exportResult = backupManager.exportBackup(exportOut, appVersion = "5.0.0", nowEpochMs = 30_000L)
+        assertEquals(5, exportResult.manifest.schemaVersion)
+        assertEquals(1, exportResult.wishlistCount)
+        assertEquals(setOf("wish_1.webp"), exportResult.manifest.wishlistChecksums.keys)
+        val zipBytes = exportOut.toByteArray()
+        assertTrue("wishlist/wish_1.webp" in readZipEntries(zipBytes).keys)
+
+        // Mutate live state + drop stale wishlist cutout before restore
+        repository.deleteWishlistItem("wish_1")
+        repository.deletePlannedOutfit("2026-12-06")
+        repository.deleteFavoriteOutfit("fav_v5")
+        repository.discardDraftGarment("draft1")
+        repository.saveWeeklyForecastCache(emptyList())
+        File(storagePaths.wishlistDir, "stale_wish.webp").writeBytes(byteArrayOf(7, 7, 7))
+
+        val restoreResult = backupManager.restoreBackup(ByteArrayInputStream(zipBytes))
+        assertEquals(5, restoreResult.manifest.schemaVersion)
+        assertEquals(1, restoreResult.restoredWishlistCutouts)
+        assertFalse(File(storagePaths.wishlistDir, "stale_wish.webp").exists())
+        assertArrayEquals(wishBytes, File(storagePaths.wishlistDir, "wish_1.webp").readBytes())
+        assertArrayEquals(cutoutBytes1, File(storagePaths.cutoutsDir, "g1.webp").readBytes())
+
+        assertEquals(wishItem, repository.getWishlistItem("wish_1"))
+        assertEquals(planned, repository.getPlannedOutfit("2026-12-06"))
+        assertEquals(favorite, repository.getFavoriteOutfit("fav_v5"))
+        assertEquals(listOf(forecast), repository.getWeeklyForecastCache())
+        assertEquals(listOf("draft1"), repository.getDraftGarments(50_000L).map { it.id })
+        val recentOnePieceLog = repository.observeRecentLogs(10).first().first { it.onePieceId != null }
+        assertEquals(dress.id, recentOnePieceLog.onePieceId)
+        assertEquals(listOf(watch.id), recentOnePieceLog.accessoryIds)
+    }
+
+    @Test
+    fun `wishlistZipSlipAndSecondOrderTraversalRejected`() = runBlocking {
+        val (validZip, expectedCutout1) = seedPopulatedState()
+        val entries = readZipEntries(validZip)
+
+        // Reject Zip-Slip / disallowed wishlist paths in archive
+        for (badEntry in listOf(
+            "wishlist/../../evil.webp",
+            "wishlist\\evil.webp",
+            "wishlist/nested/w1.webp",
+            "wishlist/w1.png",
+            "wishlist/bad\u0000.webp",
+        )) {
+            assertRejects<BackupSecurityException>(
+                buildZip(entries + (badEntry to "pwn".toByteArray())),
+                expectedCutout1,
+            )
+        }
+
+        // Second-order path traversal inside store_wishlist.cutout_path
+        val poisonedWishlistDb = createPoisonedSqliteCopy(storagePaths.databaseFile) { conn ->
+            conn.prepare(
+                "INSERT INTO store_wishlist (id, slot, sub_category, primary_color, lightness_tier, formality_level, warmth_tier, fit, fabric, occasions_json, cutout_path, embedding_fp16, price_note, brand_note, added_epoch_ms, last_versatility_pct, last_new_outfits_count) " +
+                    "VALUES ('w_bad', 'LAYER', 'Overshirt/Shacket', 'OLIVE', 'MID', 3, 'MID', 'REGULAR', 'CHINO_TWILL', '[\"COLLEGE\"]', '../../evil.webp', X'', NULL, NULL, 1000, 50, 5)",
+            ).use { it.step() }
+        }
+        val poisonedManifest = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 5,
+                appVersion = "5.0.0",
+                createdAtEpochMs = 40_000L,
+                dbSha256 = sha256Hex(poisonedWishlistDb),
+                cutoutChecksums = emptyMap(),
+                wishlistChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+        assertRejects<IllegalArgumentException>(
+            buildZip(listOf("manifest.json" to poisonedManifest, "database/fitfolio.db" to poisonedWishlistDb)),
+            expectedCutout1,
+        )
+    }
+
+    @Test
+    fun `legacyV4BackupUpgrade`() = runBlocking {
+        val v4TempDb = File(storagePaths.cacheDir, "v4_${System.nanoTime()}.db")
+        try {
+            FitFolioDatabaseMigrationTest.createSeededV4DatabaseFile(v4TempDb)
+            val v4DbBytes = v4TempDb.readBytes()
+            val v4Manifest = Json.encodeToString(
+                BackupManifest(
+                    schemaVersion = 4,
+                    appVersion = "4.0.0",
+                    createdAtEpochMs = 30_000L,
+                    dbSha256 = sha256Hex(v4DbBytes),
+                    cutoutChecksums = emptyMap(),
+                ),
+            ).toByteArray()
+            val v4Zip = buildZip(listOf("manifest.json" to v4Manifest, "database/fitfolio.db" to v4DbBytes))
+
+            val restoreResult = backupManager.restoreBackup(ByteArrayInputStream(v4Zip))
+            assertEquals(4, restoreResult.manifest.schemaVersion)
+
+            val garments = repository.getAllGarments(2_000L)
+            assertEquals(setOf("t1", "b1", "s1"), garments.map { it.id }.toSet())
+            assertTrue(garments.none { it.isDraft })
+            assertEquals(12f, garments.first { it.id == "t1" }.mannequinOffset.rotationDegrees)
+        } finally {
+            v4TempDb.delete()
+        }
+    }
+
     /**
      * Verifies BackupRestoreManager rejects out-of-range, non-finite/NaN, non-numeric, NULL, and
      * missing v3 mannequin columns without mutating live DB or cutouts.
@@ -757,7 +941,7 @@ class BackupRestoreManagerTest {
             )
             conn.execSQL("DROP TABLE garments")
             conn.execSQL(
-                "CREATE TABLE `garments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `image_cutout_path` TEXT NOT NULL, `slot` TEXT NOT NULL, `subcategory` TEXT NOT NULL, `primary_color` TEXT NOT NULL, `secondary_color` TEXT, `lightness_tier` TEXT NOT NULL, `is_neutral` INTEGER NOT NULL, `is_denim` INTEGER NOT NULL, `formality` INTEGER NOT NULL, `is_versatile_bridge` INTEGER NOT NULL DEFAULT 0, `fit` TEXT NOT NULL, `pattern` TEXT NOT NULL, `fabric` TEXT NOT NULL, `warmth` TEXT NOT NULL, `rain_sensitive` INTEGER NOT NULL DEFAULT 0, `lanes_bitmask` INTEGER NOT NULL, `stock_count` INTEGER NOT NULL DEFAULT 1, `embedding_fp16` BLOB, `wears_since_wash` INTEGER NOT NULL DEFAULT 0, `wear_limit` INTEGER NOT NULL DEFAULT 1, `cooldown_until_epoch` INTEGER NOT NULL DEFAULT 0, `is_available` INTEGER NOT NULL DEFAULT 1, `total_wears` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `mannequin_offset_x` REAL, `mannequin_offset_y` REAL, `mannequin_scale` REAL, `mannequin_rotation_deg` REAL, PRIMARY KEY(`id`))",
+                "CREATE TABLE `garments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `image_cutout_path` TEXT NOT NULL, `slot` TEXT NOT NULL, `subcategory` TEXT NOT NULL, `primary_color` TEXT NOT NULL, `secondary_color` TEXT, `lightness_tier` TEXT NOT NULL, `is_neutral` INTEGER NOT NULL, `is_denim` INTEGER NOT NULL, `formality` INTEGER NOT NULL, `is_versatile_bridge` INTEGER NOT NULL DEFAULT 0, `fit` TEXT NOT NULL, `pattern` TEXT NOT NULL, `fabric` TEXT NOT NULL, `warmth` TEXT NOT NULL, `rain_sensitive` INTEGER NOT NULL DEFAULT 0, `lanes_bitmask` INTEGER NOT NULL, `stock_count` INTEGER NOT NULL DEFAULT 1, `embedding_fp16` BLOB, `wears_since_wash` INTEGER NOT NULL DEFAULT 0, `wear_limit` INTEGER NOT NULL DEFAULT 1, `cooldown_until_epoch` INTEGER NOT NULL DEFAULT 0, `is_available` INTEGER NOT NULL DEFAULT 1, `total_wears` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `mannequin_offset_x` REAL, `mannequin_offset_y` REAL, `mannequin_scale` REAL, `mannequin_rotation_deg` REAL, `is_draft` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
             )
             conn.execSQL("INSERT INTO garments SELECT * FROM garments_tmp")
             conn.execSQL("DROP TABLE garments_tmp")

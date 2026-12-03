@@ -9,7 +9,9 @@ import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
@@ -21,6 +23,8 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -69,6 +73,7 @@ class RoomWardrobeRepositoryTest {
                         FitFolioDatabase.MIGRATION_1_2,
                         FitFolioDatabase.MIGRATION_2_3,
                         FitFolioDatabase.MIGRATION_3_4,
+                        FitFolioDatabase.MIGRATION_4_5,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -526,5 +531,207 @@ class RoomWardrobeRepositoryTest {
         )
         assertEquals(updatedOffset, repository.getGarmentById(top.id, nowEpochMs = 20_000L)!!.mannequinOffset)
         assertEquals(minBoundaryOffset, repository.getGarmentById(bottom.id, nowEpochMs = 20_000L)!!.mannequinOffset)
+    }
+
+    @Test
+    fun `draftGarmentsExcludedFromClosetAndConfirmedOrDiscarded`() = runBlocking {
+        val activeEmb = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.1f })
+        val draftEmb = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.3f })
+
+        val activeTop = sampleGarment("active_top", "Active Tee", GarmentSlot.TOP, cutoutPath = "active.webp")
+        val draftCutout1 = File(storagePaths.cutoutsDir, "draft_1.webp").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val draftCutout2 = File(storagePaths.cutoutsDir, "draft_2.webp").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val draft1 = sampleGarment("draft_1", "Draft Polo", GarmentSlot.TOP, cutoutPath = "draft_1.webp").copy(isDraft = true)
+        val draft2 = sampleGarment("draft_2", "Draft Chino", GarmentSlot.BOTTOM, cutoutPath = "draft_2.webp").copy(isDraft = true)
+
+        repository.upsertGarment(activeTop, activeEmb)
+        repository.upsertGarment(draft1, draftEmb)
+        repository.upsertGarment(draft2, draftEmb)
+
+        // Drafts must never leak into active closet streams, snapshots, counts, or embeddings
+        assertEquals(listOf("active_top"), repository.getAllGarments(nowMs).map { it.id })
+        assertEquals(listOf("active_top"), repository.observeGarments().first().map { it.id })
+        assertEquals(listOf("active_top"), repository.getAvailableGarments(nowMs).map { it.id })
+        assertEquals(listOf("active_top"), repository.observeAvailableGarments(nowMs).first().map { it.id })
+        assertEquals(1, repository.getActiveGarmentCount())
+        assertEquals(1, repository.observeActiveGarmentCount().first())
+        assertEquals(listOf("active_top"), repository.getAllEmbeddings().map { it.garmentId })
+
+        assertEquals(setOf("draft_1", "draft_2"), repository.getDraftGarments(nowMs).map { it.id }.toSet())
+        assertEquals(setOf("draft_1", "draft_2"), repository.observeDraftGarments().first().map { it.id }.toSet())
+
+        // Discard draft_2 removes row and cutout file, while refusing to delete confirmed garments
+        repository.discardDraftGarment("draft_2")
+        assertFalse(draftCutout2.exists())
+        assertNull(repository.getGarmentById("draft_2"))
+        repository.discardDraftGarment("active_top")
+        assertNotNull(repository.getGarmentById("active_top"))
+
+        // Confirm edited draft_1 preserves embedding and promotes to active closet
+        repository.confirmDraftGarment(draft1.copy(name = "Confirmed Polo"))
+        assertTrue(draftCutout1.exists())
+        assertTrue(repository.getDraftGarments(nowMs).isEmpty())
+        assertEquals(setOf("active_top", "draft_1"), repository.getAllGarments(nowMs).map { it.id }.toSet())
+        assertEquals("Confirmed Polo", repository.getGarmentById("draft_1")!!.name)
+        assertFalse(repository.getGarmentById("draft_1")!!.isDraft)
+        assertArrayEquals(draftEmb, repository.getGarmentEmbedding("draft_1")!!.vectorFp16)
+        assertEquals(2, repository.getActiveGarmentCount())
+    }
+
+    @Test
+    fun `onePieceAndAccessoryWearSwapAndRating`() = runBlocking {
+        val dress = sampleGarment("op_1", "Midi Dress", GarmentSlot.ONE_PIECE, wearLimit = 1)
+        val shoe = sampleGarment("s_1", "Loafers", GarmentSlot.FOOTWEAR, wearLimit = 0)
+        val watch = sampleGarment("acc_1", "Leather Watch", GarmentSlot.ACCESSORY, wearLimit = 0)
+        val scarf = sampleGarment("acc_2", "Wool Scarf", GarmentSlot.ACCESSORY, wearLimit = 2)
+        listOf(dress, shoe, watch, scarf).forEach { repository.upsertGarment(it) }
+
+        nowMs = 50_000L
+        repository.recordWoreOutfit(
+            onePieceId = dress.id,
+            footwearId = shoe.id,
+            accessoryIds = listOf(watch.id, scarf.id),
+            lane = OccasionLane.DATE,
+            tempC = 19.0,
+            ruleScore = 91.0,
+            nowEpochMs = nowMs,
+        )
+        assertTrue(repository.getGarmentById(dress.id, nowMs)!!.isOnCooldown(nowMs))
+        assertFalse(repository.getGarmentById(watch.id, nowMs)!!.isOnCooldown(nowMs))
+        assertEquals(1, repository.getGarmentById(scarf.id, nowMs)!!.wearsSinceWash)
+        assertEquals(6, repository.getAllPairEdges().size)
+        assertEquals(0.25, repository.getPairEdge(dress.id, watch.id)!!.affinityScore, 1e-6)
+
+        repository.recordSwapOutfitPiece(
+            onePieceId = dress.id,
+            footwearId = shoe.id,
+            accessoryIds = listOf(watch.id),
+            swappedSlot = GarmentSlot.ACCESSORY,
+            lane = OccasionLane.DATE,
+            keptPairBonus = 0.05,
+            nowEpochMs = 55_000L,
+        )
+        assertEquals(-0.10, repository.getPairEdge(dress.id, watch.id)!!.affinityScore, 1e-6)
+        assertEquals(0.30, repository.getPairEdge(dress.id, shoe.id)!!.affinityScore, 1e-6)
+
+        repository.recordOutfitRatingFull(
+            onePieceId = dress.id,
+            footwearId = shoe.id,
+            accessoryIds = listOf(watch.id),
+            lane = OccasionLane.DATE,
+            ratingValue = OutfitRatingLevel.LOVE.reward,
+            nowEpochMs = 60_000L,
+        )
+        val logs = repository.observeRecentLogs(10).first()
+        assertEquals(3, logs.size)
+        assertTrue(logs.all { it.topId == null && it.bottomId == null && it.onePieceId == dress.id })
+        assertEquals(listOf(watch.id), logs.first().accessoryIds)
+    }
+
+    @Test
+    fun `plannedOutfitsFavoriteOutfitsAndWeeklyForecast`() = runBlocking {
+        val planned1 = PlannedOutfit(
+            dateIso = "2026-12-03",
+            lane = OccasionLane.COLLEGE,
+            topId = "t1",
+            bottomId = "b1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            notes = "First day",
+            createdAtEpochMs = 1_000L,
+        )
+        val planned2 = PlannedOutfit(
+            dateIso = "2026-12-04",
+            lane = OccasionLane.DATE,
+            onePieceId = "op1",
+            footwearId = "s1",
+            createdAtEpochMs = 2_000L,
+        )
+        repository.upsertPlannedOutfit(planned1)
+        repository.upsertPlannedOutfit(planned2)
+        assertEquals(listOf(planned1, planned2), repository.observePlannedOutfits().first())
+        assertEquals(planned2, repository.getPlannedOutfit("2026-12-04"))
+        repository.deletePlannedOutfit("2026-12-03")
+        assertNull(repository.getPlannedOutfit("2026-12-03"))
+
+        val fav = FavoriteOutfit(
+            id = "fav_1",
+            title = "Clean Date",
+            lane = OccasionLane.DATE,
+            onePieceId = "op1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            createdAtEpochMs = 3_000L,
+        )
+        repository.upsertFavoriteOutfit(fav)
+        assertEquals(listOf(fav), repository.observeFavoriteOutfits().first())
+        assertEquals(fav, repository.getFavoriteOutfit("fav_1"))
+        repository.deleteFavoriteOutfit("fav_1")
+        assertNull(repository.getFavoriteOutfit("fav_1"))
+
+        val day1 = DailyWeatherForecast("2026-12-03", 12.0, 21.0, 10, 0, "Clear sky", 10_000L)
+        val day2 = DailyWeatherForecast("2026-12-04", 11.0, 19.0, 70, 61, "Rain", 10_000L)
+        repository.saveWeeklyForecastCache(listOf(day1, day2))
+        assertEquals(listOf(day1, day2), repository.observeWeeklyForecastCache().first())
+
+        val day3 = DailyWeatherForecast("2026-12-05", 13.0, 23.0, 5, 1, "Partly cloudy", 20_000L)
+        repository.saveWeeklyForecastCache(listOf(day3))
+        assertEquals(listOf(day3), repository.getWeeklyForecastCache())
+    }
+
+    @Test
+    fun `wishlistPersistenceAndAtomicPromoteToCloset`() = runBlocking {
+        val emb = Float16Codec.encodeEmbedding(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.2f })
+        val wishFile = File(storagePaths.wishlistDir, "wish_jacket.webp").apply {
+            writeBytes(byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x42))
+        }
+        val item = StoreWishlistItem(
+            id = "wish_1",
+            slot = GarmentSlot.LAYER,
+            subCategory = "Overshirt/Shacket",
+            primaryColor = ColorBucket.OLIVE,
+            lightnessTier = LightnessTier.MID,
+            formality = 3,
+            warmth = WarmthTier.MID,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            fabric = FabricClass.CHINO_TWILL,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING),
+            cutoutPath = "wishlist/wish_jacket.webp",
+            embeddingFp16 = emb,
+            priceNote = "$55",
+            brandNote = "COS",
+            addedEpochMs = 15_000L,
+            lastVersatilityPct = 88,
+            lastNewOutfitsCount = 21,
+        )
+        repository.upsertWishlistItem(item)
+        assertEquals(listOf(item), repository.observeWishlistItems().first())
+
+        // Missing file must fail safely without deleting wishlist row or inserting garment
+        val missingFileItem = item.copy(id = "wish_missing", cutoutPath = "missing.webp")
+        repository.upsertWishlistItem(missingFileItem)
+        var failed = false
+        try {
+            repository.promoteWishlistItemToCloset("wish_missing", "Ghost Jacket")
+        } catch (_: IllegalStateException) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertNotNull(repository.getWishlistItem("wish_missing"))
+        assertTrue(repository.getAllGarments(nowMs).isEmpty())
+
+        // Valid promotion moves file wishlist/ -> cutouts/, creates confirmed garment with embedding, and deletes wishlist row
+        val promoted = repository.promoteWishlistItemToCloset("wish_1", "Olive COS Overshirt")
+        assertNotNull(promoted)
+        assertFalse(promoted!!.isDraft)
+        assertEquals("Olive COS Overshirt", promoted.name)
+        assertEquals("wish_jacket.webp", promoted.imageCutoutPath)
+        assertFalse(wishFile.exists())
+        val movedCutout = File(storagePaths.cutoutsDir, "wish_jacket.webp")
+        assertTrue(movedCutout.exists())
+        assertArrayEquals(byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x42), movedCutout.readBytes())
+        assertNull(repository.getWishlistItem("wish_1"))
+        assertEquals(promoted.id, repository.getGarmentById(promoted.id, nowMs)!!.id)
+        assertArrayEquals(emb, repository.getGarmentEmbedding(promoted.id)!!.vectorFp16)
     }
 }

@@ -3,6 +3,7 @@ package com.fitfolio.core.weather
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
@@ -284,12 +285,162 @@ class OpenMeteoAndWeatherSyncTest {
         assertEquals(19.076, reloadedStore.getSelectedLocation().latitude, 1e-4)
     }
 
+    @Test
+    fun `weeklyForecastParses7DaysAndEnforcesSecurityAndValidationGuards`() = runBlocking {
+        // 1. Disallowed host & cleartext HTTP return Result.failure(WeatherSecurityException)
+        val cleartextClient = OpenMeteoClient(
+            baseClient = tls.clientOkHttp,
+            forecastBaseUrl = "http://api.open-meteo.com".toHttpUrl(),
+            geocodingBaseUrl = "https://geocoding-api.open-meteo.com".toHttpUrl(),
+            allowedHosts = OpenMeteoClient.DEFAULT_ALLOWED_HOSTS,
+            maxResponseBytes = OpenMeteoClient.DEFAULT_MAX_RESPONSE_BYTES,
+            clockMs = { nowMs },
+        )
+        val cleartextRes = cleartextClient.fetchWeeklyForecast(28.6139, 77.2090)
+        assertTrue(cleartextRes.isFailure)
+        assertTrue(cleartextRes.exceptionOrNull() is WeatherSecurityException)
+
+        val evilHostClient = OpenMeteoClient(
+            baseClient = tls.clientOkHttp,
+            forecastBaseUrl = "https://evil.example.com".toHttpUrl(),
+            geocodingBaseUrl = "https://geocoding-api.open-meteo.com".toHttpUrl(),
+            allowedHosts = OpenMeteoClient.DEFAULT_ALLOWED_HOSTS,
+            maxResponseBytes = OpenMeteoClient.DEFAULT_MAX_RESPONSE_BYTES,
+            clockMs = { nowMs },
+        )
+        val evilHostRes = evilHostClient.fetchWeeklyForecast(28.6139, 77.2090)
+        assertTrue(evilHostRes.isFailure)
+        assertTrue(evilHostRes.exceptionOrNull() is WeatherSecurityException)
+        assertEquals(0, server.requestCount)
+
+        // 2. Redirect blocked & >256 KB (or tight cap) rejected
+        val normalClient = clientAgainstServer()
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "https://evil.example.com"))
+        val redirectRes = normalClient.fetchWeeklyForecast(28.6139, 77.2090)
+        assertTrue(redirectRes.isFailure)
+        assertTrue(redirectRes.exceptionOrNull() is WeatherSecurityException)
+
+        val largeBody = """{"daily":{"time":["2026-12-03"],"temperature_2m_max":[22.0],"temperature_2m_min":[12.0],"precipitation_probability_max":[10]},"pad":"${"x".repeat(265 * 1024)}"}"""
+        server.enqueue(MockResponse().setResponseCode(200).setBody(largeBody))
+        val oversizedRes = normalClient.fetchWeeklyForecast(28.6139, 77.2090)
+        assertTrue(oversizedRes.isFailure)
+        assertTrue(oversizedRes.exceptionOrNull() is WeatherSecurityException)
+
+        // 3. Invalid bounds / mismatched array lengths return WeatherValidationException
+        val badCoordRes = normalClient.fetchWeeklyForecast(95.0, 77.0)
+        assertTrue(badCoordRes.isFailure)
+        assertTrue(badCoordRes.exceptionOrNull() is WeatherValidationException)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"daily":{"time":["2026-12-03","2026-12-04"],"temperature_2m_max":[20.0],"temperature_2m_min":[10.0,11.0],"precipitation_probability_max":[10,20]}}""",
+            ),
+        )
+        val mismatchRes = normalClient.fetchWeeklyForecast(28.6139, 77.2090)
+        assertTrue(mismatchRes.isFailure)
+        assertTrue(mismatchRes.exceptionOrNull() is WeatherValidationException)
+
+        // 4. Valid 7-day forecast parses all 7 days accurately
+        val sevenDayJson = """
+            {
+              "daily": {
+                "time": ["2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09"],
+                "temperature_2m_max": [24.0, 22.5, 19.0, 18.0, 21.0, 23.0, 25.0],
+                "temperature_2m_min": [14.0, 13.5, 11.0, 10.0, 12.0, 13.0, 15.0],
+                "precipitation_probability_max": [5, 20, 75, 85, 30, 10, 0],
+                "weather_code": [0, 2, 61, 80, 3, 1, 0]
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(sevenDayJson))
+        val okRes = normalClient.fetchWeeklyForecast(28.6139, 77.2090)
+        assertTrue(okRes.isSuccess)
+        val days = okRes.getOrThrow()
+        assertEquals(7, days.size)
+        assertEquals("2026-12-03", days[0].dateIso)
+        assertEquals(14.0, days[0].tempMinC, 1e-6)
+        assertEquals(24.0, days[0].tempMaxC, 1e-6)
+        assertEquals(19.0, days[0].midTempC, 1e-6)
+        assertEquals("Clear sky", days[0].conditionSummary)
+        assertEquals(75, days[2].precipProbPct)
+        assertEquals("Rain", days[2].conditionSummary)
+        assertEquals("Rain showers", days[3].conditionSummary)
+        assertEquals(nowMs, days[0].fetchedEpochMs)
+
+        // Verify query params sent
+        server.takeRequest() // redirect
+        server.takeRequest() // oversized
+        server.takeRequest() // mismatch
+        val validReq = server.takeRequest()
+        assertEquals("/v1/forecast", validReq.requestUrl?.encodedPath)
+        assertEquals("7", validReq.requestUrl?.queryParameter("forecast_days"))
+        assertEquals(
+            "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
+            validReq.requestUrl?.queryParameter("daily"),
+        )
+    }
+
+    @Test
+    fun `weeklyForecastSyncServiceCaches6HoursAndFallsBackOffline`() = runBlocking {
+        val client = clientAgainstServer()
+        val service = WeatherSyncService(
+            wardrobeRepository = wardrobeRepo,
+            openMeteoClient = client,
+            locationStore = locationStore,
+            ttlMs = WeatherSyncService.DEFAULT_CACHE_TTL_MS,
+            clockMs = { nowMs },
+        )
+
+        // 1. Offline with empty cache
+        server.enqueue(MockResponse().setResponseCode(503))
+        val emptyOffline = service.syncWeeklyForecastIfStale()
+        assertEquals(WeatherSyncSource.OFFLINE_DEFAULT_FALLBACK, emptyOffline.source)
+        assertTrue(emptyOffline.forecasts.isEmpty())
+        assertTrue(emptyOffline.isStale)
+        assertNotNull(emptyOffline.errorMessage)
+
+        // 2. Network refresh saves to daily_weather_cache
+        val payload = """
+            {"daily":{"time":["2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09"],"temperature_2m_max":[22,23,21,20,19,22,24],"temperature_2m_min":[12,13,11,10,9,12,14],"precipitation_probability_max":[10,15,60,40,20,5,0],"weather_code":[0,1,61,2,3,0,0]}}
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(payload))
+        val synced = service.syncWeeklyForecastIfStale()
+        assertEquals(WeatherSyncSource.NETWORK_REFRESHED, synced.source)
+        assertFalse(synced.isStale)
+        assertEquals(7, synced.forecasts.size)
+        assertEquals(7, wardrobeRepo.getWeeklyForecastCache().size)
+
+        // 3. Within 6h TTL -> cache hit, 0 network calls
+        val reqCountBefore = server.requestCount
+        nowMs += WeatherSyncService.DEFAULT_CACHE_TTL_MS - 1_000L
+        val cachedHit = service.syncWeeklyForecastIfStale()
+        assertEquals(WeatherSyncSource.CACHE_FRESH, cachedHit.source)
+        assertFalse(cachedHit.isStale)
+        assertEquals(7, cachedHit.forecasts.size)
+        assertEquals(reqCountBefore, server.requestCount)
+
+        // 4. Stale + offline -> falls back to cached 7-day forecast
+        nowMs += 2_000L
+        server.enqueue(MockResponse().setResponseCode(500))
+        val staleOffline = service.syncWeeklyForecastIfStale()
+        assertEquals(WeatherSyncSource.OFFLINE_CACHE_FALLBACK, staleOffline.source)
+        assertTrue(staleOffline.isStale)
+        assertEquals(7, staleOffline.forecasts.size)
+    }
+
     private class FakeWeatherWardrobeRepository : WardrobeRepository {
         private val weatherFlow = MutableStateFlow<WeatherContext?>(null)
+        private val weeklyFlow = MutableStateFlow<List<DailyWeatherForecast>>(emptyList())
         override fun observeWeather(): Flow<WeatherContext?> = weatherFlow
         override suspend fun getWeather(): WeatherContext? = weatherFlow.value
         override suspend fun saveWeather(weather: WeatherContext) {
             weatherFlow.value = weather
+        }
+
+        override fun observeWeeklyForecastCache(): Flow<List<DailyWeatherForecast>> = weeklyFlow
+        override suspend fun getWeeklyForecastCache(): List<DailyWeatherForecast> = weeklyFlow.value
+        override suspend fun saveWeeklyForecastCache(forecasts: List<DailyWeatherForecast>) {
+            weeklyFlow.value = forecasts
         }
 
         override fun observeGarments(): Flow<List<Garment>> = emptyFlow()

@@ -3,13 +3,16 @@ package com.fitfolio.core.model
 import kotlin.math.abs
 
 /**
- * Wardrobe slot occupied by a garment in an outfit tuple `(Top, Bottom, Footwear, Layer?)`.
+ * Wardrobe slot occupied by a garment in either `(Top, Bottom, Footwear, Layer?, Accessory?)`
+ * or `(OnePiece, Footwear, Layer?, Accessory?)`.
  */
 enum class GarmentSlot {
     TOP,
     BOTTOM,
     LAYER,
     FOOTWEAR,
+    ONE_PIECE,
+    ACCESSORY,
 }
 
 /**

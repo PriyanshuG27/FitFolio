@@ -12,6 +12,7 @@ data class BackupManifest(
     val createdAtEpochMs: Long,
     val dbSha256: String,
     val cutoutChecksums: Map<String, String> = emptyMap(),
+    val wishlistChecksums: Map<String, String> = emptyMap(),
 )
 
 data class BackupLimits(
@@ -46,11 +47,13 @@ data class BackupExportResult(
     val manifest: BackupManifest,
     val cutoutCount: Int,
     val dbBytes: Long,
+    val wishlistCount: Int = 0,
 )
 
 data class BackupRestoreResult(
     val manifest: BackupManifest,
     val restoredCutouts: Int,
+    val restoredWishlistCutouts: Int = 0,
 )
 
 class BackupSecurityException(message: String, cause: Throwable? = null) :

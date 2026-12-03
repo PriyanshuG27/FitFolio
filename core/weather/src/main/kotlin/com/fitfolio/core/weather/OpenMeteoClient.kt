@@ -1,6 +1,8 @@
 package com.fitfolio.core.weather
 
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.WeatherContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -18,6 +20,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class WeatherSecurityException(message: String, cause: Throwable? = null) :
     SecurityException(message, cause)
@@ -94,6 +97,46 @@ class OpenMeteoClient internal constructor(
         val payload = executeBoundedGet(url)
         return parseAndValidateForecast(payload, fetchedAtEpochMs = clockMs())
     }
+
+    /**
+     * Fetches a 7-day daily forecast for [latitude] / [longitude], reusing the strict
+     * HTTPS host allowlist, no-redirect, and `<= 256 KB` bounded GET guard.
+     */
+    suspend fun fetchWeeklyForecast(
+        latitude: Double,
+        longitude: Double,
+    ): Result<List<DailyWeatherForecast>> = try {
+        if (!latitude.isFinite() || latitude !in -90.0..90.0) {
+            throw WeatherValidationException("Latitude out of range [-90, 90]: $latitude")
+        }
+        if (!longitude.isFinite() || longitude !in -180.0..180.0) {
+            throw WeatherValidationException("Longitude out of range [-180, 180]: $longitude")
+        }
+        val url = forecastBaseUrl.newBuilder()
+            .addPathSegments("v1/forecast")
+            .addQueryParameter("latitude", String.format(Locale.US, "%.4f", latitude))
+            .addQueryParameter("longitude", String.format(Locale.US, "%.4f", longitude))
+            .addQueryParameter(
+                "daily",
+                "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
+            )
+            .addQueryParameter("forecast_days", WEEKLY_FORECAST_DAYS.toString())
+            .addQueryParameter("timezone", "auto")
+            .build()
+
+        val payload = executeBoundedGet(url)
+        Result.success(parseAndValidateWeeklyForecast(payload, fetchedEpochMs = clockMs()))
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
+    /**
+     * Convenience overload fetching a 7-day forecast for [location].
+     */
+    suspend fun fetchWeeklyForecast(location: WeatherLocation): Result<List<DailyWeatherForecast>> =
+        fetchWeeklyForecast(location.latitude, location.longitude)
 
     /**
      * Searches coarse cities by name using Open-Meteo's geocoding API (no device GPS).
@@ -244,6 +287,94 @@ class OpenMeteoClient internal constructor(
         )
     }
 
+    internal fun parseAndValidateWeeklyForecast(
+        payload: String,
+        fetchedEpochMs: Long,
+    ): List<DailyWeatherForecast> {
+        val dto = try {
+            json.decodeFromString(WeeklyForecastResponseDto.serializer(), payload)
+        } catch (e: SerializationException) {
+            throw WeatherValidationException("Malformed Open-Meteo weekly forecast JSON", e)
+        } catch (e: IllegalArgumentException) {
+            throw WeatherValidationException("Invalid Open-Meteo weekly forecast JSON", e)
+        }
+
+        val daily = dto.daily
+            ?: throw WeatherValidationException("Missing 'daily' weather object in Open-Meteo response")
+        val dates = daily.time
+            ?: throw WeatherValidationException("Missing 'daily.time' in Open-Meteo response")
+        val tempMaxList = daily.temperature2mMax
+            ?: throw WeatherValidationException("Missing 'daily.temperature_2m_max' in Open-Meteo response")
+        val tempMinList = daily.temperature2mMin
+            ?: throw WeatherValidationException("Missing 'daily.temperature_2m_min' in Open-Meteo response")
+        val precipList = daily.precipitationProbabilityMax
+            ?: throw WeatherValidationException("Missing 'daily.precipitation_probability_max' in Open-Meteo response")
+        val weatherCodes = daily.weatherCode
+
+        if (dates.isEmpty() || dates.size > WEEKLY_FORECAST_DAYS) {
+            throw WeatherValidationException("Expected 1..$WEEKLY_FORECAST_DAYS daily entries, got ${dates.size}")
+        }
+        if (tempMaxList.size != dates.size || tempMinList.size != dates.size || precipList.size != dates.size) {
+            throw WeatherValidationException("Mismatched daily forecast array lengths")
+        }
+        if (weatherCodes != null && weatherCodes.size != dates.size) {
+            throw WeatherValidationException("Mismatched daily.weather_code array length")
+        }
+
+        val seenDates = HashSet<String>(dates.size)
+        val results = ArrayList<DailyWeatherForecast>(dates.size)
+        for (i in dates.indices) {
+            val dateIso = dates[i]?.trim()
+                ?: throw WeatherValidationException("Null date at daily.time[$i]")
+            if (!ISO_DATE_REGEX.matches(dateIso) || !seenDates.add(dateIso)) {
+                throw WeatherValidationException("Invalid or duplicate date in daily.time[$i]: $dateIso")
+            }
+
+            val maxC = tempMaxList[i]
+                ?: throw WeatherValidationException("Null temperature_2m_max at index $i")
+            val minC = tempMinList[i]
+                ?: throw WeatherValidationException("Null temperature_2m_min at index $i")
+            val precipRaw = precipList[i]
+                ?: throw WeatherValidationException("Null precipitation_probability_max at index $i")
+
+            if (!minC.isFinite() || minC !in TEMP_C_RANGE) {
+                throw WeatherValidationException("daily temp_min out of valid range $TEMP_C_RANGE: $minC")
+            }
+            if (!maxC.isFinite() || maxC !in TEMP_C_RANGE) {
+                throw WeatherValidationException("daily temp_max out of valid range $TEMP_C_RANGE: $maxC")
+            }
+            if (maxC < minC) {
+                throw WeatherValidationException("daily temp_max ($maxC) < temp_min ($minC)")
+            }
+            if (!precipRaw.isFinite() || precipRaw !in PERCENT_RANGE) {
+                throw WeatherValidationException("daily precip out of valid range $PERCENT_RANGE: $precipRaw")
+            }
+            val precipPct = precipRaw.roundToInt().coerceIn(0, 100)
+
+            val code = if (weatherCodes != null) {
+                weatherCodes[i] ?: throw WeatherValidationException("Null weather_code at index $i")
+            } else {
+                0
+            }
+            if (code !in 0..99) {
+                throw WeatherValidationException("daily weather_code out of WMO range [0, 99]: $code")
+            }
+
+            results.add(
+                DailyWeatherForecast(
+                    dateIso = dateIso,
+                    tempMinC = minC,
+                    tempMaxC = maxC,
+                    precipProbPct = precipPct,
+                    weatherCode = code,
+                    conditionSummary = summarizeWmoWeatherCode(code, precipPct),
+                    fetchedEpochMs = fetchedEpochMs,
+                ),
+            )
+        }
+        return results
+    }
+
     internal fun parseAndValidateGeocoding(payload: String): List<WeatherLocation> {
         val dto = try {
             json.decodeFromString(GeocodingResponseDto.serializer(), payload)
@@ -287,6 +418,20 @@ class OpenMeteoClient internal constructor(
     )
 
     @Serializable
+    private data class WeeklyForecastResponseDto(
+        val daily: DailyWeatherDto? = null,
+    )
+
+    @Serializable
+    private data class DailyWeatherDto(
+        val time: List<String?>? = null,
+        @SerialName("temperature_2m_max") val temperature2mMax: List<Double?>? = null,
+        @SerialName("temperature_2m_min") val temperature2mMin: List<Double?>? = null,
+        @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Double?>? = null,
+        @SerialName("weather_code") val weatherCode: List<Int?>? = null,
+    )
+
+    @Serializable
     private data class GeocodingResponseDto(
         val results: List<GeocodingResultDto>? = null,
     )
@@ -307,6 +452,7 @@ class OpenMeteoClient internal constructor(
         const val MIN_CITY_QUERY_LENGTH = 2
         const val MAX_CITY_QUERY_LENGTH = 80
         const val MAX_CITY_RESULTS = 10
+        const val WEEKLY_FORECAST_DAYS = 7
 
         val DEFAULT_ALLOWED_HOSTS: Set<String> = setOf(HOST_FORECAST, HOST_GEOCODING)
         val DEFAULT_FORECAST_URL: HttpUrl = "https://$HOST_FORECAST".toHttpUrl()
@@ -315,6 +461,21 @@ class OpenMeteoClient internal constructor(
         val TEMP_C_RANGE = -50.0..60.0
         val APPARENT_TEMP_C_RANGE = -60.0..65.0
         val PERCENT_RANGE = 0.0..100.0
+        private val ISO_DATE_REGEX = Regex("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$")
+
+        internal fun summarizeWmoWeatherCode(code: Int, precipProbPct: Int): String = when (code) {
+            0 -> "Clear sky"
+            1, 2 -> "Partly cloudy"
+            3 -> "Overcast"
+            45, 48 -> "Foggy"
+            in 51..57 -> "Drizzle"
+            in 61..67 -> "Rain"
+            in 71..77 -> "Snow"
+            in 80..82 -> "Rain showers"
+            in 85..86 -> "Snow showers"
+            in 95..99 -> "Thunderstorm"
+            else -> if (precipProbPct >= 50) "Rain likely" else "Variable"
+        }
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)

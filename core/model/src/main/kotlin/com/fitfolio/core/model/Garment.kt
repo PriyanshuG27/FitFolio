@@ -87,6 +87,7 @@ data class Garment(
     val totalWears: Int = 0,
     val createdAtEpochMs: Long = 0L,
     val mannequinOffset: MannequinAnchorOffset = MannequinAnchorOffset(),
+    val isDraft: Boolean = false,
 ) {
     /** Derived neutrality flag; always reflects current [primaryColor] across `.copy(...)`. */
     val isNeutral: Boolean = primaryColor.isNeutral

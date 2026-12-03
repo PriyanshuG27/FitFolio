@@ -59,6 +59,7 @@ class FitFolioDatabaseMigrationTest {
                         FitFolioDatabase.MIGRATION_1_2,
                         FitFolioDatabase.MIGRATION_2_3,
                         FitFolioDatabase.MIGRATION_3_4,
+                        FitFolioDatabase.MIGRATION_4_5,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -172,14 +173,14 @@ class FitFolioDatabaseMigrationTest {
         assertNotNull(tripPack)
         assertEquals(listOf("t1", "b1", "s1"), tripPack!!.garmentIds)
 
-        // PRAGMA user_version must now be 4 and user_taste_model starts empty.
+        // PRAGMA user_version must now be 5 and user_taste_model starts empty.
         val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
             conn.usePrepared("PRAGMA user_version") { stmt ->
                 stmt.step()
                 stmt.getLong(0)
             }
         }
-        assertEquals(4L, migratedVersion)
+        assertEquals(5L, migratedVersion)
         assertNull(repository.getUserTasteModel())
         assertNull(repository.observeUserTasteModel().first())
 
@@ -274,7 +275,7 @@ class FitFolioDatabaseMigrationTest {
                 stmt.getLong(0)
             }
         }
-        assertEquals(4L, migratedVersion)
+        assertEquals(5L, migratedVersion)
 
         val customTopOffset = MannequinAnchorOffset(offsetX = 0.45f, offsetY = -0.3f, scale = 1.35f, rotationDegrees = 18f)
         val customBottomOffset = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f, rotationDegrees = -22f)
@@ -318,6 +319,129 @@ class FitFolioDatabaseMigrationTest {
         )
         repository.upsertGarment(rotatedShoe)
         assertEquals(24f, repository.getGarmentById("s1", nowEpochMs = 2_000L)!!.mannequinOffset.rotationDegrees)
+    }
+
+    /**
+     * Verifies Migration(4, 5) preserves all v4 rows across garments/outfit_logs/taste/etc.,
+     * defaults is_draft = 0, recreates outfit_logs with nullable top_id/bottom_id + one_piece_id +
+     * accessory_ids_json while keeping indices, and creates planned_outfits, favorite_outfits,
+     * store_wishlist, and daily_weather_cache cleanly.
+     */
+    @Test
+    fun migration4To5() = runBlocking {
+        val embBytes = Float16Codec.encodeEmbedding(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 5) / 10.0f },
+        )
+        createSeededV4DatabaseFile(storagePaths.databaseFile, embBytes)
+
+        val garments = repository.getAllGarments(nowEpochMs = 2_000L).associateBy { it.id }
+        assertEquals(setOf("t1", "b1", "s1"), garments.keys)
+        assertEquals(false, garments.getValue("t1").isDraft)
+        assertEquals(
+            MannequinAnchorOffset(offsetX = 0.1f, offsetY = -0.1f, scale = 1.15f, rotationDegrees = 12f),
+            garments.getValue("t1").mannequinOffset,
+        )
+        assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
+
+        val logs = repository.observeRecentLogs(10).first()
+        assertEquals(2, logs.size)
+        val v4Log = logs.first { it.id == "log_v1" }
+        assertEquals("t1", v4Log.topId)
+        assertEquals("b1", v4Log.bottomId)
+        assertNull(v4Log.onePieceId)
+        assertEquals(emptyList<String>(), v4Log.accessoryIds)
+
+        val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
+            conn.usePrepared("PRAGMA user_version") { stmt ->
+                stmt.step()
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(5L, migratedVersion)
+
+        // Verify v5 tables & one-piece/draft writes work after 4 -> 5 migration
+        val draftDress = com.fitfolio.core.model.Garment(
+            id = "op_draft",
+            name = "Midi Dress Draft",
+            slot = com.fitfolio.core.model.GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.NAVY,
+            lightnessTier = com.fitfolio.core.model.LightnessTier.DARK,
+            formality = 3,
+            fit = com.fitfolio.core.model.GarmentFit.REGULAR,
+            pattern = com.fitfolio.core.model.GarmentPattern.SOLID,
+            fabric = com.fitfolio.core.model.FabricClass.COTTON_KNIT,
+            warmth = com.fitfolio.core.model.WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+            createdAtEpochMs = 3_000L,
+            isDraft = true,
+        )
+        repository.upsertGarment(draftDress)
+        assertEquals(3, repository.getAllGarments(2_000L).size)
+        assertEquals(listOf("op_draft"), repository.getDraftGarments(2_000L).map { it.id })
+
+        repository.confirmDraftGarments(listOf("op_draft"))
+        assertEquals(4, repository.getAllGarments(2_000L).size)
+        assertEquals(emptyList<com.fitfolio.core.model.Garment>(), repository.getDraftGarments(2_000L))
+
+        val watch = draftDress.copy(
+            id = "acc1",
+            name = "Leather Watch",
+            slot = com.fitfolio.core.model.GarmentSlot.ACCESSORY,
+            subCategory = "Watch",
+            isDraft = false,
+            wearLimit = 0,
+        )
+        repository.upsertGarment(watch)
+
+        repository.recordWoreOutfit(
+            onePieceId = "op_draft",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            lane = OccasionLane.DATE,
+            nowEpochMs = 5_000L,
+        )
+        val latestLog = repository.observeRecentLogs(1).first().single()
+        assertNull(latestLog.topId)
+        assertNull(latestLog.bottomId)
+        assertEquals("op_draft", latestLog.onePieceId)
+        assertEquals(listOf("acc1"), latestLog.accessoryIds)
+
+        val planned = com.fitfolio.core.model.PlannedOutfit(
+            dateIso = "2026-12-05",
+            lane = OccasionLane.DATE,
+            onePieceId = "op_draft",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            notes = "Dinner",
+            createdAtEpochMs = 6_000L,
+        )
+        repository.upsertPlannedOutfit(planned)
+        assertEquals(planned, repository.getPlannedOutfit("2026-12-05"))
+
+        val favorite = com.fitfolio.core.model.FavoriteOutfit(
+            id = "fav_1",
+            title = "Go-To Date Look",
+            lane = OccasionLane.DATE,
+            onePieceId = "op_draft",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            createdAtEpochMs = 6_500L,
+        )
+        repository.upsertFavoriteOutfit(favorite)
+        assertEquals(favorite, repository.getFavoriteOutfit("fav_1"))
+
+        val forecast = com.fitfolio.core.model.DailyWeatherForecast(
+            dateIso = "2026-12-05",
+            tempMinC = 14.0,
+            tempMaxC = 23.0,
+            precipProbPct = 20,
+            weatherCode = 1,
+            conditionSummary = "Partly cloudy",
+            fetchedEpochMs = 7_000L,
+        )
+        repository.saveWeeklyForecastCache(listOf(forecast))
+        assertEquals(listOf(forecast), repository.getWeeklyForecastCache())
     }
 
     companion object {
@@ -487,6 +611,32 @@ class FitFolioDatabaseMigrationTest {
                     stmt.step()
                 }
                 conn.execSQL("PRAGMA user_version = 2")
+            } finally {
+                conn.close()
+            }
+        }
+
+        internal fun createSeededV4DatabaseFile(
+            dbFile: File,
+            topEmbeddingFp16: ByteArray = Float16Codec.encodeEmbedding(
+                FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.1f },
+            ),
+            tasteState: UserTasteModelState = UserTasteModelState.initial(),
+        ) {
+            createSeededV2DatabaseFile(dbFile, topEmbeddingFp16, tasteState)
+            val conn = BundledSQLiteDriver().open(dbFile.absolutePath)
+            try {
+                runBlocking {
+                    FitFolioDatabase.MIGRATION_2_3.migrate(conn)
+                    FitFolioDatabase.MIGRATION_3_4.migrate(conn)
+                }
+                conn.execSQL(
+                    "UPDATE garments SET mannequin_offset_x = 0.1, mannequin_offset_y = -0.1, mannequin_scale = 1.15, mannequin_rotation_deg = 12.0 WHERE id = 't1'",
+                )
+                conn.execSQL(
+                    "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '789a8818030779eee54b08beba282a82')",
+                )
+                conn.execSQL("PRAGMA user_version = 4")
             } finally {
                 conn.close()
             }

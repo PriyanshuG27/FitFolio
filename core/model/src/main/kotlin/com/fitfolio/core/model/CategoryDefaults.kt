@@ -17,8 +17,9 @@ data class CategoryDefault(
 )
 
 /**
- * Single source of truth for expanded Phase 2 Category-Driven Smart Defaults (30 presets)
- * aligned 1:1 with `fashion_prompts_manifest.json` plus backward-compatible Phase 1 aliases.
+ * Single source of truth for expanded Category-Driven Smart Defaults (42 presets)
+ * across TOP, BOTTOM, FOOTWEAR, LAYER, ONE_PIECE, and ACCESSORY, aligned with
+ * `fashion_prompts_manifest.json` plus backward-compatible Phase 1 aliases.
  * Preserves the distinction between Hoodies (`RELAXED_OVERSIZED`) and `Sweatshirt` (`REGULAR`)
  * for `bulky_hoodie_layer`.
  */
@@ -334,6 +335,133 @@ object CategoryDefaults {
             fabric = FabricClass.WOOL,
             occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
             wearLimit = 6,
+        ),
+
+        // ONE_PIECE (5)
+        CategoryDefault(
+            subCategory = "Dress",
+            slot = GarmentSlot.ONE_PIECE,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 2,
+        ),
+        CategoryDefault(
+            subCategory = "Jumpsuit",
+            slot = GarmentSlot.ONE_PIECE,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            warmth = WarmthTier.MID,
+            fabric = FabricClass.CHINO_TWILL,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 2,
+        ),
+        CategoryDefault(
+            subCategory = "Romper",
+            slot = GarmentSlot.ONE_PIECE,
+            formality = 2,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.OUTING),
+            wearLimit = 1,
+        ),
+        CategoryDefault(
+            subCategory = "Co-ord Set",
+            slot = GarmentSlot.ONE_PIECE,
+            formality = 2,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            warmth = WarmthTier.MID,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING),
+            wearLimit = 2,
+        ),
+        CategoryDefault(
+            subCategory = "Kurta Set",
+            slot = GarmentSlot.ONE_PIECE,
+            formality = 4,
+            fit = GarmentFit.REGULAR,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.OXFORD_POPLIN,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 2,
+        ),
+
+        // ACCESSORY (7)
+        CategoryDefault(
+            subCategory = "Watch",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.LEATHER_SUEDE,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 0,
+            isVersatileBridge = true,
+        ),
+        CategoryDefault(
+            subCategory = "Belt",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 3,
+            fit = GarmentFit.SLIM,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.LEATHER_DRESS,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 0,
+            isVersatileBridge = true,
+        ),
+        CategoryDefault(
+            subCategory = "Cap / Hat",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 1,
+            fit = GarmentFit.REGULAR,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.CANVAS,
+            occasions = setOf(OccasionLane.GYM, OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING),
+            wearLimit = 0,
+        ),
+        CategoryDefault(
+            subCategory = "Minimal Necklace",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 3,
+            fit = GarmentFit.SLIM,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.LEATHER_SUEDE,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 0,
+        ),
+        CategoryDefault(
+            subCategory = "Sunglasses",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.CANVAS,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 0,
+        ),
+        CategoryDefault(
+            subCategory = "Scarf",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 3,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            warmth = WarmthTier.MID,
+            fabric = FabricClass.WOOL,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            wearLimit = 5,
+        ),
+        CategoryDefault(
+            subCategory = "Tote Bag",
+            slot = GarmentSlot.ACCESSORY,
+            formality = 2,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            warmth = WarmthTier.LIGHT,
+            fabric = FabricClass.CANVAS,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING),
+            wearLimit = 0,
+            isVersatileBridge = true,
         ),
     )
 

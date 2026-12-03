@@ -10,7 +10,9 @@ import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.database.util.TasteModelBlobCodec
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
@@ -21,6 +23,8 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.OutfitRatingLevel
+import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
@@ -116,6 +120,30 @@ class Float16CodecAndValidatorTest {
         for (bad in listOf("", "../evil.webp", "sub/evil.webp", "sub\\evil.webp", "evil.png", "bad\u0000.webp", "..")) {
             assertThrows(IllegalArgumentException::class.java) {
                 CutoutPathValidator.resolveCutoutFile(tempDir, bad)
+            }
+        }
+
+        // Wishlist path validator supports both flat names and "wishlist/<name>.webp"
+        assertEquals("", CutoutPathValidator.validateRelativeWishlistPath("", allowEmpty = true))
+        assertEquals("wish_01.webp", CutoutPathValidator.validateRelativeWishlistPath("wish_01.webp"))
+        assertEquals("wishlist/wish_01.webp", CutoutPathValidator.validateRelativeWishlistPath("wishlist/wish_01.webp"))
+        assertEquals("wish_01.webp", CutoutPathValidator.extractWishlistFilename("wishlist/wish_01.webp"))
+        assertEquals(File(tempDir.canonicalFile, "wish_01.webp"), CutoutPathValidator.resolveWishlistFile(tempDir, "wish_01.webp"))
+        assertEquals(File(tempDir.canonicalFile, "wish_01.webp"), CutoutPathValidator.resolveWishlistFile(tempDir, "wishlist/wish_01.webp"))
+
+        for (badWish in listOf(
+            "",
+            "../evil.webp",
+            "wishlist/../../evil.webp",
+            "wishlist/nested/evil.webp",
+            "other/evil.webp",
+            "/etc/evil.webp",
+            "wishlist\\evil.webp",
+            "wishlist/evil.png",
+            "wishlist/bad\u0000.webp",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                CutoutPathValidator.resolveWishlistFile(tempDir, badWish)
             }
         }
     }
@@ -233,6 +261,77 @@ class Float16CodecAndValidatorTest {
 
         val logWithoutRating = logWithRating.copy(id = "log_w", action = OutfitAction.WORE, ratingValue = null)
         assertNull(logWithoutRating.toEntity().toDomain().ratingValue)
+
+        // v5 mappers: draft garment, one-piece outfit log, planned, favorite, wishlist, daily forecast
+        val draftEntity = garment.copy(isDraft = true).toEntity()
+        assertTrue(draftEntity.isDraft)
+        assertTrue(draftEntity.toDomain().isDraft)
+
+        val onePieceLog = OutfitLog(
+            id = "log_op",
+            onePieceId = "op1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1", "acc2"),
+            lane = OccasionLane.DATE,
+            action = OutfitAction.WORE,
+            loggedAtEpochMs = 4_000L,
+        )
+        assertEquals(onePieceLog, onePieceLog.toEntity().toDomain())
+
+        val planned = PlannedOutfit(
+            dateIso = "2026-12-08",
+            lane = OccasionLane.COLLEGE,
+            onePieceId = "op1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            notes = "Lab demo",
+            createdAtEpochMs = 5_000L,
+        )
+        assertEquals(planned, planned.toEntity().toDomain())
+
+        val fav = FavoriteOutfit(
+            id = "fav_m",
+            title = "Weekend Fav",
+            lane = OccasionLane.OUTING,
+            topId = "t1",
+            bottomId = "b1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            createdAtEpochMs = 6_000L,
+        )
+        assertEquals(fav, fav.toEntity().toDomain())
+
+        val wish = StoreWishlistItem(
+            id = "w_m",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.NAVY,
+            lightnessTier = LightnessTier.DARK,
+            formality = 3,
+            warmth = WarmthTier.LIGHT,
+            fit = GarmentFit.REGULAR,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.DATE),
+            cutoutPath = "wishlist/w_m.webp",
+            embeddingFp16 = byteArrayOf(1, 2, 3, 4),
+            priceNote = "$60",
+            brandNote = "Zara",
+            addedEpochMs = 7_000L,
+            lastVersatilityPct = 70,
+            lastNewOutfitsCount = 9,
+        )
+        assertEquals(wish, wish.toEntity().toDomain())
+
+        val forecast = DailyWeatherForecast(
+            dateIso = "2026-12-08",
+            tempMinC = 11.5,
+            tempMaxC = 20.5,
+            precipProbPct = 40,
+            weatherCode = 61,
+            conditionSummary = "Rain",
+            fetchedEpochMs = 8_000L,
+        )
+        assertEquals(forecast, forecast.toEntity().toDomain())
     }
 
     @Test

@@ -170,6 +170,223 @@ class Phase3ModelsTest {
         assertFalse(EdgeAiCapability.DISABLED_BY_USER.isUsable)
     }
 
+    @Test
+    fun `outfit candidate and outfit log enforce one-piece XOR and accessory invariants`() {
+        val top = sampleGarment("t1", GarmentSlot.TOP)
+        val bottom = sampleGarment("b1", GarmentSlot.BOTTOM)
+        val shoe = sampleGarment("s1", GarmentSlot.FOOTWEAR)
+        val layer = sampleGarment("l1", GarmentSlot.LAYER)
+        val dress = sampleGarment("op1", GarmentSlot.ONE_PIECE)
+        val watch = sampleGarment("acc1", GarmentSlot.ACCESSORY)
+
+        val stdCandidate = OutfitCandidate(
+            top = top,
+            bottom = bottom,
+            footwear = shoe,
+            layer = layer,
+            accessory = watch,
+            score = 88.0,
+            ruleScore = 88.0,
+            colorScore = 85.0,
+            silhouetteScore = 86.0,
+            footwearScore = 90.0,
+            faceScore = 82.0,
+            untriedMatch = UntriedMatchMetadata(isUntried = false),
+        )
+        assertFalse(stdCandidate.isOnePiece)
+        assertEquals(top, stdCandidate.slotGarment(GarmentSlot.TOP))
+        assertEquals(watch, stdCandidate.slotGarment(GarmentSlot.ACCESSORY))
+        assertEquals(null, stdCandidate.slotGarment(GarmentSlot.ONE_PIECE))
+        assertEquals(listOf(top, bottom, shoe, layer, watch), stdCandidate.garments())
+
+        val onePieceCandidate = OutfitCandidate(
+            onePiece = dress,
+            footwear = shoe,
+            layer = layer,
+            accessory = watch,
+            score = 90.0,
+            ruleScore = 90.0,
+            colorScore = 89.0,
+            silhouetteScore = 88.0,
+            footwearScore = 91.0,
+            faceScore = 85.0,
+            untriedMatch = UntriedMatchMetadata(isUntried = true),
+        )
+        assertTrue(onePieceCandidate.isOnePiece)
+        assertEquals(dress, onePieceCandidate.slotGarment(GarmentSlot.ONE_PIECE))
+        assertEquals(null, onePieceCandidate.slotGarment(GarmentSlot.TOP))
+        assertEquals(listOf(dress, shoe, layer, watch), onePieceCandidate.garments())
+        assertTrue(onePieceCandidate.label().contains("op1"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            OutfitCandidate(
+                top = top,
+                bottom = bottom,
+                onePiece = dress,
+                footwear = shoe,
+                score = 80.0,
+                ruleScore = 80.0,
+                colorScore = 80.0,
+                silhouetteScore = 80.0,
+                footwearScore = 80.0,
+                faceScore = 80.0,
+                untriedMatch = UntriedMatchMetadata(isUntried = false),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OutfitCandidate(
+                top = top,
+                footwear = shoe,
+                score = 80.0,
+                ruleScore = 80.0,
+                colorScore = 80.0,
+                silhouetteScore = 80.0,
+                footwearScore = 80.0,
+                faceScore = 80.0,
+                untriedMatch = UntriedMatchMetadata(isUntried = false),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OutfitCandidate(
+                onePiece = top,
+                footwear = shoe,
+                score = 80.0,
+                ruleScore = 80.0,
+                colorScore = 80.0,
+                silhouetteScore = 80.0,
+                footwearScore = 80.0,
+                faceScore = 80.0,
+                untriedMatch = UntriedMatchMetadata(isUntried = false),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OutfitCandidate(
+                onePiece = dress,
+                footwear = shoe,
+                accessory = top,
+                score = 80.0,
+                ruleScore = 80.0,
+                colorScore = 80.0,
+                silhouetteScore = 80.0,
+                footwearScore = 80.0,
+                faceScore = 80.0,
+                untriedMatch = UntriedMatchMetadata(isUntried = false),
+            )
+        }
+
+        val onePieceLog = OutfitLog(
+            id = "log_op",
+            onePieceId = "op1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            lane = OccasionLane.DATE,
+            action = OutfitAction.WORE,
+        )
+        assertTrue(onePieceLog.isOnePiece)
+        assertEquals(listOf("op1", "s1", "acc1"), onePieceLog.garmentIds())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            OutfitLog(
+                id = "bad_log_both",
+                topId = "t1",
+                bottomId = "b1",
+                onePieceId = "op1",
+                footwearId = "s1",
+                lane = OccasionLane.DATE,
+                action = OutfitAction.WORE,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OutfitLog(
+                id = "bad_log_neither",
+                footwearId = "s1",
+                lane = OccasionLane.DATE,
+                action = OutfitAction.WORE,
+            )
+        }
+    }
+
+    @Test
+    fun `planned outfit, favorite outfit, wishlist item, and daily forecast enforce domain contracts`() {
+        val planned = PlannedOutfit(
+            dateIso = "2026-12-03",
+            lane = OccasionLane.COLLEGE,
+            onePieceId = "op1",
+            footwearId = "s1",
+            accessoryIds = listOf("acc1"),
+            notes = "Presentation day",
+            createdAtEpochMs = 1_000L,
+        )
+        assertTrue(planned.isOnePiece)
+        assertEquals(listOf("op1", "s1", "acc1"), planned.garmentIds())
+        assertThrows(IllegalArgumentException::class.java) {
+            planned.copy(dateIso = "2026/12/03")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            planned.copy(topId = "t1")
+        }
+
+        val fav = FavoriteOutfit(
+            id = "fav_1",
+            title = "Smart Casual",
+            lane = OccasionLane.OUTING,
+            topId = "t1",
+            bottomId = "b1",
+            footwearId = "s1",
+            layerId = "l1",
+            accessoryIds = listOf("acc1", "acc2"),
+            createdAtEpochMs = 2_000L,
+        )
+        assertFalse(fav.isOnePiece)
+        assertEquals(listOf("t1", "b1", "s1", "l1", "acc1", "acc2"), fav.garmentIds())
+        assertThrows(IllegalArgumentException::class.java) { fav.copy(title = "  ") }
+
+        val wishA = StoreWishlistItem(
+            id = "w1",
+            slot = GarmentSlot.LAYER,
+            subCategory = "Overshirt/Shacket",
+            primaryColor = ColorBucket.OLIVE,
+            lightnessTier = LightnessTier.MID,
+            formality = 3,
+            warmth = WarmthTier.MID,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            fabric = FabricClass.CHINO_TWILL,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING),
+            cutoutPath = "w1.webp",
+            embeddingFp16 = byteArrayOf(1, 2, 3),
+            priceNote = "$49",
+            brandNote = "Uniqlo",
+            addedEpochMs = 3_000L,
+            lastVersatilityPct = 78,
+            lastNewOutfitsCount = 14,
+        )
+        val wishB = wishA.copy(embeddingFp16 = byteArrayOf(1, 2, 3))
+        assertEquals(wishA, wishB)
+        assertEquals(wishA.hashCode(), wishB.hashCode())
+        assertEquals("Uniqlo Overshirt/Shacket", wishA.toCandidateGarment().name)
+        assertThrows(IllegalArgumentException::class.java) { wishA.copy(formality = 6) }
+        assertThrows(IllegalArgumentException::class.java) { wishA.copy(lastVersatilityPct = 101) }
+
+        val forecast = DailyWeatherForecast(
+            dateIso = "2026-12-04",
+            tempMinC = 12.0,
+            tempMaxC = 22.0,
+            precipProbPct = 35,
+            weatherCode = 2,
+            conditionSummary = "Partly cloudy",
+            fetchedEpochMs = 4_000L,
+        )
+        assertEquals(17.0, forecast.midTempC, 1e-6)
+        assertEquals(17.0, forecast.toWeatherContext().tempC, 1e-6)
+        assertEquals(35.0, forecast.toWeatherContext().precipProb, 1e-6)
+        assertThrows(IllegalArgumentException::class.java) {
+            forecast.copy(tempMinC = 25.0, tempMaxC = 20.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            forecast.copy(precipProbPct = 105)
+        }
+    }
+
     private fun sampleGarment(id: String, slot: GarmentSlot) = Garment(
         id = id,
         name = id,

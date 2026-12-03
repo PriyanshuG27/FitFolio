@@ -80,12 +80,16 @@ data class WeakestPieceDiagnosis(
 
 /**
  * Evaluated outfit candidate with full component breakdown.
+ * Supports either `(top, bottom, footwear, layer?, accessory?)` or
+ * `(onePiece, footwear, layer?, accessory?)` exclusively.
  */
 data class OutfitCandidate(
-    val top: Garment,
-    val bottom: Garment,
+    val top: Garment? = null,
+    val bottom: Garment? = null,
     val footwear: Garment,
     val layer: Garment? = null,
+    val onePiece: Garment? = null,
+    val accessory: Garment? = null,
     val score: Double,
     val ruleScore: Double,
     val colorScore: Double,
@@ -98,20 +102,54 @@ data class OutfitCandidate(
     val untriedMatch: UntriedMatchMetadata,
     val weakestPieceDiagnosis: WeakestPieceDiagnosis? = null,
 ) {
+    init {
+        val isStandard = onePiece == null && top != null && bottom != null
+        val isSinglePiece = onePiece != null && top == null && bottom == null
+        require(isStandard || isSinglePiece) {
+            "OutfitCandidate must specify either (top, bottom) or (onePiece) exclusively"
+        }
+        top?.let {
+            require(it.slot == GarmentSlot.TOP) { "top must have slot TOP, got ${it.slot}" }
+        }
+        bottom?.let {
+            require(it.slot == GarmentSlot.BOTTOM) { "bottom must have slot BOTTOM, got ${it.slot}" }
+        }
+        onePiece?.let {
+            require(it.slot == GarmentSlot.ONE_PIECE) { "onePiece must have slot ONE_PIECE, got ${it.slot}" }
+        }
+        require(footwear.slot == GarmentSlot.FOOTWEAR) {
+            "footwear must have slot FOOTWEAR, got ${footwear.slot}"
+        }
+        layer?.let {
+            require(it.slot == GarmentSlot.LAYER) { "layer must have slot LAYER, got ${it.slot}" }
+        }
+        accessory?.let {
+            require(it.slot == GarmentSlot.ACCESSORY) { "accessory must have slot ACCESSORY, got ${it.slot}" }
+        }
+    }
+
+    val isOnePiece: Boolean
+        get() = onePiece != null
+
     val isUntriedMatch: Boolean
         get() = untriedMatch.isUntried
 
-    fun label(): String = if (layer != null) {
-        "${top.name} + ${layer.name} + ${bottom.name} + ${footwear.name}"
-    } else {
-        "${top.name} + ${bottom.name} + ${footwear.name}"
+    fun slotGarment(slot: GarmentSlot): Garment? = when (slot) {
+        GarmentSlot.TOP -> top
+        GarmentSlot.BOTTOM -> bottom
+        GarmentSlot.FOOTWEAR -> footwear
+        GarmentSlot.LAYER -> layer
+        GarmentSlot.ONE_PIECE -> onePiece
+        GarmentSlot.ACCESSORY -> accessory
     }
 
-    fun garments(): List<Garment> = if (layer != null) {
-        listOf(top, bottom, footwear, layer)
+    fun label(): String = if (onePiece != null) {
+        listOfNotNull(onePiece, layer, footwear, accessory).joinToString(" + ") { it.name }
     } else {
-        listOf(top, bottom, footwear)
+        listOfNotNull(top, layer, bottom, footwear, accessory).joinToString(" + ") { it.name }
     }
+
+    fun garments(): List<Garment> = listOfNotNull(onePiece, top, bottom, footwear, layer, accessory)
 }
 
 /**
