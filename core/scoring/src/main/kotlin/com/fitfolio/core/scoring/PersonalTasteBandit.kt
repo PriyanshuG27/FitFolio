@@ -3,9 +3,11 @@ package com.fitfolio.core.scoring
 import com.fitfolio.core.model.ColorGroup
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
+import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserTasteModelState
 import kotlin.math.abs
@@ -207,13 +209,29 @@ object PersonalTasteBandit {
     }
 
     /**
-     * Extracts the 48-dimensional L2-normalized LinUCB feature vector for an outfit tuple and context.
+     * Extracts the 48-dimensional L2-normalized LinUCB feature vector for a 2-piece outfit tuple and context.
      */
     fun extractFeatures(
         top: Garment,
         bottom: Garment,
         footwear: Garment,
         layer: Garment? = null,
+        context: ScoringContext,
+    ): FloatArray = extractFeatures(
+        top = top,
+        bottom = bottom,
+        footwear = footwear,
+        layer = layer,
+        accessory = null,
+        context = context,
+    )
+
+    fun extractFeatures(
+        top: Garment,
+        bottom: Garment,
+        footwear: Garment,
+        layer: Garment?,
+        accessory: Garment?,
         context: ScoringContext,
     ): FloatArray {
         val out = FloatArray(FEATURE_DIM)
@@ -223,6 +241,29 @@ object PersonalTasteBandit {
             bottom = bottom,
             footwear = footwear,
             layer = layer,
+            accessory = accessory,
+            context = context,
+        )
+        return out
+    }
+
+    /**
+     * Extracts the 48-dimensional L2-normalized LinUCB feature vector for a 1-piece outfit tuple and context.
+     */
+    fun extractOnePieceFeatures(
+        onePiece: Garment,
+        footwear: Garment,
+        layer: Garment? = null,
+        accessory: Garment? = null,
+        context: ScoringContext,
+    ): FloatArray {
+        val out = FloatArray(FEATURE_DIM)
+        extractOnePieceFeaturesInto(
+            out = out,
+            onePiece = onePiece,
+            footwear = footwear,
+            layer = layer,
+            accessory = accessory,
             context = context,
         )
         return out
@@ -231,13 +272,11 @@ object PersonalTasteBandit {
     fun extractFeatures(
         outfit: OutfitCandidate,
         context: ScoringContext,
-    ): FloatArray = extractFeatures(
-        top = outfit.top,
-        bottom = outfit.bottom,
-        footwear = outfit.footwear,
-        layer = outfit.layer,
-        context = context,
-    )
+    ): FloatArray {
+        val out = FloatArray(FEATURE_DIM)
+        extractFeaturesInto(out = out, outfit = outfit, context = context)
+        return out
+    }
 
     /**
      * Populates caller-provided [out] (`size == 48`) with the L2-normalized LinUCB feature vector.
@@ -250,33 +289,122 @@ object PersonalTasteBandit {
         layer: Garment? = null,
         context: ScoringContext,
     ) {
+        extractFeaturesInto(
+            out = out,
+            top = top,
+            bottom = bottom,
+            footwear = footwear,
+            layer = layer,
+            accessory = null,
+            context = context,
+        )
+    }
+
+    fun extractFeaturesInto(
+        out: FloatArray,
+        top: Garment,
+        bottom: Garment,
+        footwear: Garment,
+        layer: Garment?,
+        accessory: Garment?,
+        context: ScoringContext,
+    ) {
         val embeddings = context.embeddingsByGarmentId
         val topVec: FloatArray?
         val bottomVec: FloatArray?
         val footwearVec: FloatArray?
         val layerVec: FloatArray?
+        val accessoryVec: FloatArray?
         if (embeddings.isEmpty()) {
             topVec = null
             bottomVec = null
             footwearVec = null
             layerVec = null
+            accessoryVec = null
         } else {
             val scratch768 = FloatArray(EMBEDDING_DIM)
             topVec = projectEmbeddingInto(embeddings[top.id], scratch768)
             bottomVec = projectEmbeddingInto(embeddings[bottom.id], scratch768)
             footwearVec = projectEmbeddingInto(embeddings[footwear.id], scratch768)
             layerVec = if (layer != null) projectEmbeddingInto(embeddings[layer.id], scratch768) else null
+            accessoryVec = if (accessory != null) projectEmbeddingInto(embeddings[accessory.id], scratch768) else null
         }
-        assembleFeaturesInto(
+        if (accessory == null) {
+            assembleTwoPieceCoreFeaturesInto(
+                out = out,
+                top = top,
+                bottom = bottom,
+                footwear = footwear,
+                layer = layer,
+                topVec = topVec,
+                bottomVec = bottomVec,
+                footwearVec = footwearVec,
+                layerVec = layerVec,
+                lane = context.lane,
+                tempC = context.weather.tempC,
+                precipProb = context.weather.precipProb,
+            )
+        } else {
+            assembleExtendedFeaturesInto(
+                out = out,
+                top = top,
+                bottom = bottom,
+                onePiece = null,
+                footwear = footwear,
+                layer = layer,
+                accessory = accessory,
+                topVec = topVec,
+                bottomVec = bottomVec,
+                onePieceVec = null,
+                footwearVec = footwearVec,
+                layerVec = layerVec,
+                accessoryVec = accessoryVec,
+                lane = context.lane,
+                tempC = context.weather.tempC,
+                precipProb = context.weather.precipProb,
+            )
+        }
+    }
+
+    fun extractOnePieceFeaturesInto(
+        out: FloatArray,
+        onePiece: Garment,
+        footwear: Garment,
+        layer: Garment? = null,
+        accessory: Garment? = null,
+        context: ScoringContext,
+    ) {
+        val embeddings = context.embeddingsByGarmentId
+        val onePieceVec: FloatArray?
+        val footwearVec: FloatArray?
+        val layerVec: FloatArray?
+        val accessoryVec: FloatArray?
+        if (embeddings.isEmpty()) {
+            onePieceVec = null
+            footwearVec = null
+            layerVec = null
+            accessoryVec = null
+        } else {
+            val scratch768 = FloatArray(EMBEDDING_DIM)
+            onePieceVec = projectEmbeddingInto(embeddings[onePiece.id], scratch768)
+            footwearVec = projectEmbeddingInto(embeddings[footwear.id], scratch768)
+            layerVec = if (layer != null) projectEmbeddingInto(embeddings[layer.id], scratch768) else null
+            accessoryVec = if (accessory != null) projectEmbeddingInto(embeddings[accessory.id], scratch768) else null
+        }
+        assembleExtendedFeaturesInto(
             out = out,
-            top = top,
-            bottom = bottom,
+            top = null,
+            bottom = null,
+            onePiece = onePiece,
             footwear = footwear,
             layer = layer,
-            topVec = topVec,
-            bottomVec = bottomVec,
+            accessory = accessory,
+            topVec = null,
+            bottomVec = null,
+            onePieceVec = onePieceVec,
             footwearVec = footwearVec,
             layerVec = layerVec,
+            accessoryVec = accessoryVec,
             lane = context.lane,
             tempC = context.weather.tempC,
             precipProb = context.weather.precipProb,
@@ -288,21 +416,102 @@ object PersonalTasteBandit {
         outfit: OutfitCandidate,
         context: ScoringContext,
     ) {
-        extractFeaturesInto(
-            out = out,
-            top = outfit.top,
-            bottom = outfit.bottom,
-            footwear = outfit.footwear,
-            layer = outfit.layer,
-            context = context,
-        )
+        val op = outfit.onePiece
+        if (op != null) {
+            extractOnePieceFeaturesInto(
+                out = out,
+                onePiece = op,
+                footwear = outfit.footwear,
+                layer = outfit.layer,
+                accessory = outfit.accessory,
+                context = context,
+            )
+        } else {
+            extractFeaturesInto(
+                out = out,
+                top = requireNotNull(outfit.top),
+                bottom = requireNotNull(outfit.bottom),
+                footwear = outfit.footwear,
+                layer = outfit.layer,
+                accessory = outfit.accessory,
+                context = context,
+            )
+        }
     }
 
     /**
-     * Core zero-allocation feature assembler shared by single-outfit [extractFeaturesInto] and
-     * combinatorial [BanditFeatureEvaluator].
+     * Pure-Kotlin synthetic Style Quiz feature vector builder requiring zero database garments
+     * or vision embeddings, matching dimensions `[24..47]` of [assembleFeaturesInto] 1:1.
      */
-    internal fun assembleFeaturesInto(
+    fun extractSyntheticFeatures(
+        lane: OccasionLane,
+        upperFit: GarmentFit,
+        lowerFit: GarmentFit,
+        upperColorGroup: ColorGroup,
+        lowerColorGroup: ColorGroup,
+        accessoryColorGroup: ColorGroup? = null,
+        hasLayer: Boolean = false,
+        hasSubtlePattern: Boolean = false,
+        hasBusyPattern: Boolean = false,
+        meanFormality: Double = 3.0,
+        lightnessContrast: Double = 0.5,
+        tempC: Double = 21.0,
+        precipProb: Double = 0.0,
+    ): FloatArray {
+        val out = FloatArray(FEATURE_DIM)
+        assembleNonVisualFeaturesInto(
+            out = out,
+            lane = lane,
+            tempC = tempC,
+            precipProb = precipProb,
+            upperFit = upperFit,
+            lowerFit = lowerFit,
+            hasLayer = hasLayer,
+            upperColorGroup = upperColorGroup,
+            lowerColorGroup = lowerColorGroup,
+            accessoryColorGroup = accessoryColorGroup,
+            hasSubtle = hasSubtlePattern,
+            hasBusy = hasBusyPattern,
+            avgFormality = meanFormality.toFloat(),
+            lightnessContrast = lightnessContrast.toFloat(),
+        )
+        l2NormalizeInPlace(out)
+        return out
+    }
+
+    /** Returns the default 10-card pure-Kotlin Style Quiz archetype deck. */
+    fun defaultStyleQuizDeck(): List<StyleQuizArchetype> = StyleQuizSeeder.defaultDeck
+
+    /**
+     * Seeds [initialState] from Style Quiz archetype responses purely in memory without
+     * inserting fake garments or wear logs into persistence.
+     */
+    fun seedFromStyleQuiz(
+        initialState: UserTasteModelState = UserTasteModelState.initial(),
+        responses: Iterable<StyleQuizResponse>,
+        forgettingFactor: Double = DEFAULT_FORGETTING_FACTOR,
+        lambda: Double = DEFAULT_LAMBDA,
+    ): UserTasteModelState {
+        var state = initialState
+        val scratch = FloatArray(FEATURE_DIM)
+        for (response in responses) {
+            extractFeaturesInto(scratch, response.archetype.outfit, response.archetype.context)
+            state = update(
+                state = state,
+                features = scratch,
+                reward = response.reward,
+                forgettingFactor = forgettingFactor,
+                lambda = lambda,
+            )
+        }
+        return state
+    }
+
+    /**
+     * Compact flat fast-path feature assembler for standard 2-piece outfits without accessories,
+     * sized for HotSpot C2 inlining across 25,000+ combinatorial evaluations.
+     */
+    internal fun assembleTwoPieceCoreFeaturesInto(
         out: FloatArray,
         top: Garment,
         bottom: Garment,
@@ -392,7 +601,6 @@ object PersonalTasteBandit {
                 }
             }
 
-            // [16..23]: 8 slot-contrast visual summary dims
             out[IDX_CONTRAST_START] = if (hasTop && hasBottom) tbDot.coerceIn(-1f, 1f) else 0f
             out[IDX_CONTRAST_START + 1] = if (upperVec != null && hasFootwear) ufDot.coerceIn(-1f, 1f) else 0f
             out[IDX_CONTRAST_START + 2] = if (hasTop && hasLayerVec) tlDot.coerceIn(-1f, 1f) else 0f
@@ -417,7 +625,6 @@ object PersonalTasteBandit {
                 if (upperVec != null && hasBottom) sqrt(max(0f, ubDistSq)) else 0f
         }
 
-        // [24..30]: Context & Occasion (7 dims)
         out[IDX_CONTEXT_START + lane.ordinal] = 1f
         out[IDX_TEMP_TIER] = when {
             tempC < 16.0 -> -1f
@@ -426,12 +633,10 @@ object PersonalTasteBandit {
         }
         out[IDX_IS_RAINY] = if (precipProb > 50.0) 1f else 0f
 
-        // [31..39]: Fit, Silhouette & Layering (9 dims)
         out[IDX_UPPER_FIT_START + upper.fit.ordinal] = 1f
         out[IDX_BOTTOM_FIT_START + bottom.fit.ordinal] = 1f
         out[IDX_HAS_LAYER] = if (layer != null) 1f else 0f
 
-        // [40..47]: Color, Pattern & Formality (8 dims)
         out[IDX_COLOR_GROUP_START + upper.primaryColor.group.ordinal] += 0.5f
         out[IDX_COLOR_GROUP_START + bottom.primaryColor.group.ordinal] += 0.5f
 
@@ -452,8 +657,264 @@ object PersonalTasteBandit {
         out[IDX_MEAN_FORMALITY] = ((avgFormality - 1f) / 4f).coerceIn(0f, 1f)
         out[IDX_LIGHTNESS_CONTRAST] = abs(upper.lightnessTier.rank - bottom.lightnessTier.rank) / 2f
 
+        l2NormalizeInPlace(out)
+    }
+
+    /**
+     * Extended feature assembler handling `ONE_PIECE` and/or `ACCESSORY` outfits.
+     */
+    internal fun assembleExtendedFeaturesInto(
+        out: FloatArray,
+        top: Garment?,
+        bottom: Garment?,
+        onePiece: Garment?,
+        footwear: Garment,
+        layer: Garment?,
+        accessory: Garment?,
+        topVec: FloatArray?,
+        bottomVec: FloatArray?,
+        onePieceVec: FloatArray?,
+        footwearVec: FloatArray?,
+        layerVec: FloatArray?,
+        accessoryVec: FloatArray?,
+        lane: OccasionLane,
+        tempC: Double,
+        precipProb: Double,
+    ) {
+        require(out.size == FEATURE_DIM) {
+            "out buffer must have size $FEATURE_DIM, got ${out.size}"
+        }
+        out.fill(0f)
+
+        val isOnePiece = onePiece != null
+        val primaryUpper = onePiece ?: requireNotNull(top)
+        val lower = onePiece ?: requireNotNull(bottom)
+        val upper = layer ?: primaryUpper
+        val primaryUpperVec = if (isOnePiece) onePieceVec else topVec
+        val upperVec = if (layer != null) layerVec else primaryUpperVec
+
+        val hasPrimaryUpper = primaryUpperVec != null
+        val hasBottom = !isOnePiece && bottomVec != null
+        val hasFootwear = footwearVec != null
+        val hasLayerVec = layer != null && layerVec != null
+        val hasAccessoryVec = accessory != null && accessoryVec != null
+        val presentCount = (if (hasPrimaryUpper) 1 else 0) +
+            (if (hasBottom) 1 else 0) +
+            (if (hasFootwear) 1 else 0) +
+            (if (hasLayerVec) 1 else 0) +
+            (if (hasAccessoryVec) 1 else 0)
+
+        if (presentCount > 0) {
+            val poolCount = if (!isOnePiece) {
+                (if (upperVec != null) 1 else 0) +
+                    (if (hasBottom) 1 else 0) +
+                    (if (hasFootwear) 1 else 0) +
+                    (if (hasAccessoryVec) 1 else 0)
+            } else {
+                (if (upperVec != null) 1 else 0) +
+                    (if (layer != null && hasPrimaryUpper) 1 else 0) +
+                    (if (hasFootwear) 1 else 0) +
+                    (if (hasAccessoryVec) 1 else 0)
+            }
+            val invPoolCount = if (poolCount > 0) 1f / poolCount.toFloat() else 0f
+            val invPresentCount = 1f / presentCount.toFloat()
+
+            var tbDot = 0f
+            var ufDot = 0f
+            var tlDot = 0f
+            var bfDot = 0f
+            var ubDistSq = 0f
+            var primaryDistSq = 0f
+            var bottomDistSq = 0f
+            var footwearDistSq = 0f
+            var layerDistSq = 0f
+            var accDistSq = 0f
+
+            for (d in 0 until PROJECTED_VISUAL_DIM) {
+                val pv = if (hasPrimaryUpper) primaryUpperVec[d] else 0f
+                val bv = if (hasBottom) bottomVec[d] else 0f
+                val fv = if (hasFootwear) footwearVec[d] else 0f
+                val lv = if (hasLayerVec) layerVec[d] else 0f
+                val av = if (hasAccessoryVec) accessoryVec[d] else 0f
+                val uv = if (layer != null) lv else pv
+
+                if (poolCount > 0) {
+                    if (!isOnePiece) {
+                        out[d] = (uv + bv + fv + av) * invPoolCount
+                    } else {
+                        val baseExtra = if (layer != null) pv else 0f
+                        out[d] = (uv + baseExtra + fv + av) * invPoolCount
+                    }
+                }
+
+                if (!isOnePiece) {
+                    tbDot += pv * bv
+                    bfDot += bv * fv
+                    if (upperVec != null && hasBottom) {
+                        val diffUb = uv - bv
+                        ubDistSq += diffUb * diffUb
+                    }
+                } else {
+                    bfDot += pv * fv
+                    if (layer != null && upperVec != null && hasPrimaryUpper) {
+                        val diffUb = uv - pv
+                        ubDistSq += diffUb * diffUb
+                    } else if (layer == null && hasPrimaryUpper && hasFootwear) {
+                        val diffUb = pv - fv
+                        ubDistSq += diffUb * diffUb
+                    }
+                }
+                ufDot += uv * fv
+                tlDot += pv * lv
+
+                if (presentCount > 1) {
+                    val muD = (pv + bv + fv + lv + av) * invPresentCount
+                    if (hasPrimaryUpper) {
+                        val diff = pv - muD
+                        primaryDistSq += diff * diff
+                    }
+                    if (hasBottom) {
+                        val diff = bv - muD
+                        bottomDistSq += diff * diff
+                    }
+                    if (hasFootwear) {
+                        val diff = fv - muD
+                        footwearDistSq += diff * diff
+                    }
+                    if (hasLayerVec) {
+                        val diff = lv - muD
+                        layerDistSq += diff * diff
+                    }
+                    if (hasAccessoryVec) {
+                        val diff = av - muD
+                        accDistSq += diff * diff
+                    }
+                }
+            }
+
+            out[IDX_CONTRAST_START] = if (!isOnePiece && hasPrimaryUpper && hasBottom) tbDot.coerceIn(-1f, 1f) else 0f
+            out[IDX_CONTRAST_START + 1] = if (upperVec != null && hasFootwear) ufDot.coerceIn(-1f, 1f) else 0f
+            out[IDX_CONTRAST_START + 2] = if (hasPrimaryUpper && hasLayerVec) tlDot.coerceIn(-1f, 1f) else 0f
+            val baseForFootDot = if (!isOnePiece) hasBottom else hasPrimaryUpper
+            out[IDX_CONTRAST_START + 3] = if (baseForFootDot && hasFootwear) bfDot.coerceIn(-1f, 1f) else 0f
+
+            val slotCount = (if (isOnePiece) 2f else 3f) +
+                (if (layer != null) 1f else 0f) +
+                (if (accessory != null) 1f else 0f)
+            out[IDX_CONTRAST_START + 4] = presentCount.toFloat() / slotCount
+
+            if (presentCount > 1) {
+                out[IDX_CONTRAST_START + 5] =
+                    (primaryDistSq + bottomDistSq + footwearDistSq + layerDistSq + accDistSq) * invPresentCount
+
+                val bottomFormality = if (hasBottom && bottom != null) bottom.formality else 0
+                val layerFormality = if (hasLayerVec) layer.formality else 0
+                val accFormality = if (hasAccessoryVec) accessory.formality else 0
+                val weightedSpreadSum =
+                    (if (hasPrimaryUpper) (primaryUpper.formality / 5f) * sqrt(primaryDistSq) else 0f) +
+                        (if (hasBottom) (bottomFormality / 5f) * sqrt(bottomDistSq) else 0f) +
+                        (if (hasFootwear) (footwear.formality / 5f) * sqrt(footwearDistSq) else 0f) +
+                        (if (hasLayerVec) (layerFormality / 5f) * sqrt(layerDistSq) else 0f) +
+                        (if (hasAccessoryVec) (accFormality / 5f) * sqrt(accDistSq) else 0f)
+                out[IDX_CONTRAST_START + 7] = weightedSpreadSum * invPresentCount
+            }
+
+            out[IDX_CONTRAST_START + 6] = sqrt(max(0f, ubDistSq))
+        }
+
+        val hasSubtle = primaryUpper.pattern == GarmentPattern.SUBTLE ||
+            (bottom != null && bottom.pattern == GarmentPattern.SUBTLE) ||
+            footwear.pattern == GarmentPattern.SUBTLE ||
+            (layer != null && layer.pattern == GarmentPattern.SUBTLE) ||
+            (accessory != null && accessory.pattern == GarmentPattern.SUBTLE)
+        val hasBusy = primaryUpper.pattern == GarmentPattern.BUSY ||
+            (bottom != null && bottom.pattern == GarmentPattern.BUSY) ||
+            footwear.pattern == GarmentPattern.BUSY ||
+            (layer != null && layer.pattern == GarmentPattern.BUSY) ||
+            (accessory != null && accessory.pattern == GarmentPattern.BUSY)
+
+        val itemCount = (if (isOnePiece) 2f else 3f) +
+            (if (layer != null) 1f else 0f) +
+            (if (accessory != null) 1f else 0f)
+        val sumFormality = primaryUpper.formality +
+            (bottom?.formality ?: 0) +
+            footwear.formality +
+            (layer?.formality ?: 0) +
+            (accessory?.formality ?: 0)
+        val avgFormality = sumFormality.toFloat() / itemCount
+        val lightnessContrast = if (onePiece == null) {
+            abs(upper.lightnessTier.rank - requireNotNull(bottom).lightnessTier.rank) / 2f
+        } else if (layer != null) {
+            abs(layer.lightnessTier.rank - onePiece.lightnessTier.rank) / 2f
+        } else {
+            abs(onePiece.lightnessTier.rank - footwear.lightnessTier.rank) / 2f
+        }
+
+        assembleNonVisualFeaturesInto(
+            out = out,
+            lane = lane,
+            tempC = tempC,
+            precipProb = precipProb,
+            upperFit = upper.fit,
+            lowerFit = lower.fit,
+            hasLayer = layer != null,
+            upperColorGroup = upper.primaryColor.group,
+            lowerColorGroup = lower.primaryColor.group,
+            accessoryColorGroup = accessory?.primaryColor?.group,
+            hasSubtle = hasSubtle,
+            hasBusy = hasBusy,
+            avgFormality = avgFormality,
+            lightnessContrast = lightnessContrast,
+        )
+
         // Final L2 normalization across all 48 dimensions
         l2NormalizeInPlace(out)
+    }
+
+    private fun assembleNonVisualFeaturesInto(
+        out: FloatArray,
+        lane: OccasionLane,
+        tempC: Double,
+        precipProb: Double,
+        upperFit: GarmentFit,
+        lowerFit: GarmentFit,
+        hasLayer: Boolean,
+        upperColorGroup: ColorGroup,
+        lowerColorGroup: ColorGroup,
+        accessoryColorGroup: ColorGroup?,
+        hasSubtle: Boolean,
+        hasBusy: Boolean,
+        avgFormality: Float,
+        lightnessContrast: Float,
+    ) {
+        // [24..30]: Context & Occasion (7 dims)
+        out[IDX_CONTEXT_START + lane.ordinal] = 1f
+        out[IDX_TEMP_TIER] = when {
+            tempC < 16.0 -> -1f
+            tempC > 24.0 -> 1f
+            else -> 0f
+        }
+        out[IDX_IS_RAINY] = if (precipProb > 50.0) 1f else 0f
+
+        // [31..39]: Fit, Silhouette & Layering (9 dims)
+        out[IDX_UPPER_FIT_START + upperFit.ordinal] = 1f
+        out[IDX_BOTTOM_FIT_START + lowerFit.ordinal] = 1f
+        out[IDX_HAS_LAYER] = if (hasLayer) 1f else 0f
+
+        // [40..47]: Color, Pattern & Formality (8 dims)
+        if (accessoryColorGroup == null) {
+            out[IDX_COLOR_GROUP_START + upperColorGroup.ordinal] += 0.5f
+            out[IDX_COLOR_GROUP_START + lowerColorGroup.ordinal] += 0.5f
+        } else {
+            out[IDX_COLOR_GROUP_START + upperColorGroup.ordinal] += 0.4f
+            out[IDX_COLOR_GROUP_START + lowerColorGroup.ordinal] += 0.4f
+            out[IDX_COLOR_GROUP_START + accessoryColorGroup.ordinal] += 0.2f
+        }
+
+        out[IDX_HAS_SUBTLE] = if (hasSubtle) 1f else 0f
+        out[IDX_HAS_BUSY] = if (hasBusy) 1f else 0f
+        out[IDX_MEAN_FORMALITY] = ((avgFormality - 1f) / 4f).coerceIn(0f, 1f)
+        out[IDX_LIGHTNESS_CONTRAST] = lightnessContrast.coerceIn(0f, 1f)
     }
 
     /**
@@ -692,6 +1153,8 @@ internal class BanditFeatureEvaluator(
     footwears: List<Garment>,
     layerChoices: Array<Garment?>,
     context: ScoringContext,
+    onePieces: List<Garment> = emptyList(),
+    accessories: List<Garment> = emptyList(),
 ) {
     private val lane: OccasionLane = context.lane
     private val tempC: Double = context.weather.tempC
@@ -699,20 +1162,26 @@ internal class BanditFeatureEvaluator(
 
     private val topVecs: Array<FloatArray?>
     private val bottomVecs: Array<FloatArray?>
+    private val onePieceVecs: Array<FloatArray?>
     private val footwearVecs: Array<FloatArray?>
     private val layerVecs: Array<FloatArray?>
+    private val accessoryVecs: Array<FloatArray?>
 
     init {
         val embeddings = context.embeddingsByGarmentId
         if (embeddings.isEmpty()) {
             topVecs = arrayOfNulls(tops.size)
             bottomVecs = arrayOfNulls(bottoms.size)
+            onePieceVecs = arrayOfNulls(onePieces.size)
             footwearVecs = arrayOfNulls(footwears.size)
             layerVecs = arrayOfNulls(layerChoices.size)
+            accessoryVecs = arrayOfNulls(accessories.size)
         } else {
             val scratch768 = FloatArray(PersonalTasteBandit.EMBEDDING_DIM)
+            val totalSlots = tops.size + bottoms.size + onePieces.size +
+                footwears.size + layerChoices.size + accessories.size
             val cache = HashMap<String, FloatArray?>(
-                minOf(embeddings.size, tops.size + bottoms.size + footwears.size + layerChoices.size) * 2 + 4,
+                minOf(embeddings.size, totalSlots) * 2 + 4,
             )
             fun resolve(garment: Garment?): FloatArray? {
                 if (garment == null) return null
@@ -723,8 +1192,10 @@ internal class BanditFeatureEvaluator(
             }
             topVecs = Array(tops.size) { resolve(tops[it]) }
             bottomVecs = Array(bottoms.size) { resolve(bottoms[it]) }
+            onePieceVecs = Array(onePieces.size) { resolve(onePieces[it]) }
             footwearVecs = Array(footwears.size) { resolve(footwears[it]) }
             layerVecs = Array(layerChoices.size) { resolve(layerChoices[it]) }
+            accessoryVecs = Array(accessories.size) { resolve(accessories[it]) }
         }
     }
 
@@ -738,17 +1209,71 @@ internal class BanditFeatureEvaluator(
         bottom: Garment,
         footwear: Garment,
         layer: Garment?,
+        accessoryIdx: Int = -1,
+        accessory: Garment? = null,
     ) {
-        PersonalTasteBandit.assembleFeaturesInto(
+        if (accessory == null) {
+            PersonalTasteBandit.assembleTwoPieceCoreFeaturesInto(
+                out = out,
+                top = top,
+                bottom = bottom,
+                footwear = footwear,
+                layer = layer,
+                topVec = topVecs[topIdx],
+                bottomVec = bottomVecs[bottomIdx],
+                footwearVec = footwearVecs[footwearIdx],
+                layerVec = layerVecs[layerIdx],
+                lane = lane,
+                tempC = tempC,
+                precipProb = precipProb,
+            )
+        } else {
+            PersonalTasteBandit.assembleExtendedFeaturesInto(
+                out = out,
+                top = top,
+                bottom = bottom,
+                onePiece = null,
+                footwear = footwear,
+                layer = layer,
+                accessory = accessory,
+                topVec = topVecs[topIdx],
+                bottomVec = bottomVecs[bottomIdx],
+                onePieceVec = null,
+                footwearVec = footwearVecs[footwearIdx],
+                layerVec = layerVecs[layerIdx],
+                accessoryVec = if (accessoryIdx >= 0) accessoryVecs[accessoryIdx] else null,
+                lane = lane,
+                tempC = tempC,
+                precipProb = precipProb,
+            )
+        }
+    }
+
+    fun extractOnePieceFeaturesInto(
+        out: FloatArray,
+        onePieceIdx: Int,
+        footwearIdx: Int,
+        layerIdx: Int,
+        onePiece: Garment,
+        footwear: Garment,
+        layer: Garment?,
+        accessoryIdx: Int = -1,
+        accessory: Garment? = null,
+    ) {
+        PersonalTasteBandit.assembleExtendedFeaturesInto(
             out = out,
-            top = top,
-            bottom = bottom,
+            top = null,
+            bottom = null,
+            onePiece = onePiece,
             footwear = footwear,
             layer = layer,
-            topVec = topVecs[topIdx],
-            bottomVec = bottomVecs[bottomIdx],
+            accessory = accessory,
+            topVec = null,
+            bottomVec = null,
+            onePieceVec = onePieceVecs[onePieceIdx],
             footwearVec = footwearVecs[footwearIdx],
             layerVec = layerVecs[layerIdx],
+            accessoryVec = if (accessory != null && accessoryIdx >= 0) accessoryVecs[accessoryIdx] else null,
             lane = lane,
             tempC = tempC,
             precipProb = precipProb,

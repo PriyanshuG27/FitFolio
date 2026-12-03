@@ -504,12 +504,12 @@ class PersonalTasteBanditTest {
         val res3 = limit3Engine.generateOutfits(miniCloset, miniCtx, topK = 3, diverse = false).outfits
         assertEquals(3, res1.size)
         // Top-1 gets UCB in both engines; #3 ("t3") only gets UCB when batch limit >= 3
-        val t1Res1 = res1.first { it.top.id == "t1" }
-        val t1Res3 = res3.first { it.top.id == "t1" }
+        val t1Res1 = res1.first { it.top?.id == "t1" }
+        val t1Res3 = res3.first { it.top?.id == "t1" }
         assertEquals(t1Res1.personalScore, t1Res3.personalScore, 1e-9)
 
-        val t3Res1 = res1.first { it.top.id == "t3" }
-        val t3Res3 = res3.first { it.top.id == "t3" }
+        val t3Res1 = res1.first { it.top?.id == "t3" }
+        val t3Res3 = res3.first { it.top?.id == "t3" }
         assertTrue(t3Res3.personalScore > t3Res1.personalScore)
 
         // Stage 1 vetoes remain strictly enforced and Stage 3 neural weight remains <= 30%

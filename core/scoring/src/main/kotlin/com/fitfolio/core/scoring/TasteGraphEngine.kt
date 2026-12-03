@@ -40,7 +40,7 @@ object TasteGraphEngine {
 
     /**
      * Computes `S_personal` in `[0.0, 100.0]` from the average `affinityScore` across all
-     * 3 (or 6 with layer) garment pairs in the candidate outfit.
+     * garment pairs in the candidate outfit.
      */
     internal fun computePersonalScore(
         edgeIndex: PairEdgeIndex,
@@ -49,20 +49,84 @@ object TasteGraphEngine {
         footwearDenseId: Int,
         layerDenseId: Int,
         hasLayer: Boolean,
+        accessoryDenseId: Int = -1,
+        hasAccessory: Boolean = false,
+    ): Double = computePersonalScoreUnified(
+        edgeIndex = edgeIndex,
+        primaryDenseId = topDenseId,
+        bottomDenseId = bottomDenseId,
+        hasBottom = true,
+        footwearDenseId = footwearDenseId,
+        layerDenseId = layerDenseId,
+        hasLayer = hasLayer,
+        accessoryDenseId = accessoryDenseId,
+        hasAccessory = hasAccessory,
+    )
+
+    internal fun computePersonalScoreOnePiece(
+        edgeIndex: PairEdgeIndex,
+        onePieceDenseId: Int,
+        footwearDenseId: Int,
+        layerDenseId: Int,
+        hasLayer: Boolean,
+        accessoryDenseId: Int = -1,
+        hasAccessory: Boolean = false,
+    ): Double = computePersonalScoreUnified(
+        edgeIndex = edgeIndex,
+        primaryDenseId = onePieceDenseId,
+        bottomDenseId = -1,
+        hasBottom = false,
+        footwearDenseId = footwearDenseId,
+        layerDenseId = layerDenseId,
+        hasLayer = hasLayer,
+        accessoryDenseId = accessoryDenseId,
+        hasAccessory = hasAccessory,
+    )
+
+    private fun computePersonalScoreUnified(
+        edgeIndex: PairEdgeIndex,
+        primaryDenseId: Int,
+        bottomDenseId: Int,
+        hasBottom: Boolean,
+        footwearDenseId: Int,
+        layerDenseId: Int,
+        hasLayer: Boolean,
+        accessoryDenseId: Int,
+        hasAccessory: Boolean,
     ): Double {
         if (edgeIndex.isEmpty) return 50.0
 
-        var sum = edgeIndex.affinityAt(edgeIndex.findEdgeSlot(topDenseId, bottomDenseId)) +
-            edgeIndex.affinityAt(edgeIndex.findEdgeSlot(topDenseId, footwearDenseId)) +
-            edgeIndex.affinityAt(edgeIndex.findEdgeSlot(bottomDenseId, footwearDenseId))
+        var sum = edgeIndex.affinityAt(edgeIndex.findEdgeSlot(primaryDenseId, footwearDenseId))
+        var pairCount = 1.0
 
-        val pairCount = if (!hasLayer) {
-            3.0
-        } else {
-            sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(topDenseId, layerDenseId)) +
-                edgeIndex.affinityAt(edgeIndex.findEdgeSlot(bottomDenseId, layerDenseId)) +
+        if (hasBottom) {
+            sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(primaryDenseId, bottomDenseId)) +
+                edgeIndex.affinityAt(edgeIndex.findEdgeSlot(bottomDenseId, footwearDenseId))
+            pairCount += 2.0
+        }
+
+        if (hasLayer) {
+            sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(primaryDenseId, layerDenseId)) +
                 edgeIndex.affinityAt(edgeIndex.findEdgeSlot(footwearDenseId, layerDenseId))
-            6.0
+            pairCount += 2.0
+            if (hasBottom) {
+                sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(bottomDenseId, layerDenseId))
+                pairCount += 1.0
+            }
+        }
+
+        if (hasAccessory) {
+            sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(primaryDenseId, accessoryDenseId)) +
+                edgeIndex.affinityAt(edgeIndex.findEdgeSlot(footwearDenseId, accessoryDenseId))
+            pairCount += 2.0
+            if (hasBottom) {
+                sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(bottomDenseId, accessoryDenseId))
+                pairCount += 1.0
+            }
+            if (hasLayer) {
+                sum += edgeIndex.affinityAt(edgeIndex.findEdgeSlot(layerDenseId, accessoryDenseId))
+                pairCount += 1.0
+            }
         }
 
         val avgAffinity = sum / pairCount
@@ -87,6 +151,38 @@ object TasteGraphEngine {
             layerDenseId = if (layer != null) index.denseIdOf(layer.id) else -1,
             hasLayer = layer != null,
         )
+    }
+
+    fun computePersonalScore(
+        outfit: OutfitCandidate,
+        pairEdges: List<PairEdge>,
+    ): Double {
+        if (pairEdges.isEmpty()) return 50.0
+        val index = PairEdgeIndex.build(pairEdges)
+        val accessory = outfit.accessory
+        val onePiece = outfit.onePiece
+        return if (onePiece != null) {
+            computePersonalScoreOnePiece(
+                edgeIndex = index,
+                onePieceDenseId = index.denseIdOf(onePiece.id),
+                footwearDenseId = index.denseIdOf(outfit.footwear.id),
+                layerDenseId = outfit.layer?.let { index.denseIdOf(it.id) } ?: -1,
+                hasLayer = outfit.layer != null,
+                accessoryDenseId = accessory?.let { index.denseIdOf(it.id) } ?: -1,
+                hasAccessory = accessory != null,
+            )
+        } else {
+            computePersonalScore(
+                edgeIndex = index,
+                topDenseId = index.denseIdOf(requireNotNull(outfit.top).id),
+                bottomDenseId = index.denseIdOf(requireNotNull(outfit.bottom).id),
+                footwearDenseId = index.denseIdOf(outfit.footwear.id),
+                layerDenseId = outfit.layer?.let { index.denseIdOf(it.id) } ?: -1,
+                hasLayer = outfit.layer != null,
+                accessoryDenseId = accessory?.let { index.denseIdOf(it.id) } ?: -1,
+                hasAccessory = accessory != null,
+            )
+        }
     }
 
     /**
@@ -172,12 +268,9 @@ object TasteGraphEngine {
         edges: List<PairEdge>,
         outfit: OutfitCandidate,
         nowEpochMs: Long,
-    ): List<PairEdge> = recordWoreThis(
+    ): List<PairEdge> = recordWoreIds(
         edges = edges,
-        topId = outfit.top.id,
-        bottomId = outfit.bottom.id,
-        footwearId = outfit.footwear.id,
-        layerId = outfit.layer?.id,
+        ids = outfit.garments().map { it.id }.distinct(),
         nowEpochMs = nowEpochMs,
     )
 
@@ -188,13 +281,33 @@ object TasteGraphEngine {
         footwearId: String,
         layerId: String? = null,
         nowEpochMs: Long,
+    ): List<PairEdge> = recordWoreIds(
+        edges = edges,
+        ids = listOfNotNull(topId, bottomId, footwearId, layerId).distinct(),
+        nowEpochMs = nowEpochMs,
+    )
+
+    fun recordWoreOutfit(
+        edges: List<PairEdge>,
+        topId: String? = null,
+        bottomId: String? = null,
+        onePieceId: String? = null,
+        footwearId: String,
+        layerId: String? = null,
+        accessoryIds: List<String> = emptyList(),
+        nowEpochMs: Long,
+    ): List<PairEdge> = recordWoreIds(
+        edges = edges,
+        ids = (listOfNotNull(onePieceId, topId, bottomId, footwearId, layerId) + accessoryIds).distinct(),
+        nowEpochMs = nowEpochMs,
+    )
+
+    private fun recordWoreIds(
+        edges: List<PairEdge>,
+        ids: List<String>,
+        nowEpochMs: Long,
     ): List<PairEdge> {
         val map = edges.toCanonicalMutableMap()
-        val ids = if (layerId != null) {
-            arrayOf(topId, bottomId, footwearId, layerId)
-        } else {
-            arrayOf(topId, bottomId, footwearId)
-        }
         for (i in ids.indices) {
             for (j in i + 1 until ids.size) {
                 val key = PairEdge.canonicalKey(ids[i], ids[j])
@@ -224,12 +337,9 @@ object TasteGraphEngine {
         outfit: OutfitCandidate,
         reward: Double,
         nowEpochMs: Long,
-    ): List<PairEdge> = recordOutfitRating(
+    ): List<PairEdge> = recordOutfitRatingIds(
         edges = edges,
-        topId = outfit.top.id,
-        bottomId = outfit.bottom.id,
-        footwearId = outfit.footwear.id,
-        layerId = outfit.layer?.id,
+        ids = outfit.garments().map { it.id }.distinct(),
         reward = reward,
         nowEpochMs = nowEpochMs,
     )
@@ -272,13 +382,41 @@ object TasteGraphEngine {
         layerId: String? = null,
         reward: Double,
         nowEpochMs: Long,
+    ): List<PairEdge> = recordOutfitRatingIds(
+        edges = edges,
+        ids = listOfNotNull(topId, bottomId, footwearId, layerId).distinct(),
+        reward = reward,
+        nowEpochMs = nowEpochMs,
+    )
+
+    fun recordOutfitRatingFull(
+        edges: List<PairEdge>,
+        topId: String? = null,
+        bottomId: String? = null,
+        onePieceId: String? = null,
+        footwearId: String,
+        layerId: String? = null,
+        accessoryIds: List<String> = emptyList(),
+        reward: Double,
+        nowEpochMs: Long,
+    ): List<PairEdge> = recordOutfitRatingIds(
+        edges = edges,
+        ids = (listOfNotNull(onePieceId, topId, bottomId, footwearId, layerId) + accessoryIds).distinct(),
+        reward = reward,
+        nowEpochMs = nowEpochMs,
+    )
+
+    private fun recordOutfitRatingIds(
+        edges: List<PairEdge>,
+        ids: List<String>,
+        reward: Double,
+        nowEpochMs: Long,
     ): List<PairEdge> {
         require(reward.isFinite() && reward in PersonalTasteBandit.MIN_REWARD..PersonalTasteBandit.MAX_REWARD) {
             "reward must be finite and in [${PersonalTasteBandit.MIN_REWARD}, ${PersonalTasteBandit.MAX_REWARD}], got $reward"
         }
         val delta = RATING_PAIR_SCALE * reward
         val map = edges.toCanonicalMutableMap()
-        val ids = listOfNotNull(topId, bottomId, footwearId, layerId).distinct()
         for (i in ids.indices) {
             for (j in i + 1 until ids.size) {
                 val key = PairEdge.canonicalKey(ids[i], ids[j])
@@ -307,11 +445,10 @@ object TasteGraphEngine {
         outfit: OutfitCandidate,
         nowEpochMs: Long,
     ): List<Garment> {
-        val wornIds = HashSet<String>(4).apply {
-            add(outfit.top.id)
-            add(outfit.bottom.id)
-            add(outfit.footwear.id)
-            outfit.layer?.let { add(it.id) }
+        val outfitGarments = outfit.garments()
+        val wornIds = HashSet<String>(outfitGarments.size * 2)
+        for (piece in outfitGarments) {
+            wornIds.add(piece.id)
         }
         return garments.map { g ->
             if (g.id in wornIds) applyWearToGarment(g, nowEpochMs) else g
@@ -345,16 +482,17 @@ object TasteGraphEngine {
         swappedSlot: GarmentSlot,
         nowEpochMs: Long,
         keptPairBonus: Double = 0.0,
-    ): List<PairEdge> = recordSwapOnePiece(
-        edges = edges,
-        topId = outfit.top.id,
-        bottomId = outfit.bottom.id,
-        footwearId = outfit.footwear.id,
-        layerId = outfit.layer?.id,
-        swappedSlot = swappedSlot,
-        nowEpochMs = nowEpochMs,
-        keptPairBonus = keptPairBonus,
-    )
+    ): List<PairEdge> {
+        val rejectedId = outfit.slotGarment(swappedSlot)?.id ?: return edges
+        val ids = outfit.garments().map { it.id }.distinct()
+        return recordSwapIds(
+            edges = edges,
+            ids = ids,
+            rejectedId = rejectedId,
+            nowEpochMs = nowEpochMs,
+            keptPairBonus = keptPairBonus,
+        )
+    }
 
     fun recordSwapOnePiece(
         edges: List<PairEdge>,
@@ -371,13 +509,54 @@ object TasteGraphEngine {
             GarmentSlot.BOTTOM -> bottomId
             GarmentSlot.FOOTWEAR -> footwearId
             GarmentSlot.LAYER -> layerId ?: return edges
+            GarmentSlot.ONE_PIECE, GarmentSlot.ACCESSORY -> return edges
         }
+        return recordSwapIds(
+            edges = edges,
+            ids = listOfNotNull(topId, bottomId, footwearId, layerId).distinct(),
+            rejectedId = rejectedId,
+            nowEpochMs = nowEpochMs,
+            keptPairBonus = keptPairBonus,
+        )
+    }
+
+    fun recordSwapOutfitPiece(
+        edges: List<PairEdge>,
+        topId: String? = null,
+        bottomId: String? = null,
+        onePieceId: String? = null,
+        footwearId: String,
+        layerId: String? = null,
+        accessoryIds: List<String> = emptyList(),
+        swappedSlot: GarmentSlot,
+        nowEpochMs: Long,
+        keptPairBonus: Double = 0.0,
+    ): List<PairEdge> {
+        val rejectedId = when (swappedSlot) {
+            GarmentSlot.TOP -> topId
+            GarmentSlot.BOTTOM -> bottomId
+            GarmentSlot.ONE_PIECE -> onePieceId
+            GarmentSlot.FOOTWEAR -> footwearId
+            GarmentSlot.LAYER -> layerId
+            GarmentSlot.ACCESSORY -> accessoryIds.firstOrNull()
+        } ?: return edges
+        return recordSwapIds(
+            edges = edges,
+            ids = (listOfNotNull(onePieceId, topId, bottomId, footwearId, layerId) + accessoryIds).distinct(),
+            rejectedId = rejectedId,
+            nowEpochMs = nowEpochMs,
+            keptPairBonus = keptPairBonus,
+        )
+    }
+
+    private fun recordSwapIds(
+        edges: List<PairEdge>,
+        ids: List<String>,
+        rejectedId: String,
+        nowEpochMs: Long,
+        keptPairBonus: Double,
+    ): List<PairEdge> {
         val map = edges.toCanonicalMutableMap()
-        val ids = if (layerId != null) {
-            arrayOf(topId, bottomId, footwearId, layerId)
-        } else {
-            arrayOf(topId, bottomId, footwearId)
-        }
         for (i in ids.indices) {
             for (j in i + 1 until ids.size) {
                 val id1 = ids[i]
@@ -419,17 +598,12 @@ object TasteGraphEngine {
         swappedSlot: GarmentSlot,
         preferSwapped: Boolean,
         nowEpochMs: Long,
-    ): List<PairEdge> = recordSwapPreference(
+    ): List<PairEdge> = recordSwapPreferenceIds(
         edges = edges,
-        originalTopId = originalOutfit.top.id,
-        originalBottomId = originalOutfit.bottom.id,
-        originalFootwearId = originalOutfit.footwear.id,
-        originalLayerId = originalOutfit.layer?.id,
-        swappedTopId = swappedOutfit.top.id,
-        swappedBottomId = swappedOutfit.bottom.id,
-        swappedFootwearId = swappedOutfit.footwear.id,
-        swappedLayerId = swappedOutfit.layer?.id,
-        swappedSlot = swappedSlot,
+        origIds = originalOutfit.garments().map { it.id }.distinct(),
+        swapIds = swappedOutfit.garments().map { it.id }.distinct(),
+        origSlotId = originalOutfit.slotGarment(swappedSlot)?.id,
+        swapSlotId = swappedOutfit.slotGarment(swappedSlot)?.id,
         preferSwapped = preferSwapped,
         nowEpochMs = nowEpochMs,
     )
@@ -447,12 +621,25 @@ object TasteGraphEngine {
         swappedSlot: GarmentSlot,
         preferSwapped: Boolean,
         nowEpochMs: Long,
-    ): List<PairEdge> {
-        val origIds = listOfNotNull(originalTopId, originalBottomId, originalFootwearId, originalLayerId).distinct()
-        val swapIds = listOfNotNull(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId).distinct()
-        val origSlotId = slotItemId(originalTopId, originalBottomId, originalFootwearId, originalLayerId, swappedSlot)
-        val swapSlotId = slotItemId(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId, swappedSlot)
+    ): List<PairEdge> = recordSwapPreferenceIds(
+        edges = edges,
+        origIds = listOfNotNull(originalTopId, originalBottomId, originalFootwearId, originalLayerId).distinct(),
+        swapIds = listOfNotNull(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId).distinct(),
+        origSlotId = slotItemId(originalTopId, originalBottomId, originalFootwearId, originalLayerId, swappedSlot),
+        swapSlotId = slotItemId(swappedTopId, swappedBottomId, swappedFootwearId, swappedLayerId, swappedSlot),
+        preferSwapped = preferSwapped,
+        nowEpochMs = nowEpochMs,
+    )
 
+    private fun recordSwapPreferenceIds(
+        edges: List<PairEdge>,
+        origIds: List<String>,
+        swapIds: List<String>,
+        origSlotId: String?,
+        swapSlotId: String?,
+        preferSwapped: Boolean,
+        nowEpochMs: Long,
+    ): List<PairEdge> {
         val deltaByKey = LinkedHashMap<Pair<String, String>, Double>()
         if (preferSwapped) {
             for (i in swapIds.indices) {
@@ -536,6 +723,7 @@ object TasteGraphEngine {
         GarmentSlot.BOTTOM -> bottomId
         GarmentSlot.FOOTWEAR -> footwearId
         GarmentSlot.LAYER -> layerId
+        GarmentSlot.ONE_PIECE, GarmentSlot.ACCESSORY -> null
     }
 
     /**

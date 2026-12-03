@@ -146,7 +146,7 @@ class Stage4TasteAndSolversTest {
 
         val diverse = DiversityReranker.selectDiverseTopK(duplicates, topK = 3)
         assertEquals(3, diverse.size)
-        assertEquals(setOf("t_blk", "t_olv", "t_nvy"), diverse.map { it.top.id }.toSet())
+        assertEquals(setOf("t_blk", "t_olv", "t_nvy"), diverse.mapNotNull { it.top?.id }.toSet())
     }
 
     @Test
@@ -167,7 +167,7 @@ class Stage4TasteAndSolversTest {
             request = LockItemRequest(lockedGarments = listOf(brownPullover), context = ctx, topK = 5),
         )
         assertTrue(lockResult.outfits.isNotEmpty())
-        assertTrue(lockResult.outfits.all { it.top.id == "t_brown" })
+        assertTrue(lockResult.outfits.all { it.top?.id == "t_brown" })
         assertEquals(setOf("t_brown"), lockResult.lockedGarmentIds)
 
         val lockedCooldownLayer = oliveLayer.copy(inLaundry = true)
@@ -206,7 +206,7 @@ class Stage4TasteAndSolversTest {
         )
         assertTrue(shoeSwaps.isNotEmpty())
         assertTrue(shoeSwaps.none { it.footwear.id == baseOutfit.footwear.id })
-        assertTrue(shoeSwaps.all { it.top.id == baseOutfit.top.id && it.bottom.id == baseOutfit.bottom.id })
+        assertTrue(shoeSwaps.all { it.top?.id == baseOutfit.top?.id && it.bottom?.id == baseOutfit.bottom?.id })
 
         // Swap preference ML rating ("Looks Better" vs "Original Better") + day-1 cold-start ramp
         val swappedOutfit = shoeSwaps.first()
@@ -225,7 +225,7 @@ class Stage4TasteAndSolversTest {
             nowEpochMs = 8_000L,
         )
         val boostedEdge = afterLooksBetter.first {
-            val (a, b) = PairEdge.canonicalKey(swappedOutfit.top.id, swappedOutfit.footwear.id)
+            val (a, b) = PairEdge.canonicalKey(swappedOutfit.top!!.id, swappedOutfit.footwear.id)
             it.itemAId == a && it.itemBId == b
         }
         assertEquals(TasteGraphEngine.SWAP_BETTER_AFFINITY_DELTA, boostedEdge.affinityScore, 1e-6)
@@ -241,7 +241,7 @@ class Stage4TasteAndSolversTest {
             nowEpochMs = 9_000L,
         )
         val restoredEdge = afterOriginalBetter.first {
-            val (a, b) = PairEdge.canonicalKey(baseOutfit.top.id, baseOutfit.footwear.id)
+            val (a, b) = PairEdge.canonicalKey(baseOutfit.top!!.id, baseOutfit.footwear.id)
             it.itemAId == a && it.itemBId == b
         }
         assertEquals(0.35, restoredEdge.affinityScore, 1e-6)

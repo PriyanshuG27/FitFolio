@@ -29,7 +29,8 @@ object DiversityReranker {
 
         for (i in 0 until n) {
             val outfit = ranked[i]
-            val topId = outfit.top.id
+            val anchorGarment = outfit.onePiece ?: outfit.top ?: outfit.footwear
+            val topId = anchorGarment.id
             val existingDense = topIdMap[topId]
             val dense = if (existingDense != null) {
                 existingDense
@@ -39,8 +40,9 @@ object DiversityReranker {
                 assigned
             }
             topDenseIds[i] = dense
-            pairColorKeys[i] = outfit.top.primaryColor.ordinal * COLOR_COUNT +
-                outfit.bottom.primaryColor.ordinal
+            val secondaryGarment = outfit.bottom ?: outfit.footwear
+            pairColorKeys[i] = anchorGarment.primaryColor.ordinal * COLOR_COUNT +
+                secondaryGarment.primaryColor.ordinal
         }
 
         val used = BooleanArray(n)

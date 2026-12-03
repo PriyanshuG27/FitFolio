@@ -28,6 +28,8 @@ internal object TestFixtures {
             GarmentSlot.BOTTOM -> "Straight Trousers"
             GarmentSlot.FOOTWEAR -> "Minimalist Sneaker"
             GarmentSlot.LAYER -> "Overshirt / Shacket"
+            GarmentSlot.ONE_PIECE -> "Dress"
+            GarmentSlot.ACCESSORY -> "Watch"
         },
         primaryColor: ColorBucket = ColorBucket.BLACK,
         secondaryColor: ColorBucket? = null,
@@ -51,6 +53,7 @@ internal object TestFixtures {
         stockCount: Int = 1,
         wearsSinceWash: Int = 0,
         wearLimit: Int = 1,
+        isDraft: Boolean = false,
     ): Garment = Garment(
         id = id,
         name = name,
@@ -73,6 +76,7 @@ internal object TestFixtures {
         stockCount = stockCount,
         wearsSinceWash = wearsSinceWash,
         wearLimit = wearLimit,
+        isDraft = isDraft,
     )
 
     fun loadPhase0Closet(fileName: String): List<Garment> {

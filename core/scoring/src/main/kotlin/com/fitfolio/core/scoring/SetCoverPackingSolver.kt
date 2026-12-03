@@ -229,6 +229,7 @@ class SetCoverPackingSolver(
         val seenIds = HashSet<String>()
         val result = ArrayList<Garment>()
         for (raw in closet) {
+            if (raw.isDraft) continue
             if (!seenIds.add(raw.id)) continue
             if (!raw.isAvailable) continue
             if (!ignoreCooldowns && raw.isOnCooldown(nowEpochMs)) continue
@@ -250,10 +251,12 @@ class SetCoverPackingSolver(
     }
 
     private data class TupleKey(
-        val topId: String,
-        val bottomId: String,
+        val topId: String?,
+        val bottomId: String?,
+        val onePieceId: String?,
         val footwearId: String,
         val layerId: String?,
+        val accessoryId: String?,
     )
 
     private class IndexedOutfit(
@@ -331,10 +334,12 @@ class SetCoverPackingSolver(
             )
             for (cand in generated.outfits) {
                 val key = TupleKey(
-                    topId = cand.top.id,
-                    bottomId = cand.bottom.id,
+                    topId = cand.top?.id,
+                    bottomId = cand.bottom?.id,
+                    onePieceId = cand.onePiece?.id,
                     footwearId = cand.footwear.id,
                     layerId = cand.layer?.id,
+                    accessoryId = cand.accessory?.id,
                 )
                 tupleBuilders.getOrPut(key) { ArrayList(2) }.add(lIdx to cand)
             }
@@ -346,10 +351,12 @@ class SetCoverPackingSolver(
 
         val usedIds = HashSet<String>(filteredCloset.size * 2)
         for (key in tupleBuilders.keys) {
-            usedIds.add(key.topId)
-            usedIds.add(key.bottomId)
+            if (key.topId != null) usedIds.add(key.topId)
+            if (key.bottomId != null) usedIds.add(key.bottomId)
+            if (key.onePieceId != null) usedIds.add(key.onePieceId)
             usedIds.add(key.footwearId)
             if (key.layerId != null) usedIds.add(key.layerId)
+            if (key.accessoryId != null) usedIds.add(key.accessoryId)
         }
         val activeGarments = filteredCloset.filter { it.id in usedIds }
         val idToIdx = HashMap<String, Int>(activeGarments.size * 2)
@@ -361,11 +368,14 @@ class SetCoverPackingSolver(
         val perGarmentLists = Array(activeGarments.size) { ArrayList<Int>() }
 
         for ((key, entries) in tupleBuilders) {
-            val ti = idToIdx.getValue(key.topId)
-            val bi = idToIdx.getValue(key.bottomId)
-            val fi = idToIdx.getValue(key.footwearId)
-            val li = key.layerId?.let { idToIdx.getValue(it) }
-            val garmentIndices = if (li != null) intArrayOf(ti, bi, fi, li) else intArrayOf(ti, bi, fi)
+            val indicesList = ArrayList<Int>(5)
+            key.onePieceId?.let { indicesList.add(idToIdx.getValue(it)) }
+            key.topId?.let { indicesList.add(idToIdx.getValue(it)) }
+            key.bottomId?.let { indicesList.add(idToIdx.getValue(it)) }
+            indicesList.add(idToIdx.getValue(key.footwearId))
+            key.layerId?.let { indicesList.add(idToIdx.getValue(it)) }
+            key.accessoryId?.let { indicesList.add(idToIdx.getValue(it)) }
+            val garmentIndices = indicesList.toIntArray()
 
             var validMask = 0
             var highMask = 0
@@ -769,8 +779,10 @@ class SetCoverPackingSolver(
         fun bagSlotCost(garment: Garment): Int = when (garment.slot) {
             GarmentSlot.TOP -> 1
             GarmentSlot.BOTTOM -> if (garment.warmth == WarmthTier.LIGHT) 1 else 2
+            GarmentSlot.ONE_PIECE -> if (garment.warmth == WarmthTier.LIGHT) 1 else 2
             GarmentSlot.LAYER -> if (garment.warmth == WarmthTier.HEAVY) 3 else 2
             GarmentSlot.FOOTWEAR -> 3
+            GarmentSlot.ACCESSORY -> 1
         }
 
         fun solve(
