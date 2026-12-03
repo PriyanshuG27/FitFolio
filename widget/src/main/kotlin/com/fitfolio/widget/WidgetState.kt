@@ -42,26 +42,34 @@ data class WidgetGarmentSummary(
  */
 @Serializable
 data class WidgetOutfitSummary(
-    val top: WidgetGarmentSummary,
-    val bottom: WidgetGarmentSummary,
+    val top: WidgetGarmentSummary? = null,
+    val bottom: WidgetGarmentSummary? = null,
     val footwear: WidgetGarmentSummary,
     val layer: WidgetGarmentSummary? = null,
+    val onePiece: WidgetGarmentSummary? = null,
+    val accessory: WidgetGarmentSummary? = null,
     val lane: OccasionLane,
     val scoreRounded: Int,
     val tempCRounded: Int,
     val isRainy: Boolean,
 ) {
     fun distinctGarmentIds(): List<String> =
-        listOfNotNull(top.id, bottom.id, footwear.id, layer?.id)
+        listOfNotNull(top?.id, bottom?.id, onePiece?.id, footwear.id, layer?.id, accessory?.id)
 
     fun hasValidDistinctIds(): Boolean {
+        val hasTwoPiece = onePiece == null && top != null && bottom != null
+        val hasOnePiece = onePiece != null && top == null && bottom == null
+        if (!hasTwoPiece && !hasOnePiece) return false
         val ids = distinctGarmentIds()
         if (ids.any { !isValidWidgetGarmentId(it) }) return false
         return ids.distinct().size == ids.size
     }
 
-    fun pieces(): List<WidgetGarmentSummary> =
-        listOfNotNull(top, layer, bottom, footwear)
+    fun pieces(): List<WidgetGarmentSummary> = if (onePiece != null) {
+        listOfNotNull(onePiece, layer, footwear, accessory)
+    } else {
+        listOfNotNull(top, layer, bottom, footwear, accessory)
+    }
 
     companion object {
         fun fromCandidate(
@@ -69,10 +77,12 @@ data class WidgetOutfitSummary(
             lane: OccasionLane,
             weather: WeatherContext,
         ): WidgetOutfitSummary = WidgetOutfitSummary(
-            top = WidgetGarmentSummary.fromGarment(candidate.top),
-            bottom = WidgetGarmentSummary.fromGarment(candidate.bottom),
+            top = candidate.top?.let { WidgetGarmentSummary.fromGarment(it) },
+            bottom = candidate.bottom?.let { WidgetGarmentSummary.fromGarment(it) },
             footwear = WidgetGarmentSummary.fromGarment(candidate.footwear),
             layer = candidate.layer?.let { WidgetGarmentSummary.fromGarment(it) },
+            onePiece = candidate.onePiece?.let { WidgetGarmentSummary.fromGarment(it) },
+            accessory = candidate.accessory?.let { WidgetGarmentSummary.fromGarment(it) },
             lane = lane,
             scoreRounded = candidate.score.roundToInt().coerceIn(0, 100),
             tempCRounded = weather.tempC.roundToInt().coerceIn(-30, 55),

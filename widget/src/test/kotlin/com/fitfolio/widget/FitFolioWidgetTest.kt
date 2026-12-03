@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,6 +147,9 @@ class FitFolioWidgetTest {
         val repo = FakeWidgetRepository(seedCloset())
         val initialPayload = WidgetRefreshHelper.computePayload(repo, nowEpochMs = 1_000_000L)
         val active = initialPayload.activeOutfit()!!
+        val top = active.top!!
+        val bottom = active.bottom!!
+        assertNull(active.onePiece)
         gateway.updatePreferences(context, glanceId) { prefs ->
             WidgetStateCodec.write(prefs, initialPayload)
         }
@@ -154,24 +158,41 @@ class FitFolioWidgetTest {
         val forgedCases = listOf(
             actionParametersOf(
                 WoreItActionCallback.PARAM_TOP_ID to "../evil",
-                WoreItActionCallback.PARAM_BOTTOM_ID to active.bottom.id,
+                WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
             ),
             actionParametersOf(
-                WoreItActionCallback.PARAM_TOP_ID to active.top.id,
+                WoreItActionCallback.PARAM_TOP_ID to top.id,
                 WoreItActionCallback.PARAM_BOTTOM_ID to "bad id with spaces",
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
             ),
             actionParametersOf(
-                WoreItActionCallback.PARAM_TOP_ID to active.top.id,
-                WoreItActionCallback.PARAM_BOTTOM_ID to active.bottom.id,
+                WoreItActionCallback.PARAM_TOP_ID to top.id,
+                WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to "",
             ),
             actionParametersOf(
-                WoreItActionCallback.PARAM_TOP_ID to active.top.id,
-                WoreItActionCallback.PARAM_BOTTOM_ID to active.bottom.id,
+                WoreItActionCallback.PARAM_TOP_ID to top.id,
+                WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
                 WoreItActionCallback.PARAM_LAYER_ID to "../layer",
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_TOP_ID to "",
+                WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_TOP_ID to top.id,
+                WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to "op_forged",
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_TOP_ID to top.id,
+                WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+                WoreItActionCallback.PARAM_ACCESSORY_ID to "acc_forged",
             ),
         )
         for (forgedParams in forgedCases) {
@@ -190,10 +211,12 @@ class FitFolioWidgetTest {
 
         // Valid ActionParameters log wear, update pair edges & laundry cooldowns, and refresh state
         val validParams = actionParametersOf(
-            WoreItActionCallback.PARAM_TOP_ID to active.top.id,
-            WoreItActionCallback.PARAM_BOTTOM_ID to active.bottom.id,
+            WoreItActionCallback.PARAM_TOP_ID to top.id,
+            WoreItActionCallback.PARAM_BOTTOM_ID to bottom.id,
+            WoreItActionCallback.PARAM_ONE_PIECE_ID to (active.onePiece?.id ?: ""),
             WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
             WoreItActionCallback.PARAM_LAYER_ID to (active.layer?.id ?: ""),
+            WoreItActionCallback.PARAM_ACCESSORY_ID to (active.accessory?.id ?: ""),
         )
         assertTrue(
             WoreItActionCallback.executeWoreIt(
@@ -207,14 +230,182 @@ class FitFolioWidgetTest {
         )
         assertEquals(1, repo.woreCalls)
         assertEquals(1, repo.getTotalWoreCount())
-        val (kA, kB) = PairEdge.canonicalKey(active.top.id, active.bottom.id)
+        val (kA, kB) = PairEdge.canonicalKey(top.id, bottom.id)
         val edge = repo.getPairEdge(kA, kB)
         assertNotNull(edge)
         assertEquals(1, edge!!.pairWearCount)
-        assertTrue(repo.getGarmentById(active.top.id)!!.isOnCooldown(2_000_000L))
+        assertTrue(repo.getGarmentById(top.id)!!.isOnCooldown(2_000_000L))
 
         val refreshed = WidgetStateCodec.read(gateway.currentPrefs)
         assertEquals("Logged outfit! Laundry & taste updated.", refreshed.statusBanner)
+        assertEquals(1, gateway.updateNotifications)
+    }
+
+    @Test
+    fun onePieceAndAccessoryWidgetRefreshExcludesDraftsAndLogsWoreOutfit() = runTest {
+        assertEquals("One-Piece", WidgetRefreshHelper.slotShortLabel(GarmentSlot.ONE_PIECE))
+        assertEquals("Accessory", WidgetRefreshHelper.slotShortLabel(GarmentSlot.ACCESSORY))
+        assertEquals("Top", WidgetRefreshHelper.slotShortLabel(GarmentSlot.TOP))
+        assertEquals("Bottom", WidgetRefreshHelper.slotShortLabel(GarmentSlot.BOTTOM))
+        assertEquals("Layer", WidgetRefreshHelper.slotShortLabel(GarmentSlot.LAYER))
+        assertEquals("Shoes", WidgetRefreshHelper.slotShortLabel(GarmentSlot.FOOTWEAR))
+
+        val closetWithDrafts = listOf(
+            garment("op_nvy", "Navy Midi Dress", GarmentSlot.ONE_PIECE, ColorBucket.NAVY, wearLimit = 1),
+            garment("op_olv", "Olive Jumpsuit", GarmentSlot.ONE_PIECE, ColorBucket.OLIVE, wearLimit = 1),
+            garment("s_wht", "White Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.WHITE, isBridge = true, wearLimit = 0),
+            garment("acc_watch", "Black Watch", GarmentSlot.ACCESSORY, ColorBucket.BLACK, isBridge = true, wearLimit = 0),
+            garment("t_draft", "Draft Tee", GarmentSlot.TOP, ColorBucket.WHITE, isDraft = true),
+            garment("b_draft", "Draft Jeans", GarmentSlot.BOTTOM, ColorBucket.DARK_DENIM, isDraft = true),
+            garment("op_draft", "Draft Dress", GarmentSlot.ONE_PIECE, ColorBucket.BLACK, isDraft = true),
+            garment("s_draft", "Draft Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.BLACK, isBridge = true, isDraft = true),
+            garment("acc_draft", "Draft Tote", GarmentSlot.ACCESSORY, ColorBucket.BEIGE_KHAKI, isBridge = true, isDraft = true),
+        )
+        val repo = FakeWidgetRepository(closetWithDrafts)
+        // Exercise defense-in-depth inside WidgetRefreshHelper.computePayload even when a repo returns drafts.
+        val unfilteredRepo = object : WardrobeRepository by repo {
+            override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = closetWithDrafts
+        }
+
+        val payload = WidgetRefreshHelper.computePayload(unfilteredRepo, nowEpochMs = 1_000_000L)
+        assertTrue("Expected >= 2 one-piece outfits", payload.picks.size >= 2)
+        val draftIds = setOf("t_draft", "b_draft", "op_draft", "s_draft", "acc_draft")
+        assertTrue(payload.picks.all { pick ->
+            pick.onePiece != null &&
+                pick.top == null &&
+                pick.bottom == null &&
+                pick.accessory?.id == "acc_watch" &&
+                pick.hasValidDistinctIds() &&
+                pick.distinctGarmentIds().none { it in draftIds }
+        })
+
+        val active = payload.activeOutfit()!!
+        assertEquals(
+            listOf(GarmentSlot.ONE_PIECE, GarmentSlot.FOOTWEAR, GarmentSlot.ACCESSORY),
+            active.pieces().map { it.slot },
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gateway = InMemoryPreferencesGateway()
+        val glanceId = FakeGlanceId("one_piece_widget")
+        gateway.updatePreferences(context, glanceId) { prefs ->
+            WidgetStateCodec.write(prefs, payload)
+        }
+        val persistedActive = WidgetStateCodec.read(gateway.currentPrefs).activeOutfit()
+        assertNotNull(persistedActive)
+        assertEquals(active.onePiece!!.id, persistedActive!!.onePiece!!.id)
+        assertEquals("acc_watch", persistedActive.accessory!!.id)
+        assertNull(persistedActive.top)
+        assertNull(persistedActive.bottom)
+
+        // Malformed summaries (missing both onePiece and top/bottom, or setting both) must be dropped by codec.
+        val malformedEmpty = active.copy(onePiece = null, top = null, bottom = null)
+        val malformedBoth = active.copy(top = WidgetGarmentSummary("t1", "Tee", GarmentSlot.TOP, "WHITE"))
+        assertFalse(malformedEmpty.hasValidDistinctIds())
+        assertFalse(malformedBoth.hasValidDistinctIds())
+        val dirtyPrefs = mutablePreferencesOf()
+        WidgetStateCodec.write(dirtyPrefs, payload.copy(picks = listOf(malformedEmpty, malformedBoth, active)))
+        assertEquals(1, WidgetStateCodec.read(dirtyPrefs).picks.size)
+
+        // Forged parameters against a one-piece + accessory outfit must be rejected.
+        val forgedOnePieceCases = listOf(
+            actionParametersOf(
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to "",
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+                WoreItActionCallback.PARAM_ACCESSORY_ID to active.accessory!!.id,
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to "../evil",
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_TOP_ID to "t_forged",
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_BOTTOM_ID to "b_forged",
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+                WoreItActionCallback.PARAM_ACCESSORY_ID to "",
+            ),
+            actionParametersOf(
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+                WoreItActionCallback.PARAM_ACCESSORY_ID to "acc_other",
+            ),
+        )
+        for (forged in forgedOnePieceCases) {
+            assertFalse(
+                WoreItActionCallback.executeWoreIt(
+                    context = context,
+                    glanceId = glanceId,
+                    parameters = forged,
+                    repository = repo,
+                    gateway = gateway,
+                    nowEpochMs = 2_000_000L,
+                ),
+            )
+        }
+        assertEquals(0, repo.woreCalls)
+
+        // Swapped non-empty accessory param when active outfit has no accessory must also be rejected.
+        val noAccessoryGlanceId = FakeGlanceId("one_piece_no_acc")
+        val noAccessoryGateway = InMemoryPreferencesGateway()
+        noAccessoryGateway.updatePreferences(context, noAccessoryGlanceId) { prefs ->
+            WidgetStateCodec.write(prefs, payload.copy(picks = listOf(active.copy(accessory = null))))
+        }
+        assertFalse(
+            WoreItActionCallback.executeWoreIt(
+                context = context,
+                glanceId = noAccessoryGlanceId,
+                parameters = actionParametersOf(
+                    WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                    WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+                    WoreItActionCallback.PARAM_ACCESSORY_ID to "acc_watch",
+                ),
+                repository = repo,
+                gateway = noAccessoryGateway,
+                nowEpochMs = 2_000_000L,
+            ),
+        )
+        assertEquals(0, repo.woreCalls)
+
+        // Valid 1-tap Wore It logs one-piece + accessory via recordWoreOutfit, updates cooldown & edges, and refreshes.
+        val validParams = actionParametersOf(
+            WoreItActionCallback.PARAM_TOP_ID to "",
+            WoreItActionCallback.PARAM_BOTTOM_ID to "",
+            WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+            WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
+            WoreItActionCallback.PARAM_LAYER_ID to (active.layer?.id ?: ""),
+            WoreItActionCallback.PARAM_ACCESSORY_ID to active.accessory!!.id,
+        )
+        assertTrue(
+            WoreItActionCallback.executeWoreIt(
+                context = context,
+                glanceId = glanceId,
+                parameters = validParams,
+                repository = repo,
+                gateway = gateway,
+                nowEpochMs = 2_000_000L,
+            ),
+        )
+        assertEquals(1, repo.woreCalls)
+        assertEquals(1, repo.getTotalWoreCount())
+        val wornDressId = active.onePiece!!.id
+        val accEdge = repo.getPairEdge(wornDressId, "acc_watch")
+        assertNotNull(accEdge)
+        assertEquals(1, accEdge!!.pairWearCount)
+        assertTrue(repo.getGarmentById(wornDressId)!!.isOnCooldown(2_000_000L))
+
+        val refreshed = WidgetStateCodec.read(gateway.currentPrefs)
+        assertEquals("Logged outfit! Laundry & taste updated.", refreshed.statusBanner)
+        assertNotNull(refreshed.activeOutfit())
+        assertTrue(refreshed.activeOutfit()!!.onePiece!!.id != wornDressId)
         assertEquals(1, gateway.updateNotifications)
     }
 
@@ -283,10 +474,18 @@ class FitFolioWidgetTest {
         val weatherFlow = MutableStateFlow<WeatherContext?>(WeatherContext(tempC = 20.0, precipProb = 0.0))
         var woreCalls = 0
 
-        override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
-        override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> = garmentsFlow
-        override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
-        override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
+        override fun observeGarments(): Flow<List<Garment>> =
+            garmentsFlow.map { list -> list.filterNot { it.isDraft } }
+        override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> =
+            garmentsFlow.map { list -> list.filter { !it.isDraft && !it.isOnCooldown(nowEpochMs) } }
+        override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> =
+            garmentsFlow.value.filterNot { it.isDraft }
+        override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> =
+            garmentsFlow.value.filter { !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+        override fun observeDraftGarments(): Flow<List<Garment>> =
+            garmentsFlow.map { list -> list.filter { it.isDraft } }
+        override suspend fun getDraftGarments(nowEpochMs: Long): List<Garment> =
+            garmentsFlow.value.filter { it.isDraft }
         override suspend fun getGarmentById(id: String, nowEpochMs: Long): Garment? =
             garmentsFlow.value.firstOrNull { it.id == id }
         override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {}
@@ -320,13 +519,44 @@ class FitFolioWidgetTest {
             personalScore: Double?,
             nowEpochMs: Long,
         ) {
-            woreCalls++
+            recordWoreOutfit(
+                topId = topId,
+                bottomId = bottomId,
+                onePieceId = null,
+                footwearId = footwearId,
+                layerId = layerId,
+                accessoryIds = emptyList(),
+                lane = lane,
+                tempC = tempC,
+                ruleScore = ruleScore,
+                neuralScore = neuralScore,
+                personalScore = personalScore,
+                nowEpochMs = nowEpochMs,
+            )
+        }
+
+        override suspend fun recordWoreOutfit(
+            topId: String?,
+            bottomId: String?,
+            onePieceId: String?,
+            footwearId: String,
+            layerId: String?,
+            accessoryIds: List<String>,
+            lane: OccasionLane,
+            tempC: Double?,
+            ruleScore: Double?,
+            neuralScore: Double?,
+            personalScore: Double?,
+            nowEpochMs: Long,
+        ) {
             val byId = garmentsFlow.value.associateBy { it.id }
             val outfit = OutfitCandidate(
-                top = byId.getValue(topId),
-                bottom = byId.getValue(bottomId),
+                top = topId?.let { byId.getValue(it) },
+                bottom = bottomId?.let { byId.getValue(it) },
+                onePiece = onePieceId?.let { byId.getValue(it) },
                 footwear = byId.getValue(footwearId),
-                layer = layerId?.let { byId[it] },
+                layer = layerId?.let { byId.getValue(it) },
+                accessory = accessoryIds.firstOrNull()?.let { byId.getValue(it) },
                 score = ruleScore ?: 80.0,
                 ruleScore = ruleScore ?: 80.0,
                 colorScore = 80.0,
@@ -335,7 +565,18 @@ class FitFolioWidgetTest {
                 faceScore = 50.0,
                 untriedMatch = UntriedMatchMetadata(isUntried = false),
             )
-            pairEdgesFlow.value = TasteGraphEngine.recordWoreThis(pairEdgesFlow.value, outfit, nowEpochMs)
+            require(outfit.garments().none { it.isDraft }) { "Cannot log wear for draft garments" }
+            woreCalls++
+            pairEdgesFlow.value = TasteGraphEngine.recordWoreOutfit(
+                edges = pairEdgesFlow.value,
+                topId = topId,
+                bottomId = bottomId,
+                onePieceId = onePieceId,
+                footwearId = footwearId,
+                layerId = layerId,
+                accessoryIds = accessoryIds,
+                nowEpochMs = nowEpochMs,
+            )
             garmentsFlow.value = TasteGraphEngine.applyWoreThisToGarments(garmentsFlow.value, outfit, nowEpochMs)
             woreCountFlow.value += 1
         }
@@ -372,6 +613,7 @@ class FitFolioWidgetTest {
         fabric: FabricClass = FabricClass.COTTON_KNIT,
         isBridge: Boolean = false,
         wearLimit: Int = 1,
+        isDraft: Boolean = false,
     ): Garment = Garment(
         id = id,
         name = name,
@@ -387,5 +629,6 @@ class FitFolioWidgetTest {
         occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR, OccasionLane.OUTING, OccasionLane.DATE),
         isVersatileBridge = isBridge,
         wearLimit = wearLimit,
+        isDraft = isDraft,
     )
 }

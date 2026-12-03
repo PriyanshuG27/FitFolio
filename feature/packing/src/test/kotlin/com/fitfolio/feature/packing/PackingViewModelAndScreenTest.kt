@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -200,6 +202,82 @@ class PackingViewModelAndScreenTest {
         assertTrue(regularOutfits.isNotEmpty())
         assertTrue(regularOutfits.any { it.neuralScore == 95.0 || it.neuralScore == 44.0 })
     }
+
+    @Test
+    fun onePieceAndAccessoryPackingExcludesDraftsAndLoadsSavedPackWithoutNpe() = runTest {
+        val closetWithDrafts = listOf(
+            packingGarment("op_nvy", "Navy Midi Dress", GarmentSlot.ONE_PIECE, ColorBucket.NAVY, formality = 3),
+            packingGarment("op_olv", "Olive Jumpsuit", GarmentSlot.ONE_PIECE, ColorBucket.OLIVE, formality = 3),
+            packingGarment("s_wht", "White Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.WHITE, formality = 3, isBridge = true),
+            packingGarment("acc_watch", "Black Watch", GarmentSlot.ACCESSORY, ColorBucket.BLACK, formality = 3, isBridge = true),
+            packingGarment("l_olv", "Olive Shacket", GarmentSlot.LAYER, ColorBucket.OLIVE, formality = 3, warmth = WarmthTier.MID),
+            packingGarment("t_draft", "Draft Top", GarmentSlot.TOP, ColorBucket.WHITE, formality = 3, isDraft = true),
+            packingGarment("b_draft", "Draft Jeans", GarmentSlot.BOTTOM, ColorBucket.DARK_DENIM, formality = 3, fabric = FabricClass.DENIM, isDraft = true),
+            packingGarment("op_draft", "Draft Dress", GarmentSlot.ONE_PIECE, ColorBucket.BLACK, formality = 3, isDraft = true),
+            packingGarment("s_draft", "Draft Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.BLACK, formality = 3, isBridge = true, isDraft = true),
+            packingGarment("acc_draft", "Draft Tote", GarmentSlot.ACCESSORY, ColorBucket.BEIGE_KHAKI, formality = 3, isBridge = true, isDraft = true),
+        )
+        val baseRepo = FakePackingRepository(closetWithDrafts)
+        assertEquals(5, baseRepo.getAllGarments().size)
+        assertEquals(5, baseRepo.observeGarments().first().size)
+
+        // Wrap with an unfiltered repository to also verify PackingViewModel's defense-in-depth draft exclusion.
+        val unfilteredRepo = object : WardrobeRepository by baseRepo {
+            private val rawFlow = MutableStateFlow(closetWithDrafts)
+            override fun observeGarments(): Flow<List<Garment>> = rawFlow
+            override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = closetWithDrafts
+        }
+
+        val vm = PackingViewModel(
+            repository = unfilteredRepo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.UNAVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(5, vm.uiState.value.closetSize)
+
+        vm.updateTitle("Coastal One-Piece Weekend")
+        vm.updateDays(2)
+        vm.updateTargetTempC(21.0)
+        vm.updatePrecipProb(10.0)
+        vm.updateLaneCount(OccasionLane.COLLEGE, 1)
+        vm.updateLaneCount(OccasionLane.REGULAR, 1)
+        vm.generatePlan()
+        advanceUntilIdle()
+
+        val plan = vm.uiState.value.plan
+        assertNotNull(plan)
+        assertTrue(plan!!.isFullyCovered)
+        assertTrue(plan.garments.none { it.isDraft })
+        assertTrue(plan.packedBySlot[GarmentSlot.ONE_PIECE].orEmpty().isNotEmpty())
+        assertTrue(plan.packedBySlot[GarmentSlot.ACCESSORY].orEmpty().any { it.id == "acc_watch" })
+
+        val collegeOutfits = plan.coveredOutfitsByLane[OccasionLane.COLLEGE].orEmpty()
+        assertTrue(collegeOutfits.isNotEmpty())
+        assertTrue(collegeOutfits.all { it.isOnePiece && it.top == null && it.bottom == null && it.accessory?.id == "acc_watch" })
+
+        vm.saveCurrentPlan()
+        advanceUntilIdle()
+        val saved = vm.uiState.value.savedPacks.single()
+
+        // Reload saved pack (plus an extra stale/draft ID) to verify loadSavedPack handles null top/bottom and excludes drafts.
+        val packWithDraftId = saved.copy(garmentIds = saved.garmentIds + listOf("op_draft", "t_draft"))
+        vm.loadSavedPack(packWithDraftId)
+        advanceUntilIdle()
+
+        val reloaded = vm.uiState.value.plan
+        assertNotNull(reloaded)
+        assertNull(vm.uiState.value.errorMessage)
+        assertTrue(reloaded!!.garments.none { it.isDraft })
+        assertTrue(reloaded.packedBySlot[GarmentSlot.ONE_PIECE].orEmpty().isNotEmpty())
+        assertTrue(reloaded.packedBySlot[GarmentSlot.ACCESSORY].orEmpty().any { it.id == "acc_watch" })
+        assertTrue(reloaded.totalUniqueOutfits >= 1)
+        assertTrue(reloaded.coveredOutfitsByLane[OccasionLane.COLLEGE].orEmpty().all { it.isOnePiece })
+    }
 }
 
 internal class FakeEdgeAiAdvisor(
@@ -228,10 +306,18 @@ internal class FakePackingRepository(initialGarments: List<Garment>) : WardrobeR
     private val garmentsFlow = MutableStateFlow(initialGarments)
     private val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
 
-    override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
-    override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> = garmentsFlow
-    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
-    override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
+    override fun observeGarments(): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filterNot { it.isDraft } }
+    override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filter { !it.isDraft && !it.isOnCooldown(nowEpochMs) } }
+    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filterNot { it.isDraft }
+    override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filter { !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+    override fun observeDraftGarments(): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filter { it.isDraft } }
+    override suspend fun getDraftGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filter { it.isDraft }
     override suspend fun getGarmentById(id: String, nowEpochMs: Long): Garment? = garmentsFlow.value.firstOrNull { it.id == id }
     override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {}
     override suspend fun deleteGarment(id: String) {}
@@ -280,7 +366,7 @@ internal fun seedPackingCloset(): List<Garment> = listOf(
     packingGarment("s_gym", "Running Shoe", GarmentSlot.FOOTWEAR, ColorBucket.WHITE, formality = 1, fabric = FabricClass.POLY_ATHLETIC, occasions = setOf(OccasionLane.GYM)),
 )
 
-private fun packingGarment(
+internal fun packingGarment(
     id: String,
     name: String,
     slot: GarmentSlot,
@@ -296,6 +382,7 @@ private fun packingGarment(
     ),
     isBridge: Boolean = false,
     rainSensitive: Boolean = false,
+    isDraft: Boolean = false,
 ): Garment = Garment(
     id = id,
     name = name,
@@ -311,4 +398,5 @@ private fun packingGarment(
     occasions = occasions,
     isVersatileBridge = isBridge,
     rainSensitive = rainSensitive,
+    isDraft = isDraft,
 )

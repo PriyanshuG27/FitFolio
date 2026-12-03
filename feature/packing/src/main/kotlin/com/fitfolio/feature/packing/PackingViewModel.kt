@@ -142,7 +142,7 @@ class PackingViewModel internal constructor(
         repository.observeTripPacks(),
     ) { garments, edges, profiles, totalWears, savedPacks ->
         PackingClosetSnapshot(
-            garments = garments,
+            garments = garments.filterNot { it.isDraft },
             edges = edges,
             profiles = profiles,
             totalWears = totalWears,
@@ -415,7 +415,9 @@ class PackingViewModel internal constructor(
     fun loadSavedPack(pack: TripPack) {
         viewModelScope.launch {
             val snapshot = latestSnapshot ?: loadFallbackSnapshot()
-            val byId = snapshot.garments.associateBy { it.id }
+            val byId = snapshot.garments
+                .filterNot { it.isDraft }
+                .associateBy { it.id }
             val packedGarments = pack.garmentIds
                 .mapNotNull { byId[it] }
                 .distinctBy { it.id }
@@ -450,7 +452,11 @@ class PackingViewModel internal constructor(
                 if (result.outfits.isNotEmpty()) {
                     coveredByLane[lane] = result.outfits
                     result.outfits.forEach { cand ->
-                        uniqueKeys.add("${cand.top.id}|${cand.bottom.id}|${cand.footwear.id}|${cand.layer?.id.orEmpty()}")
+                        uniqueKeys.add(
+                            "${cand.top?.id.orEmpty()}|${cand.bottom?.id.orEmpty()}|" +
+                                "${cand.onePiece?.id.orEmpty()}|${cand.footwear.id}|" +
+                                "${cand.layer?.id.orEmpty()}|${cand.accessory?.id.orEmpty()}",
+                        )
                     }
                 }
             }
@@ -519,7 +525,7 @@ class PackingViewModel internal constructor(
     }
 
     private suspend fun loadFallbackSnapshot(): PackingClosetSnapshot = PackingClosetSnapshot(
-        garments = repository.getAllGarments(clockMs()),
+        garments = repository.getAllGarments(clockMs()).filterNot { it.isDraft },
         edges = repository.getAllPairEdges(),
         profiles = repository.getColorProfiles(),
         totalWears = repository.getTotalWoreCount(),
