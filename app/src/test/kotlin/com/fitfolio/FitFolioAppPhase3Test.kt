@@ -5,8 +5,20 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
+import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.ml.models.ModelKind
+import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.ui.R as CoreUiR
+import com.fitfolio.feature.onboarding.FitFolioOnboardingPreferences
+import com.fitfolio.navigation.MorningFeedKey
+import com.fitfolio.navigation.OnboardingKey
+import com.fitfolio.navigation.StartupGateViewModel
+import com.fitfolio.navigation.resolveInitialBackStack
 import com.fitfolio.widget.FitFolioWidgetReceiver
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,6 +27,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -46,5 +60,80 @@ class FitFolioAppPhase3Test {
             0,
         )
         assertTrue(updateResolve.any { it.activityInfo.name == FitFolioWidgetReceiver::class.java.name })
+    }
+
+    @Test
+    fun startupGateAndCalendarNavigationResourcesIntegrateWithOnboardingPreferences() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Calendar", context.getString(R.string.nav_calendar))
+        assertNotNull(ContextCompat.getDrawable(context, CoreUiR.drawable.ic_fitfolio_calendar))
+
+        val onboardingPrefs = FitFolioOnboardingPreferences(context).apply { resetOnboarding() }
+        val modelManager = FakeGateModelManager()
+        val startupGate = StartupGateViewModel(
+            modelManager = modelManager,
+            onboardingPreferences = onboardingPrefs,
+        )
+
+        assertEquals(
+            listOf(MorningFeedKey, OnboardingKey(startWithWelcome = true)),
+            resolveInitialBackStack(
+                hasCompletedOnboarding = startupGate.onboardingPreferences.hasCompletedOnboarding,
+                hasCompletedModelOnboarding = startupGate.modelManager.hasCompletedModelOnboarding(),
+                allFullStackReady = startupGate.modelManager.status.value.allFullStackReady,
+            ),
+        )
+
+        onboardingPrefs.markOnboardingCompleted()
+        assertEquals(
+            listOf(MorningFeedKey, OnboardingKey(startWithAiSetup = true)),
+            resolveInitialBackStack(
+                hasCompletedOnboarding = startupGate.onboardingPreferences.hasCompletedOnboarding,
+                hasCompletedModelOnboarding = startupGate.modelManager.hasCompletedModelOnboarding(),
+                allFullStackReady = startupGate.modelManager.status.value.allFullStackReady,
+            ),
+        )
+
+        modelManager.setModelOnboardingCompleted(true)
+        assertEquals(
+            listOf(MorningFeedKey),
+            resolveInitialBackStack(
+                hasCompletedOnboarding = startupGate.onboardingPreferences.hasCompletedOnboarding,
+                hasCompletedModelOnboarding = startupGate.modelManager.hasCompletedModelOnboarding(),
+                allFullStackReady = startupGate.modelManager.status.value.allFullStackReady,
+            ),
+        )
+    }
+
+    private class FakeGateModelManager : ModelManager {
+        private val _status = MutableStateFlow(MlModelsStatus())
+        private var modelOnboardingDone = false
+
+        override val status: StateFlow<MlModelsStatus> = _status
+
+        override fun refreshStatus() {}
+
+        override fun getActiveVisionModelKind(): ModelKind = ModelKind.FASHION_SIGLIP_Q4F16
+
+        override fun setActiveVisionModelKind(kind: ModelKind) {}
+
+        override fun hasCompletedModelOnboarding(): Boolean = modelOnboardingDone
+
+        override fun setModelOnboardingCompleted(completed: Boolean) {
+            modelOnboardingDone = completed
+        }
+
+        override fun isModelPresentOnDisk(kind: ModelKind): Boolean = false
+
+        override fun resolveVerifiedModelFile(kind: ModelKind, verifyChecksum: Boolean): File? = null
+
+        override fun enqueueWifiModelDownload(
+            includeOutfitSplitter: Boolean,
+            visionKind: ModelKind,
+        ): UUID = UUID.randomUUID()
+
+        override fun cancelDownloads() {}
+
+        override fun deleteDownloadedModels() {}
     }
 }

@@ -44,10 +44,13 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.fitfolio.R
+import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.feature.morningfeed.MorningFeedRoute
+import com.fitfolio.feature.morningfeed.calendar.CalendarRoute
 import com.fitfolio.feature.morningfeed.studio.MannequinStudioRoute
+import com.fitfolio.feature.onboarding.FitFolioOnboardingPreferences
 import com.fitfolio.feature.onboarding.OnboardingRoute
 import com.fitfolio.feature.packing.PackingRoute
 import com.fitfolio.feature.scanner.StoreScannerRoute
@@ -67,6 +70,7 @@ import javax.inject.Inject
 @HiltViewModel
 internal class StartupGateViewModel @Inject constructor(
     val modelManager: ModelManager,
+    val onboardingPreferences: FitFolioOnboardingPreferences,
 ) : ViewModel()
 
 private enum class TopLevelTab(
@@ -76,8 +80,21 @@ private enum class TopLevelTab(
 ) {
     MORNING_FEED(MorningFeedKey, R.string.nav_morning_feed, R.drawable.ic_nav_feed),
     WARDROBE(WardrobeKey, R.string.nav_wardrobe, R.drawable.ic_nav_wardrobe),
+    CALENDAR(CalendarKey, R.string.nav_calendar, CoreUiR.drawable.ic_fitfolio_calendar),
     SCANNER(StoreScannerKey, R.string.nav_scanner, R.drawable.ic_nav_scanner),
-    BACKUP(BackupRestoreKey, R.string.nav_backup, R.drawable.ic_nav_backup),
+}
+
+internal fun resolveInitialBackStack(
+    hasCompletedOnboarding: Boolean,
+    hasCompletedModelOnboarding: Boolean,
+    allFullStackReady: Boolean,
+): List<FitFolioNavKey> = when {
+    !hasCompletedOnboarding -> listOf(MorningFeedKey, OnboardingKey(startWithWelcome = true))
+    !hasCompletedModelOnboarding && !allFullStackReady -> listOf(
+        MorningFeedKey,
+        OnboardingKey(startWithAiSetup = true),
+    )
+    else -> listOf(MorningFeedKey)
 }
 
 /**
@@ -90,12 +107,11 @@ fun FitFolioNavHost(
 ) {
     val startupGateViewModel: StartupGateViewModel = hiltViewModel()
     val initialRoute = remember {
-        val manager = startupGateViewModel.modelManager
-        if (!manager.hasCompletedModelOnboarding() && !manager.status.value.allFullStackReady) {
-            arrayOf<FitFolioNavKey>(MorningFeedKey, OnboardingKey(startWithAiSetup = true))
-        } else {
-            arrayOf<FitFolioNavKey>(MorningFeedKey)
-        }
+        resolveInitialBackStack(
+            hasCompletedOnboarding = startupGateViewModel.onboardingPreferences.hasCompletedOnboarding,
+            hasCompletedModelOnboarding = startupGateViewModel.modelManager.hasCompletedModelOnboarding(),
+            allFullStackReady = startupGateViewModel.modelManager.status.value.allFullStackReady,
+        ).toTypedArray()
     }
     val backStack = rememberNavBackStack(*initialRoute)
     val currentKey = backStack.lastOrNull()
@@ -135,6 +151,7 @@ fun FitFolioNavHost(
                         onOpenStoreScanner = { switchTopLevelTab(backStack, StoreScannerKey) },
                         onOpenSettings = { backStack.add(SettingsKey) },
                         onOpenMannequinStudio = { outfit -> backStack.add(outfit.toMannequinStudioKey()) },
+                        onOpenCalendar = { switchTopLevelTab(backStack, CalendarKey) },
                     )
                 }
                 entry<WardrobeKey> {
@@ -144,6 +161,13 @@ fun FitFolioNavHost(
                         onOpenLockBuilder = { id -> backStack.add(LockItemBuilderKey(id)) },
                         onOpenStoreScanner = { switchTopLevelTab(backStack, StoreScannerKey) },
                         onOpenSettings = { backStack.add(SettingsKey) },
+                    )
+                }
+                entry<CalendarKey> {
+                    CalendarRoute(
+                        onBack = { switchTopLevelTab(backStack, MorningFeedKey) },
+                        onOpenGarmentDetail = { id -> backStack.add(GarmentDetailKey(id)) },
+                        onOpenMannequinStudio = { planned -> backStack.add(planned.toMannequinStudioKey()) },
                     )
                 }
                 entry<StoreScannerKey> {
@@ -182,12 +206,16 @@ fun FitFolioNavHost(
                         seedFootwearId = key.seedFootwearId,
                         seedLayerId = key.seedLayerId,
                         lockedSlot = key.lockedSlot,
+                        seedOnePieceId = key.seedOnePieceId,
+                        seedAccessoryId = key.seedAccessoryId,
                         onBack = { popIfPossible(backStack) },
                         onOpenGarmentDetail = { id -> backStack.add(GarmentDetailKey(id)) },
                     )
                 }
                 entry<BackupRestoreKey> {
-                    BackupRestoreRoute()
+                    BackupRestoreRoute(
+                        onBack = { popIfPossible(backStack) },
+                    )
                 }
                 entry<SettingsKey> {
                     SettingsRoute(
@@ -195,12 +223,14 @@ fun FitFolioNavHost(
                         onOpenFaceScan = { backStack.add(OnboardingKey(startInCalibration = false)) },
                         onOpenColorCalibration = { backStack.add(OnboardingKey(startInCalibration = true)) },
                         onOpenTripPacking = { backStack.add(PackingKey) },
+                        onOpenBackupRestore = { backStack.add(BackupRestoreKey) },
                     )
                 }
                 entry<OnboardingKey> { key ->
                     OnboardingRoute(
                         startInCalibration = key.startInCalibration,
                         startWithAiSetup = key.startWithAiSetup,
+                        startWithWelcome = key.startWithWelcome,
                         onBack = { popIfPossible(backStack) },
                         onDone = { popIfPossible(backStack) },
                     )
@@ -284,15 +314,15 @@ private fun AtelierFloatingBottomDock(
             }
 
             DockTabButton(
-                tab = TopLevelTab.SCANNER,
-                selected = currentKey == TopLevelTab.SCANNER.key,
-                onClick = { onSelectTab(TopLevelTab.SCANNER.key) },
+                tab = TopLevelTab.CALENDAR,
+                selected = currentKey == TopLevelTab.CALENDAR.key,
+                onClick = { onSelectTab(TopLevelTab.CALENDAR.key) },
                 modifier = Modifier.weight(1f),
             )
             DockTabButton(
-                tab = TopLevelTab.BACKUP,
-                selected = currentKey == TopLevelTab.BACKUP.key,
-                onClick = { onSelectTab(TopLevelTab.BACKUP.key) },
+                tab = TopLevelTab.SCANNER,
+                selected = currentKey == TopLevelTab.SCANNER.key,
+                onClick = { onSelectTab(TopLevelTab.SCANNER.key) },
                 modifier = Modifier.weight(1f),
             )
         }
