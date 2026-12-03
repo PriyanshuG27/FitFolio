@@ -66,7 +66,7 @@ fun LockItemBuilderRoute(
     onOpenGarmentDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: LockItemBuilderViewModel = hiltViewModel(),
-    onOpenMannequinStudio: (String) -> Unit = {},
+    onOpenMannequinStudio: (String, GarmentSlot?) -> Unit = { _, _ -> },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -98,7 +98,8 @@ fun LockItemBuilderRoute(
         onSelectSearchedCity = viewModel::selectSearchedCity,
         onRateSwap = viewModel::rateSwap,
         onOpenMannequinStudio = {
-            onOpenMannequinStudio(uiState.lockedGarment?.id ?: garmentId)
+            val locked = uiState.lockedGarment
+            onOpenMannequinStudio(locked?.id ?: garmentId, locked?.slot)
         },
     )
 }

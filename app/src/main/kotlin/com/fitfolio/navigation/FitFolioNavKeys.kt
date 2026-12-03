@@ -1,6 +1,8 @@
 package com.fitfolio.navigation
 
 import androidx.navigation3.runtime.NavKey
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.OutfitCandidate
 import kotlinx.serialization.Serializable
 
 /**
@@ -28,6 +30,15 @@ data class GarmentDetailKey(val garmentId: String) : FitFolioNavKey
 data class LockItemBuilderKey(val garmentId: String) : FitFolioNavKey
 
 @Serializable
+data class MannequinStudioKey(
+    val seedTopId: String? = null,
+    val seedBottomId: String? = null,
+    val seedFootwearId: String? = null,
+    val seedLayerId: String? = null,
+    val lockedSlot: GarmentSlot? = null,
+) : FitFolioNavKey
+
+@Serializable
 data object BackupRestoreKey : FitFolioNavKey
 
 @Serializable
@@ -41,3 +52,29 @@ data object PackingKey : FitFolioNavKey
 
 @Serializable
 data object SettingsKey : FitFolioNavKey
+
+/**
+ * Maps an [OutfitCandidate] from Morning Feed into a seeded [MannequinStudioKey] with no locked slots.
+ */
+internal fun OutfitCandidate.toMannequinStudioKey(): MannequinStudioKey = MannequinStudioKey(
+    seedTopId = top.id,
+    seedBottomId = bottom.id,
+    seedFootwearId = footwear.id,
+    seedLayerId = layer?.id,
+    lockedSlot = null,
+)
+
+/**
+ * Maps a locked garment from Lock Item Builder into the matching [MannequinStudioKey] slot.
+ * Returns an empty [MannequinStudioKey] when [slot] is null so a non-top ID is never placed in `seedTopId`.
+ */
+internal fun lockBuilderToMannequinStudioKey(
+    garmentId: String,
+    slot: GarmentSlot?,
+): MannequinStudioKey = when (slot) {
+    GarmentSlot.TOP -> MannequinStudioKey(seedTopId = garmentId, lockedSlot = GarmentSlot.TOP)
+    GarmentSlot.BOTTOM -> MannequinStudioKey(seedBottomId = garmentId, lockedSlot = GarmentSlot.BOTTOM)
+    GarmentSlot.FOOTWEAR -> MannequinStudioKey(seedFootwearId = garmentId, lockedSlot = GarmentSlot.FOOTWEAR)
+    GarmentSlot.LAYER -> MannequinStudioKey(seedLayerId = garmentId, lockedSlot = GarmentSlot.LAYER)
+    null -> MannequinStudioKey()
+}

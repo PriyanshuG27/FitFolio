@@ -47,6 +47,7 @@ import com.fitfolio.R
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.feature.morningfeed.MorningFeedRoute
+import com.fitfolio.feature.morningfeed.studio.MannequinStudioRoute
 import com.fitfolio.feature.onboarding.OnboardingRoute
 import com.fitfolio.feature.packing.PackingRoute
 import com.fitfolio.feature.scanner.StoreScannerRoute
@@ -98,7 +99,7 @@ fun FitFolioNavHost(
     }
     val backStack = rememberNavBackStack(*initialRoute)
     val currentKey = backStack.lastOrNull()
-    val showBottomBar = TopLevelTab.entries.any { it.key == currentKey }
+    val showBottomBar = shouldShowBottomDock(currentKey)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -133,6 +134,7 @@ fun FitFolioNavHost(
                         onOpenGarmentDetail = { id -> backStack.add(GarmentDetailKey(id)) },
                         onOpenStoreScanner = { switchTopLevelTab(backStack, StoreScannerKey) },
                         onOpenSettings = { backStack.add(SettingsKey) },
+                        onOpenMannequinStudio = { outfit -> backStack.add(outfit.toMannequinStudioKey()) },
                     )
                 }
                 entry<WardrobeKey> {
@@ -166,6 +168,20 @@ fun FitFolioNavHost(
                 entry<LockItemBuilderKey> { key ->
                     LockItemBuilderRoute(
                         garmentId = key.garmentId,
+                        onBack = { popIfPossible(backStack) },
+                        onOpenGarmentDetail = { id -> backStack.add(GarmentDetailKey(id)) },
+                        onOpenMannequinStudio = { id, slot ->
+                            backStack.add(lockBuilderToMannequinStudioKey(id, slot))
+                        },
+                    )
+                }
+                entry<MannequinStudioKey> { key ->
+                    MannequinStudioRoute(
+                        seedTopId = key.seedTopId,
+                        seedBottomId = key.seedBottomId,
+                        seedFootwearId = key.seedFootwearId,
+                        seedLayerId = key.seedLayerId,
+                        lockedSlot = key.lockedSlot,
                         onBack = { popIfPossible(backStack) },
                         onOpenGarmentDetail = { id -> backStack.add(GarmentDetailKey(id)) },
                     )
@@ -354,3 +370,6 @@ private fun popIfPossible(backStack: MutableList<NavKey>) {
         backStack.removeLastOrNull()
     }
 }
+
+internal fun shouldShowBottomDock(key: NavKey?): Boolean =
+    TopLevelTab.entries.any { it.key == key }
