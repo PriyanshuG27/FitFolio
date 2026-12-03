@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.database.storage.CutoutPathValidator
+import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelManager
@@ -19,6 +22,7 @@ import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
@@ -29,25 +33,40 @@ import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.feature.scanner.di.StoreScannerGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import javax.inject.Inject
 
 private data class ScannerControlsState(
+    val activeTab: StoreScannerTab = StoreScannerTab.SCAN,
     val stage: StoreScannerStage = StoreScannerStage.CAPTURE,
     val cameraPermission: ScannerCameraPermissionState = ScannerCameraPermissionState.NOT_REQUESTED,
     val isCapturingPhoto: Boolean = false,
     val selectedLane: OccasionLane = OccasionLane.COLLEGE,
     val draft: CandidateScanDraft? = null,
     val showMoreAttributes: Boolean = false,
+    val brandNoteInput: String = "",
+    val priceNoteInput: String = "",
+    val savedWishlistItemId: String? = null,
+    val isSavingToWishlist: Boolean = false,
+    val promotingWishlistId: String? = null,
+    val compareCandidateAId: String? = null,
+    val compareCandidateBId: String? = null,
+    val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -60,6 +79,58 @@ private data class ScannerClosetSnapshot(
     val tasteModel: UserTasteModelState? = null,
 )
 
+private data class LiveClosetContext(
+    val garments: List<Garment>,
+    val embeddings: List<GarmentEmbedding>,
+    val weather: WeatherContext,
+    val scoringContext: ScoringContext,
+)
+
+internal object WishlistCutoutStorage {
+    fun writeCutoutWebp(
+        wishlistDir: File,
+        fileName: String,
+        webpBytes: ByteArray,
+    ): String {
+        require(webpBytes.isNotEmpty()) { "Wishlist cutout bytes must not be empty" }
+        val relativePath = CutoutPathValidator.validateRelativeWishlistPath(
+            rawPath = "${CutoutPathValidator.WISHLIST_SUBDIR_PREFIX}$fileName",
+            allowEmpty = false,
+        )
+        wishlistDir.mkdirs()
+        val destination = CutoutPathValidator.resolveWishlistFile(wishlistDir, relativePath)
+        val tmpFile = File(destination.parentFile, ".${destination.name}.tmp_${UUID.randomUUID()}")
+        try {
+            FileOutputStream(tmpFile).use { out ->
+                out.write(webpBytes)
+                out.fd.sync()
+            }
+            if (!tmpFile.renameTo(destination)) {
+                if (destination.exists()) {
+                    destination.delete()
+                }
+                check(tmpFile.renameTo(destination)) {
+                    "Failed to move staged wishlist cutout into ${destination.name}"
+                }
+            }
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            throw t
+        }
+        return relativePath
+    }
+
+    fun deleteCutoutIfPresent(wishlistDir: File, rawPath: String) {
+        if (rawPath.isBlank()) return
+        val file = runCatching {
+            CutoutPathValidator.resolveWishlistFile(wishlistDir, rawPath)
+        }.getOrNull()
+        if (file != null && file.exists()) {
+            file.delete()
+        }
+    }
+}
+
 @HiltViewModel
 class StoreScannerViewModel internal constructor(
     private val repository: WardrobeRepository,
@@ -67,6 +138,8 @@ class StoreScannerViewModel internal constructor(
     private val modelManager: ModelManager? = null,
     private val weatherRepository: WeatherRepository? = null,
     private val simulator: StoreScannerSimulator = StoreScannerSimulator(),
+    private val storagePaths: StoragePaths? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = System::currentTimeMillis,
     initialLane: OccasionLane = OccasionLane.COLLEGE,
 ) : ViewModel() {
@@ -78,12 +151,15 @@ class StoreScannerViewModel internal constructor(
         modelManager: ModelManager,
         weatherRepository: WeatherRepository,
         neuralScorer: NeuralCompatibilityScorer,
+        storagePaths: StoragePaths,
     ) : this(
         repository = repository,
         scannerGateway = scannerGateway,
         modelManager = modelManager,
         weatherRepository = weatherRepository,
         simulator = StoreScannerSimulator(OutfitScoringEngine(neuralScorer = neuralScorer)),
+        storagePaths = storagePaths,
+        ioDispatcher = Dispatchers.IO,
         clockMs = System::currentTimeMillis,
         initialLane = OccasionLane.COLLEGE,
     )
@@ -122,6 +198,53 @@ class StoreScannerViewModel internal constructor(
         snapshot.copy(tasteModel = tasteModel)
     }
 
+    private val selectedLaneFlow = controls
+        .map { it.selectedLane }
+        .distinctUntilChanged()
+
+    private val liveClosetContextFlow = combine(
+        wardrobeSnapshotFlow,
+        closetEmbeddingsFlow,
+        selectedLaneFlow,
+    ) { snapshot, embeddings, lane ->
+        val scoringContext = ScoringContext.fromProfiles(
+            lane = lane,
+            weather = snapshot.weather,
+            nowEpochMs = clockMs(),
+            profiles = snapshot.profiles,
+            pairEdges = snapshot.edges,
+            totalLoggedWears = snapshot.totalWoreCount,
+            embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+            preferenceFeedbackCount = maxOf(
+                TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
+                snapshot.tasteModel?.updateCount ?: 0,
+            ),
+            banditState = snapshot.tasteModel,
+        )
+        LiveClosetContext(
+            garments = snapshot.garments,
+            embeddings = embeddings,
+            weather = snapshot.weather,
+            scoringContext = scoringContext,
+        )
+    }
+
+    private val liveContextAndWishlistFlow = combine(
+        liveClosetContextFlow,
+        repository.observeWishlistItems(),
+    ) { liveCtx, wishlistItems ->
+        val evaluated = wishlistItems.map { item ->
+            simulator.evaluateWishlistItem(
+                item = item,
+                closet = liveCtx.garments,
+                closetEmbeddings = liveCtx.embeddings,
+                scoringContext = liveCtx.scoringContext,
+                includeLaneBreakdown = true,
+            )
+        }
+        liveCtx to evaluated
+    }
+
     init {
         viewModelScope.launch {
             try {
@@ -148,55 +271,84 @@ class StoreScannerViewModel internal constructor(
 
         viewModelScope.launch {
             combine(
-                wardrobeSnapshotFlow,
-                closetEmbeddingsFlow,
+                liveContextAndWishlistFlow,
                 modelsStatusFlow,
                 controls,
-            ) { snapshot, embeddings, modelsStatus, ctrl ->
+            ) { (liveCtx, evaluatedWishlist), modelsStatus, ctrl ->
                 val activeDraft = ctrl.draft
+                val effectiveScoringContext = if (ctrl.selectedLane == liveCtx.scoringContext.lane) {
+                    liveCtx.scoringContext
+                } else {
+                    liveCtx.scoringContext.copy(lane = ctrl.selectedLane)
+                }
                 val report = if (ctrl.stage == StoreScannerStage.REPORT && activeDraft != null) {
-                    val scoringContext = ScoringContext.fromProfiles(
-                        lane = ctrl.selectedLane,
-                        weather = snapshot.weather,
-                        nowEpochMs = clockMs(),
-                        profiles = snapshot.profiles,
-                        pairEdges = snapshot.edges,
-                        totalLoggedWears = snapshot.totalWoreCount,
-                        embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
-                        preferenceFeedbackCount = maxOf(
-                            TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
-                            snapshot.tasteModel?.updateCount ?: 0,
-                        ),
-                        banditState = snapshot.tasteModel,
-                    )
                     simulator.simulate(
                         candidate = activeDraft.toCandidateGarment(),
                         candidateNormalizedEmbedding = activeDraft.normalizedEmbedding,
-                        closet = snapshot.garments,
-                        closetEmbeddings = embeddings,
-                        scoringContext = scoringContext,
+                        closet = liveCtx.garments,
+                        closetEmbeddings = liveCtx.embeddings,
+                        scoringContext = effectiveScoringContext,
                     )
                 } else {
                     null
                 }
 
+                val wishlistIds = evaluatedWishlist.map { it.id }
+                val resolvedAId: String?
+                val resolvedBId: String?
+                val comparison: WishlistComparisonResult?
+                if (evaluatedWishlist.size >= 2) {
+                    val aId = ctrl.compareCandidateAId?.takeIf { it in wishlistIds } ?: wishlistIds[0]
+                    val bId = ctrl.compareCandidateBId?.takeIf { it in wishlistIds && it != aId }
+                        ?: wishlistIds.first { it != aId }
+                    val evalA = evaluatedWishlist.first { it.id == aId }
+                    val evalB = evaluatedWishlist.first { it.id == bId }
+                    resolvedAId = aId
+                    resolvedBId = bId
+                    comparison = simulator.compareWishlistItems(
+                        evalA = evalA,
+                        evalB = evalB,
+                        selectedLane = effectiveScoringContext.lane,
+                    )
+                } else {
+                    resolvedAId = wishlistIds.firstOrNull()
+                    resolvedBId = null
+                    comparison = null
+                }
+
                 StoreScannerUiState(
+                    activeTab = ctrl.activeTab,
                     stage = ctrl.stage,
                     cameraPermission = ctrl.cameraPermission,
                     isCapturingPhoto = ctrl.isCapturingPhoto,
                     selectedLane = ctrl.selectedLane,
-                    weather = snapshot.weather,
-                    closetSize = snapshot.garments.count { it.isAvailable },
+                    weather = liveCtx.weather,
+                    closetSize = liveCtx.garments.count { !it.isDraft && it.isAvailable },
                     modelsStatus = modelsStatus,
                     draft = activeDraft,
                     report = report,
                     showMoreAttributes = ctrl.showMoreAttributes,
+                    brandNoteInput = ctrl.brandNoteInput,
+                    priceNoteInput = ctrl.priceNoteInput,
+                    savedWishlistItemId = ctrl.savedWishlistItemId,
+                    isSavingToWishlist = ctrl.isSavingToWishlist,
+                    promotingWishlistId = ctrl.promotingWishlistId,
+                    evaluatedWishlist = evaluatedWishlist,
+                    compareCandidateAId = resolvedAId,
+                    compareCandidateBId = resolvedBId,
+                    comparison = comparison,
+                    statusMessage = ctrl.statusMessage,
                     errorMessage = ctrl.errorMessage,
                 )
             }.collect { next ->
                 _uiState.value = next
             }
         }
+    }
+
+    fun selectTab(tab: StoreScannerTab) {
+        if (controls.value.stage == StoreScannerStage.ANALYZING && tab == StoreScannerTab.WISHLIST) return
+        controls.update { it.copy(activeTab = tab, errorMessage = null) }
     }
 
     fun syncInitialCameraPermission(granted: Boolean, shouldShowRationale: Boolean) {
@@ -245,7 +397,7 @@ class StoreScannerViewModel internal constructor(
 
     fun onCaptureStarted(tempFile: File? = null) {
         pendingCaptureFile = tempFile
-        controls.update { it.copy(isCapturingPhoto = true, errorMessage = null) }
+        controls.update { it.copy(isCapturingPhoto = true, errorMessage = null, statusMessage = null) }
     }
 
     fun onCaptureFailed(tempFile: File? = null) {
@@ -271,10 +423,15 @@ class StoreScannerViewModel internal constructor(
         val captureFileForJob = pendingCaptureFile
         controls.update {
             it.copy(
+                activeTab = StoreScannerTab.SCAN,
                 stage = StoreScannerStage.ANALYZING,
                 isCapturingPhoto = false,
                 draft = null,
                 showMoreAttributes = false,
+                brandNoteInput = "",
+                priceNoteInput = "",
+                savedWishlistItemId = null,
+                statusMessage = null,
                 errorMessage = null,
             )
         }
@@ -295,9 +452,11 @@ class StoreScannerViewModel internal constructor(
                 val draft = CandidateScanDraft.fromAnalysis(analysis)
                 controls.update {
                     it.copy(
+                        activeTab = StoreScannerTab.SCAN,
                         stage = StoreScannerStage.REPORT,
                         draft = draft,
                         showMoreAttributes = false,
+                        savedWishlistItemId = null,
                         errorMessage = null,
                     )
                 }
@@ -424,6 +583,267 @@ class StoreScannerViewModel internal constructor(
         controls.update { it.copy(showMoreAttributes = !it.showMoreAttributes) }
     }
 
+    fun updateBrandNote(note: String) {
+        val sanitized = sanitizeNoteInput(note, MAX_BRAND_NOTE_LENGTH)
+        controls.update { it.copy(brandNoteInput = sanitized, savedWishlistItemId = null) }
+    }
+
+    fun updatePriceNote(note: String) {
+        val sanitized = sanitizeNoteInput(note, MAX_PRICE_NOTE_LENGTH)
+        controls.update { it.copy(priceNoteInput = sanitized, savedWishlistItemId = null) }
+    }
+
+    /**
+     * Persists the active ephemeral store scan to `store_wishlist` + `filesDir/wishlist/<id>.webp`
+     * without touching `garments` or `filesDir/cutouts/`.
+     */
+    fun saveCurrentScanToWishlist(
+        priceNoteOverride: String? = null,
+        brandNoteOverride: String? = null,
+    ) {
+        val currentCtrl = controls.value
+        val draft = currentCtrl.draft ?: return
+        if (currentCtrl.stage != StoreScannerStage.REPORT || currentCtrl.isSavingToWishlist) return
+
+        val candidate = draft.toCandidateGarment()
+        val currentState = _uiState.value
+        val currentReport = currentState.report
+        val cleanPrice = sanitizeNoteInput(priceNoteOverride ?: currentCtrl.priceNoteInput, MAX_PRICE_NOTE_LENGTH)
+            .trim()
+            .ifBlank { null }
+        val cleanBrand = sanitizeNoteInput(brandNoteOverride ?: currentCtrl.brandNoteInput, MAX_BRAND_NOTE_LENGTH)
+            .trim()
+            .ifBlank { null }
+
+        controls.update { it.copy(isSavingToWishlist = true, errorMessage = null, statusMessage = null) }
+
+        viewModelScope.launch {
+            val wishlistId = "wish_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+            var writtenRelativePath = ""
+            try {
+                val webpBytes = draft.previewCutoutWebpBytes
+                if (webpBytes != null && webpBytes.isNotEmpty()) {
+                    val paths = storagePaths
+                        ?: throw IllegalStateException("Wishlist storage directory is not configured")
+                    writtenRelativePath = withContext(ioDispatcher) {
+                        WishlistCutoutStorage.writeCutoutWebp(
+                            wishlistDir = paths.wishlistDir,
+                            fileName = "$wishlistId.webp",
+                            webpBytes = webpBytes,
+                        )
+                    }
+                }
+
+                val embeddingBytes = resolveValidEmbeddingBytes(draft)
+                val reportSnapshot = currentReport ?: run {
+                    val garments = repository.getAllGarments(clockMs())
+                    val embeddings = repository.getAllEmbeddings()
+                    val edges = repository.getAllPairEdges()
+                    val profiles = repository.getColorProfiles()
+                    val weather = repository.getWeather() ?: WeatherContext()
+                    val totalWore = repository.getTotalWoreCount()
+                    val taste = repository.getUserTasteModel()
+                    val ctx = ScoringContext.fromProfiles(
+                        lane = currentCtrl.selectedLane,
+                        weather = weather,
+                        nowEpochMs = clockMs(),
+                        profiles = profiles,
+                        pairEdges = edges,
+                        totalLoggedWears = totalWore,
+                        embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+                        preferenceFeedbackCount = maxOf(
+                            TasteGraphEngine.estimatePreferenceFeedbackCount(edges),
+                            taste?.updateCount ?: 0,
+                        ),
+                        banditState = taste,
+                    )
+                    simulator.simulate(
+                        candidate = candidate,
+                        candidateNormalizedEmbedding = draft.normalizedEmbedding,
+                        closet = garments,
+                        closetEmbeddings = embeddings,
+                        scoringContext = ctx,
+                    )
+                }
+
+                val wishlistItem = StoreWishlistItem(
+                    id = wishlistId,
+                    slot = candidate.slot,
+                    subCategory = candidate.subCategory,
+                    primaryColor = candidate.primaryColor,
+                    lightnessTier = candidate.lightnessTier,
+                    formality = candidate.formality,
+                    warmth = candidate.warmth,
+                    fit = candidate.fit,
+                    fabric = candidate.fabric,
+                    occasions = candidate.occasions,
+                    cutoutPath = writtenRelativePath,
+                    embeddingFp16 = embeddingBytes,
+                    priceNote = cleanPrice,
+                    brandNote = cleanBrand,
+                    addedEpochMs = clockMs(),
+                    lastVersatilityPct = reportSnapshot.versatilityPct.coerceIn(0, 100),
+                    lastNewOutfitsCount = reportSnapshot.unlocked82PlusCount.coerceAtLeast(0),
+                )
+
+                repository.upsertWishlistItem(wishlistItem)
+
+                controls.update {
+                    it.copy(
+                        isSavingToWishlist = false,
+                        savedWishlistItemId = wishlistId,
+                        statusMessage = "Saved ${candidate.name} to Wishlist",
+                        errorMessage = null,
+                    )
+                }
+            } catch (ce: CancellationException) {
+                if (writtenRelativePath.isNotEmpty() && storagePaths != null) {
+                    withContext(NonCancellable) {
+                        WishlistCutoutStorage.deleteCutoutIfPresent(storagePaths.wishlistDir, writtenRelativePath)
+                    }
+                }
+                throw ce
+            } catch (_: Throwable) {
+                if (writtenRelativePath.isNotEmpty() && storagePaths != null) {
+                    withContext(NonCancellable) {
+                        WishlistCutoutStorage.deleteCutoutIfPresent(storagePaths.wishlistDir, writtenRelativePath)
+                    }
+                }
+                controls.update {
+                    it.copy(
+                        isSavingToWishlist = false,
+                        errorMessage = "Could not save item to wishlist.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectCompareCandidateA(wishlistId: String) {
+        val validIds = _uiState.value.evaluatedWishlist.mapTo(HashSet()) { it.id }
+        if (wishlistId !in validIds) return
+        val currentA = _uiState.value.compareCandidateAId
+        val currentB = _uiState.value.compareCandidateBId
+        controls.update { ctrl ->
+            if (wishlistId == currentB) {
+                ctrl.copy(compareCandidateAId = wishlistId, compareCandidateBId = currentA)
+            } else {
+                ctrl.copy(compareCandidateAId = wishlistId, compareCandidateBId = currentB)
+            }
+        }
+    }
+
+    fun selectCompareCandidateB(wishlistId: String) {
+        val validIds = _uiState.value.evaluatedWishlist.mapTo(HashSet()) { it.id }
+        if (wishlistId !in validIds) return
+        val currentA = _uiState.value.compareCandidateAId
+        val currentB = _uiState.value.compareCandidateBId
+        controls.update { ctrl ->
+            if (wishlistId == currentA) {
+                ctrl.copy(compareCandidateAId = currentB, compareCandidateBId = wishlistId)
+            } else {
+                ctrl.copy(compareCandidateAId = currentA, compareCandidateBId = wishlistId)
+            }
+        }
+    }
+
+    /**
+     * 1-tap `"Bought This"`: atomically moves cutout `wishlist/` -> `cutouts/`, inserts confirmed
+     * [Garment] into `garments`, and deletes the `store_wishlist` row.
+     */
+    fun promoteWishlistItemToCloset(
+        wishlistId: String,
+        nameOverride: String? = null,
+    ) {
+        if (wishlistId.isBlank() || controls.value.promotingWishlistId != null) return
+        controls.update { it.copy(promotingWishlistId = wishlistId, errorMessage = null, statusMessage = null) }
+
+        viewModelScope.launch {
+            try {
+                val item = _uiState.value.wishlistItems.firstOrNull { it.id == wishlistId }
+                    ?: repository.getWishlistItem(wishlistId)
+                if (item == null) {
+                    controls.update {
+                        it.copy(
+                            promotingWishlistId = null,
+                            errorMessage = "Wishlist item could not be found.",
+                        )
+                    }
+                    return@launch
+                }
+                val defaultName = listOfNotNull(
+                    item.brandNote?.takeIf { it.isNotBlank() },
+                    "${item.primaryColor.displayLabel()} ${item.subCategory}",
+                ).joinToString(" ")
+                val finalName = sanitizeSubCategoryInput(nameOverride ?: defaultName)
+                    .trim()
+                    .ifBlank { item.subCategory }
+
+                val promoted = withContext(ioDispatcher) {
+                    repository.promoteWishlistItemToCloset(wishlistId = wishlistId, name = finalName)
+                }
+                if (promoted == null) {
+                    controls.update {
+                        it.copy(
+                            promotingWishlistId = null,
+                            errorMessage = "Could not move item to your closet.",
+                        )
+                    }
+                } else {
+                    controls.update { ctrl ->
+                        ctrl.copy(
+                            promotingWishlistId = null,
+                            savedWishlistItemId = if (ctrl.savedWishlistItemId == wishlistId) null else ctrl.savedWishlistItemId,
+                            statusMessage = "Added \"${promoted.name}\" to your Closet",
+                            errorMessage = null,
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        promotingWishlistId = null,
+                        errorMessage = "Could not move item to your closet.",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes a candidate from `store_wishlist` and deletes its `filesDir/wishlist/` file.
+     */
+    fun deleteWishlistItem(wishlistId: String) {
+        if (wishlistId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val cutoutPath = _uiState.value.wishlistItems.firstOrNull { it.id == wishlistId }?.cutoutPath
+                    ?: repository.getWishlistItem(wishlistId)?.cutoutPath.orEmpty()
+                withContext(ioDispatcher) {
+                    repository.deleteWishlistItem(wishlistId)
+                    if (cutoutPath.isNotEmpty() && storagePaths != null) {
+                        WishlistCutoutStorage.deleteCutoutIfPresent(storagePaths.wishlistDir, cutoutPath)
+                    }
+                }
+                controls.update { ctrl ->
+                    ctrl.copy(
+                        savedWishlistItemId = if (ctrl.savedWishlistItemId == wishlistId) null else ctrl.savedWishlistItemId,
+                        statusMessage = "Removed from Wishlist",
+                        errorMessage = null,
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(errorMessage = "Could not delete item from wishlist.")
+                }
+            }
+        }
+    }
+
     fun downloadModelsOnWifi() {
         modelManager?.enqueueWifiModelDownload(includeOutfitSplitter = true)
     }
@@ -436,6 +856,10 @@ class StoreScannerViewModel internal constructor(
         controls.update { it.copy(errorMessage = null) }
     }
 
+    fun dismissStatusMessage() {
+        controls.update { it.copy(statusMessage = null) }
+    }
+
     /**
      * Explicitly clears all ephemeral in-memory bytes & embeddings and deletes any pending temp capture.
      */
@@ -446,6 +870,18 @@ class StoreScannerViewModel internal constructor(
     override fun onCleared() {
         clearEphemeralStateAndTempFiles()
         super.onCleared()
+    }
+
+    private fun resolveValidEmbeddingBytes(draft: CandidateScanDraft): ByteArray {
+        val fp16 = draft.embeddingFp16
+        if (fp16 != null && fp16.size == Float16Codec.EMBEDDING_BYTE_SIZE) {
+            return fp16
+        }
+        val norm = draft.normalizedEmbedding
+        if (norm != null && norm.size == Float16Codec.EMBEDDING_DIMENSIONS && norm.all { it.isFinite() }) {
+            return Float16Codec.encodeEmbedding(norm)
+        }
+        return ByteArray(0)
     }
 
     private fun clearEphemeralStateAndTempFiles() {
@@ -462,6 +898,10 @@ class StoreScannerViewModel internal constructor(
                 isCapturingPhoto = false,
                 draft = null,
                 showMoreAttributes = false,
+                brandNoteInput = "",
+                priceNoteInput = "",
+                savedWishlistItemId = null,
+                isSavingToWishlist = false,
                 errorMessage = null,
             )
         }
@@ -472,6 +912,10 @@ class StoreScannerViewModel internal constructor(
                 draft = null,
                 report = null,
                 showMoreAttributes = false,
+                brandNoteInput = "",
+                priceNoteInput = "",
+                savedWishlistItemId = null,
+                isSavingToWishlist = false,
                 errorMessage = null,
             )
         }
@@ -480,7 +924,10 @@ class StoreScannerViewModel internal constructor(
     private inline fun updateDraft(transform: (CandidateScanDraft) -> CandidateScanDraft) {
         controls.update { state ->
             val currentDraft = state.draft ?: return@update state
-            state.copy(draft = transform(currentDraft))
+            state.copy(
+                draft = transform(currentDraft),
+                savedWishlistItemId = null,
+            )
         }
     }
 }
