@@ -66,6 +66,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:database"))
     implementation(project(":core:ml"))
+    implementation(project(":core:scoring"))
     implementation(project(":core:ui"))
 
     implementation(libs.androidx.core.ktx)
@@ -97,7 +98,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 
-    testImplementation(project(":core:scoring"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core.ktx)
