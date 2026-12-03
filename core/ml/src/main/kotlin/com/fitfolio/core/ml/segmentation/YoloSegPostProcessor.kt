@@ -72,12 +72,17 @@ object YoloSegPostProcessor {
         val area640: Float get() = max(0f, right640 - left640) * max(0f, bottom640 - top640)
     }
 
-    fun slotForClass(classId: Int): GarmentSlot? = when (classId) {
+    fun slotForClass(
+        classId: Int,
+        includeAccessories: Boolean = false,
+    ): GarmentSlot? = when (classId) {
         0, 1, 2 -> GarmentSlot.TOP       // shirt/blouse, top/t-shirt/sweatshirt, sweater
         3, 4, 5 -> GarmentSlot.LAYER     // cardigan, jacket, coat
-        6, 7, 8, 9, 10 -> GarmentSlot.BOTTOM // pants, shorts, skirt, dress, jumpsuit
+        6, 7, 8 -> GarmentSlot.BOTTOM    // pants, shorts, skirt
+        9, 10 -> GarmentSlot.ONE_PIECE   // dress, jumpsuit
         11 -> GarmentSlot.FOOTWEAR       // shoe
-        else -> null                     // 12 = bag/wallet excluded from core garment slots
+        12 -> if (includeAccessories) GarmentSlot.ACCESSORY else null // bag/wallet optional accessory
+        else -> null
     }
 
     fun toLetterboxedRgbNchw(sourceBitmap: Bitmap): Pair<FloatArray, LetterboxTransform> {
@@ -126,18 +131,20 @@ object YoloSegPostProcessor {
         confThreshold: Float = DEFAULT_CONF_THRESHOLD,
         nmsIouThreshold: Float = DEFAULT_NMS_IOU_THRESHOLD,
         letterbox: LetterboxTransform = LetterboxTransform.FULL_FRAME,
+        includeAccessories: Boolean = false,
     ): List<YoloDetection> {
         if (output0.size < NUM_BOX_FEATURES * NUM_ANCHORS) return emptyList()
         val validLeft = letterbox.offsetX.coerceIn(0f, INPUT_SIZE.toFloat())
         val validTop = letterbox.offsetY.coerceIn(0f, INPUT_SIZE.toFloat())
         val validRight = (letterbox.offsetX + letterbox.contentW).coerceIn(validLeft, INPUT_SIZE.toFloat())
         val validBottom = (letterbox.offsetY + letterbox.contentH).coerceIn(validTop, INPUT_SIZE.toFloat())
+        val classLimit = if (includeAccessories) NUM_CLASSES else (NUM_CLASSES - 1)
 
         val candidates = ArrayList<YoloDetection>()
         for (a in 0 until NUM_ANCHORS) {
             var bestClass = -1
             var bestScore = confThreshold
-            for (c in 0 until (NUM_CLASSES - 1)) { // 0..11 (exclude 12 bag/wallet)
+            for (c in 0 until classLimit) {
                 val s = output0[(4 + c) * NUM_ANCHORS + a]
                 if (s >= bestScore) {
                     bestScore = s
@@ -145,7 +152,7 @@ object YoloSegPostProcessor {
                 }
             }
             if (bestClass < 0) continue
-            val slot = slotForClass(bestClass) ?: continue
+            val slot = slotForClass(bestClass, includeAccessories) ?: continue
 
             val cx = output0[a]
             val cy = output0[NUM_ANCHORS + a]
@@ -200,12 +207,14 @@ object YoloSegPostProcessor {
         foregroundMask: Bitmap? = null,
         letterbox: LetterboxTransform,
         confThreshold: Float = DEFAULT_CONF_THRESHOLD,
+        includeAccessories: Boolean = false,
     ): List<SegmentedOutfitPart> {
         if (protos.size < PROTO_CHANNELS * PROTO_SIZE * PROTO_SIZE) return emptyList()
         val detections = decodeAndNmsDetections(
             output0 = output0,
             confThreshold = confThreshold,
             letterbox = letterbox,
+            includeAccessories = includeAccessories,
         )
         if (detections.isEmpty()) return emptyList()
 
@@ -219,12 +228,21 @@ object YoloSegPostProcessor {
 
         // Group footwear instances into one shoe-pair mask; keep primary high-confidence instances
         // for other slots (suppressing tiny fragments within the same slot).
+        val iterSlots = buildList {
+            add(GarmentSlot.LAYER)
+            add(GarmentSlot.TOP)
+            add(GarmentSlot.ONE_PIECE)
+            add(GarmentSlot.BOTTOM)
+            if (includeAccessories) {
+                add(GarmentSlot.ACCESSORY)
+            }
+        }
         val slotGroups = buildList {
             val footwearDets = detections.filter { it.slot == GarmentSlot.FOOTWEAR }.take(2)
             if (footwearDets.isNotEmpty()) {
                 add(GarmentSlot.FOOTWEAR to footwearDets)
             }
-            for (slot in listOf(GarmentSlot.LAYER, GarmentSlot.TOP, GarmentSlot.BOTTOM)) {
+            for (slot in iterSlots) {
                 val dets = detections.filter { it.slot == slot }
                     .sortedByDescending { it.confidence * kotlin.math.sqrt(max(1f, it.area640)) }
                 if (dets.isEmpty()) continue
@@ -387,12 +405,14 @@ object YoloSegPostProcessor {
             )
         }
 
-        // Canonical top-to-bottom presentation order: LAYER -> TOP -> BOTTOM -> FOOTWEAR
+        // Canonical top-to-bottom presentation order: LAYER -> TOP -> ONE_PIECE -> BOTTOM -> FOOTWEAR -> ACCESSORY
         val order = mapOf(
             GarmentSlot.LAYER to 0,
             GarmentSlot.TOP to 1,
-            GarmentSlot.BOTTOM to 2,
-            GarmentSlot.FOOTWEAR to 3,
+            GarmentSlot.ONE_PIECE to 2,
+            GarmentSlot.BOTTOM to 3,
+            GarmentSlot.FOOTWEAR to 4,
+            GarmentSlot.ACCESSORY to 5,
         )
         return parts.sortedWith(
             compareBy<SegmentedOutfitPart> { order[it.slotHint] ?: 9 }.thenBy { it.boundingBoxTop },

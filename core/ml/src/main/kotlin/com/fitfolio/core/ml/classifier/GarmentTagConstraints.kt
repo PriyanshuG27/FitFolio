@@ -51,6 +51,27 @@ internal object GarmentTagConstraints {
             FabricClass.LEATHER_SUEDE,
             FabricClass.COTTON_KNIT,
         ),
+        GarmentSlot.ONE_PIECE to setOf(
+            FabricClass.COTTON_KNIT,
+            FabricClass.OXFORD_POPLIN,
+            FabricClass.CHINO_TWILL,
+            FabricClass.DENIM,
+            FabricClass.WOOL,
+            FabricClass.FLEECE,
+            FabricClass.POLY_ATHLETIC,
+            FabricClass.CANVAS,
+        ),
+        GarmentSlot.ACCESSORY to setOf(
+            FabricClass.LEATHER_SUEDE,
+            FabricClass.LEATHER_DRESS,
+            FabricClass.CANVAS,
+            FabricClass.WOOL,
+            FabricClass.COTTON_KNIT,
+            FabricClass.DENIM,
+            FabricClass.CHINO_TWILL,
+            FabricClass.POLY_ATHLETIC,
+            FabricClass.FLEECE,
+        ),
     )
 
     val FOOTWEAR_STANDARD_FITS: Set<GarmentFit> = setOf(
@@ -59,15 +80,28 @@ internal object GarmentTagConstraints {
         GarmentFit.ATHLETIC,
     )
 
+    val ACCESSORY_STANDARD_FITS: Set<GarmentFit> = setOf(
+        GarmentFit.SLIM,
+        GarmentFit.REGULAR,
+        GarmentFit.RELAXED_OVERSIZED,
+    )
+
     fun legalFabricsFor(slot: GarmentSlot?): Set<FabricClass> =
         if (slot == null) FabricClass.entries.toSet() else (ALLOWED_FABRICS[slot] ?: FabricClass.entries.toSet())
 
-    fun legalFitsFor(slot: GarmentSlot?, subCategory: String? = null): Set<GarmentFit> =
-        if (slot == GarmentSlot.FOOTWEAR && subCategory != "Chunky Sneaker") {
-            FOOTWEAR_STANDARD_FITS
-        } else {
+    fun legalFitsFor(slot: GarmentSlot?, subCategory: String? = null): Set<GarmentFit> = when (slot) {
+        null -> GarmentFit.entries.toSet()
+        GarmentSlot.FOOTWEAR -> if (subCategory == "Chunky Sneaker") {
             GarmentFit.entries.toSet()
+        } else {
+            FOOTWEAR_STANDARD_FITS
         }
+        GarmentSlot.ACCESSORY -> ACCESSORY_STANDARD_FITS
+        GarmentSlot.TOP,
+        GarmentSlot.BOTTOM,
+        GarmentSlot.LAYER,
+        GarmentSlot.ONE_PIECE -> GarmentFit.entries.toSet()
+    }
 
     fun hasHighContrastTwoTone(
         primary: ColorBucket?,

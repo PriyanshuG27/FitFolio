@@ -48,6 +48,7 @@ object SegformerPostProcessor {
     const val LABEL_SCARF = 17
 
     const val MIN_MASK_PIXELS_128 = 96
+    const val MIN_ACCESSORY_MASK_PIXELS_128 = 48
     const val MIN_MASK_SPAN_128 = 4
     const val MIN_CUTOUT_FOREGROUND_PIXELS = 32
     private const val BBOX_PAD_FRACTION = 0.045f
@@ -161,10 +162,23 @@ object SegformerPostProcessor {
         val labelIndices: IntArray,
     )
 
-    private val SLOT_SPECS = listOf(
-        SlotLabelSpec(GarmentSlot.TOP, intArrayOf(LABEL_UPPER_CLOTHES, LABEL_SCARF)),
-        SlotLabelSpec(GarmentSlot.BOTTOM, intArrayOf(LABEL_SKIRT, LABEL_PANTS, LABEL_DRESS)),
+    private val BASE_SLOT_SPECS = listOf(
+        SlotLabelSpec(GarmentSlot.TOP, intArrayOf(LABEL_UPPER_CLOTHES)),
+        SlotLabelSpec(GarmentSlot.ONE_PIECE, intArrayOf(LABEL_DRESS)),
+        SlotLabelSpec(GarmentSlot.BOTTOM, intArrayOf(LABEL_SKIRT, LABEL_PANTS)),
         SlotLabelSpec(GarmentSlot.FOOTWEAR, intArrayOf(LABEL_LEFT_SHOE, LABEL_RIGHT_SHOE)),
+    )
+
+    private val ACCESSORY_AWARE_SLOT_SPECS = listOf(
+        SlotLabelSpec(GarmentSlot.TOP, intArrayOf(LABEL_UPPER_CLOTHES)),
+        SlotLabelSpec(GarmentSlot.ONE_PIECE, intArrayOf(LABEL_DRESS)),
+        SlotLabelSpec(GarmentSlot.BOTTOM, intArrayOf(LABEL_SKIRT, LABEL_PANTS)),
+        SlotLabelSpec(GarmentSlot.FOOTWEAR, intArrayOf(LABEL_LEFT_SHOE, LABEL_RIGHT_SHOE)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_BAG)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_SCARF)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_BELT)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_HAT)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_SUNGLASSES)),
     )
 
     /**
@@ -282,6 +296,7 @@ object SegformerPostProcessor {
         labelMap128: IntArray,
         minMaskPixels: Int = MIN_MASK_PIXELS_128,
         letterbox: LetterboxSpec = LetterboxSpec.FULL_FRAME,
+        includeAccessories: Boolean = false,
     ): List<SegmentedOutfitPart> {
         val spatial = LOGIT_SIZE * LOGIT_SIZE
         require(labelMap128.size == spatial) {
@@ -303,6 +318,7 @@ object SegformerPostProcessor {
             foregroundMask = null,
             minMaskPixels = minMaskPixels,
             letterbox = letterbox,
+            includeAccessories = includeAccessories,
         )
     }
 
@@ -312,6 +328,7 @@ object SegformerPostProcessor {
         foregroundMask: Bitmap? = null,
         minMaskPixels: Int = MIN_MASK_PIXELS_128,
         letterbox: LetterboxSpec = LetterboxSpec.FULL_FRAME,
+        includeAccessories: Boolean = false,
     ): List<SegmentedOutfitPart> {
         val spatial = LOGIT_SIZE * LOGIT_SIZE
         require(logitsNchw.size >= NUM_LABELS * spatial) {
@@ -348,6 +365,7 @@ object SegformerPostProcessor {
             foregroundMask = foregroundMask,
             minMaskPixels = minMaskPixels,
             letterbox = letterbox,
+            includeAccessories = includeAccessories,
         )
     }
 
@@ -358,10 +376,16 @@ object SegformerPostProcessor {
         foregroundMask: Bitmap?,
         minMaskPixels: Int,
         letterbox: LetterboxSpec,
+        includeAccessories: Boolean,
     ): List<SegmentedOutfitPart> {
         val srcW = sourceBitmap.width
         val srcH = sourceBitmap.height
         if (srcW <= 0 || srcH <= 0) return emptyList()
+
+        val slotSpecs = if (includeAccessories) ACCESSORY_AWARE_SLOT_SPECS else BASE_SLOT_SPECS
+        val topIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.TOP }
+        val bottomIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.BOTTOM }
+        val footwearIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.FOOTWEAR }
 
         val spatial = LOGIT_SIZE * LOGIT_SIZE
         val srcPixels = IntArray(srcW * srcH)
@@ -378,43 +402,53 @@ object SegformerPostProcessor {
         val validY1 = grid.validY1
 
         val rawExcl128 = FloatArray(spatial)
-        val slotFields = Array(SLOT_SPECS.size) { FloatArray(spatial) }
+        val slotFields = Array(slotSpecs.size) { FloatArray(spatial) }
         val hardSlot128 = IntArray(spatial) { -1 }
 
         for (y in validY0..validY1) {
             val row = y * LOGIT_SIZE
             for (x in validX0..validX1) {
                 val i = row + x
-                rawExcl128[i] = softmaxProbs[LABEL_HAT * spatial + i] +
-                    softmaxProbs[LABEL_HAIR * spatial + i] +
-                    softmaxProbs[LABEL_SUNGLASSES * spatial + i] +
+                val bodyExcl = softmaxProbs[LABEL_HAIR * spatial + i] +
                     softmaxProbs[LABEL_FACE * spatial + i] +
                     softmaxProbs[LABEL_LEFT_LEG * spatial + i] +
                     softmaxProbs[LABEL_RIGHT_LEG * spatial + i] +
                     softmaxProbs[LABEL_LEFT_ARM * spatial + i] +
-                    softmaxProbs[LABEL_RIGHT_ARM * spatial + i] +
-                    softmaxProbs[LABEL_BAG * spatial + i]
+                    softmaxProbs[LABEL_RIGHT_ARM * spatial + i]
+                rawExcl128[i] = if (includeAccessories) {
+                    bodyExcl
+                } else {
+                    bodyExcl +
+                        softmaxProbs[LABEL_HAT * spatial + i] +
+                        softmaxProbs[LABEL_SUNGLASSES * spatial + i] +
+                        softmaxProbs[LABEL_BAG * spatial + i] +
+                        softmaxProbs[LABEL_SCARF * spatial + i]
+                }
 
-                for (sIdx in SLOT_SPECS.indices) {
+                for (sIdx in slotSpecs.indices) {
                     var sum = 0f
-                    for (labelIdx in SLOT_SPECS[sIdx].labelIndices) {
+                    for (labelIdx in slotSpecs[sIdx].labelIndices) {
                         sum += softmaxProbs[labelIdx * spatial + i]
                     }
                     slotFields[sIdx][i] = sum
                 }
 
-                // Bridge LABEL_BELT seamlessly into BOTTOM when belt probability dominates or neighbors pants/skirt,
-                // preventing destructive waistband bites while never forcing belts onto TOP.
-                val beltProb = softmaxProbs[LABEL_BELT * spatial + i]
-                if (beltProb > 0.05f || hardLabels128[i] == LABEL_BELT) {
-                    slotFields[1][i] = (slotFields[1][i] + beltProb).coerceAtMost(1f)
+                // When accessories are not extracted separately, bridge LABEL_BELT seamlessly into BOTTOM
+                // to prevent destructive waistband bites while never forcing belts onto TOP.
+                val beltProb = if (!includeAccessories && bottomIdx >= 0) {
+                    softmaxProbs[LABEL_BELT * spatial + i]
+                } else {
+                    0f
+                }
+                if (bottomIdx >= 0 && !includeAccessories && (beltProb > 0.05f || hardLabels128[i] == LABEL_BELT)) {
+                    slotFields[bottomIdx][i] = (slotFields[bottomIdx][i] + beltProb).coerceAtMost(1f)
                 }
 
                 var bestSlot = -1
                 var bestSlotProb = 0.35f
-                for (sIdx in SLOT_SPECS.indices) {
-                    if (containsLabel(SLOT_SPECS[sIdx].labelIndices, hardLabels128[i]) ||
-                        (sIdx == 1 && hardLabels128[i] == LABEL_BELT)
+                for (sIdx in slotSpecs.indices) {
+                    if (containsLabel(slotSpecs[sIdx].labelIndices, hardLabels128[i]) ||
+                        (!includeAccessories && sIdx == bottomIdx && hardLabels128[i] == LABEL_BELT)
                     ) {
                         bestSlot = sIdx
                         bestSlotProb = max(bestSlotProb, slotFields[sIdx][i])
@@ -432,6 +466,10 @@ object SegformerPostProcessor {
         // Stage A: Slot-aware 8-CC + CIELAB/RGB coherence outlier reassignment across 128x128 grid.
         // Reassigns stray detached leg/hem islands (e.g., jeans leg captured under TOP) back into their true slot!
         reassignDetachedIslands128(
+            slotSpecs = slotSpecs,
+            topIdx = topIdx,
+            bottomIdx = bottomIdx,
+            footwearIdx = footwearIdx,
             slotFields = slotFields,
             hardSlot128 = hardSlot128,
             guideRgb128 = guideRgb128,
@@ -443,18 +481,22 @@ object SegformerPostProcessor {
 
         val totalCloth128 = FloatArray(spatial)
         for (i in 0 until spatial) {
-            totalCloth128[i] = slotFields[0][i] + slotFields[1][i] + slotFields[2][i]
+            var total = 0f
+            for (sIdx in slotSpecs.indices) {
+                total += slotFields[sIdx][i]
+            }
+            totalCloth128[i] = total
         }
         val smoothExcl128 = gaussianSmooth128(rawExcl128)
 
-        val parts = ArrayList<SegmentedOutfitPart>(SLOT_SPECS.size)
+        val parts = ArrayList<SegmentedOutfitPart>(slotSpecs.size)
         val contentScaleX = grid.contentScaleX
         val contentScaleY = grid.contentScaleY
         val contentOffX128 = grid.contentOffX128
         val contentOffY128 = grid.contentOffY128
 
-        for (sIdx in SLOT_SPECS.indices) {
-            val spec = SLOT_SPECS[sIdx]
+        for (sIdx in slotSpecs.indices) {
+            val spec = slotSpecs[sIdx]
             val rawSlot128 = slotFields[sIdx]
             val rawOther128 = FloatArray(spatial) { idx ->
                 (totalCloth128[idx] - rawSlot128[idx]).coerceAtLeast(0f)
@@ -479,7 +521,12 @@ object SegformerPostProcessor {
                 }
             }
 
-            if (count < minMaskPixels) continue
+            val effectiveMinPixels = if (spec.slotHint == GarmentSlot.ACCESSORY) {
+                min(minMaskPixels, max(MIN_ACCESSORY_MASK_PIXELS_128, minMaskPixels / 2))
+            } else {
+                minMaskPixels
+            }
+            if (count < effectiveMinPixels) continue
             if ((maxX - minX + 1) < MIN_MASK_SPAN_128 || (maxY - minY + 1) < MIN_MASK_SPAN_128) continue
 
             val closedSlot128 = morphCloseAndBridge128(
@@ -770,6 +817,10 @@ object SegformerPostProcessor {
     }
 
     private fun reassignDetachedIslands128(
+        slotSpecs: List<SlotLabelSpec>,
+        topIdx: Int,
+        bottomIdx: Int,
+        footwearIdx: Int,
         slotFields: Array<FloatArray>,
         hardSlot128: IntArray,
         guideRgb128: IntArray,
@@ -778,10 +829,90 @@ object SegformerPostProcessor {
         validX1: Int,
         validY1: Int,
     ) {
-        // 1. Snapshot TOP (0) and BOTTOM (1) connected components before mutating slot fields so
+        // 1. Snapshot TOP and BOTTOM connected components before mutating slot fields so
         // island transfers verify destination existence, vertical alignment, and CIELAB coherence.
-        val compsBySlot = Array(2) { sIdx ->
-            extractConnectedComponents(
+        if (topIdx >= 0 && bottomIdx >= 0) {
+            val pairIndices = intArrayOf(topIdx, bottomIdx)
+            val compsByPair = Array(2) { p ->
+                val sIdx = pairIndices[p]
+                extractConnectedComponents(
+                    stride = LOGIT_SIZE,
+                    totalHeight = LOGIT_SIZE,
+                    x0 = validX0,
+                    y0 = validY0,
+                    x1 = validX1,
+                    y1 = validY1,
+                    isActive = { i -> hardSlot128[i] == sIdx || slotFields[sIdx][i] >= 0.42f },
+                    rgbAt = { i -> guideRgb128[i] },
+                )
+            }
+            val labsByPair = Array(2) { p -> compsByPair[p].firstOrNull()?.toLab() }
+
+            for (p in 0..1) {
+                val sIdx = pairIndices[p]
+                val comps = compsByPair[p]
+                if (comps.size <= 1) continue
+                val main = comps[0]
+                val mainLab = labsByPair[p] ?: continue
+                val otherPair = 1 - p
+                val otherSlotIdx = pairIndices[otherPair]
+                val otherMain = compsByPair[otherPair].firstOrNull()
+                val otherLab = labsByPair[otherPair]
+
+                for (cIdx in 1 until comps.size) {
+                    val comp = comps[cIdx]
+                    if (comp.area < 4) {
+                        for (cell in comp.cells) {
+                            slotFields[sIdx][cell] = 0f
+                            if (hardSlot128[cell] == sIdx) hardSlot128[cell] = -1
+                        }
+                        continue
+                    }
+                    if (comp.area > (main.area * 0.65f)) continue
+
+                    val overlapSelf = verticalOverlapFraction(main, comp)
+                    val compLab = comp.toLab()
+                    val dSelfSq = compLab.squaredDistanceTo(mainLab)
+                    val dOtherSq = otherLab?.let { compLab.squaredDistanceTo(it) } ?: Double.MAX_VALUE
+                    val verticalNearOther = otherMain != null &&
+                        comp.maxY >= otherMain.minY - 4 &&
+                        comp.minY <= otherMain.maxY + 4
+
+                    val isBelowTop = p == 0 && comp.minY >= main.maxY - 2 && overlapSelf < 0.25f
+                    val isAboveBottom = p == 1 && comp.maxY <= main.minY + 2 && overlapSelf < 0.25f
+                    val matchesOtherBetter = otherMain != null &&
+                        verticalNearOther &&
+                        dSelfSq > ISLAND_COLOR_DIFF_DELTA_E_SQ &&
+                        dOtherSq <= ISLAND_COLOR_MATCH_DELTA_E_SQ &&
+                        dOtherSq * 1.44 < dSelfSq
+                    val isDisjointOutlier = overlapSelf < 0.20f && dSelfSq > ISLAND_COLOR_DIFF_DELTA_E_SQ
+
+                    if (isBelowTop || isAboveBottom || matchesOtherBetter || isDisjointOutlier) {
+                        val moveToOther = otherMain != null &&
+                            verticalNearOther &&
+                            (matchesOtherBetter ||
+                                ((isBelowTop || isAboveBottom) &&
+                                    (dOtherSq <= ISLAND_COLOR_MATCH_DELTA_E_SQ || dOtherSq <= dSelfSq * 1.25)))
+                        for (cell in comp.cells) {
+                            val movedMass = slotFields[sIdx][cell]
+                            slotFields[sIdx][cell] = 0f
+                            if (moveToOther) {
+                                slotFields[otherSlotIdx][cell] = (slotFields[otherSlotIdx][cell] + movedMass).coerceAtMost(1f)
+                                hardSlot128[cell] = otherSlotIdx
+                            } else if (hardSlot128[cell] == sIdx) {
+                                hardSlot128[cell] = -1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Drop tiny floating specks (< 4 px) in ONE_PIECE / ACCESSORY slots.
+        for (sIdx in slotSpecs.indices) {
+            val slot = slotSpecs[sIdx].slotHint
+            if (slot != GarmentSlot.ONE_PIECE && slot != GarmentSlot.ACCESSORY) continue
+            val comps = extractConnectedComponents(
                 stride = LOGIT_SIZE,
                 totalHeight = LOGIT_SIZE,
                 x0 = validX0,
@@ -791,85 +922,37 @@ object SegformerPostProcessor {
                 isActive = { i -> hardSlot128[i] == sIdx || slotFields[sIdx][i] >= 0.42f },
                 rgbAt = { i -> guideRgb128[i] },
             )
-        }
-        val labsBySlot = Array(2) { sIdx -> compsBySlot[sIdx].firstOrNull()?.toLab() }
-
-        for (sIdx in 0..1) {
-            val comps = compsBySlot[sIdx]
-            if (comps.size <= 1) continue
-            val main = comps[0]
-            val mainLab = labsBySlot[sIdx] ?: continue
-            val otherSlot = 1 - sIdx
-            val otherMain = compsBySlot[otherSlot].firstOrNull()
-            val otherLab = labsBySlot[otherSlot]
-
-            for (cIdx in 1 until comps.size) {
-                val comp = comps[cIdx]
+            for (comp in comps) {
                 if (comp.area < 4) {
                     for (cell in comp.cells) {
                         slotFields[sIdx][cell] = 0f
                         if (hardSlot128[cell] == sIdx) hardSlot128[cell] = -1
                     }
-                    continue
-                }
-                if (comp.area > (main.area * 0.65f)) continue
-
-                val overlapSelf = verticalOverlapFraction(main, comp)
-                val compLab = comp.toLab()
-                val dSelfSq = compLab.squaredDistanceTo(mainLab)
-                val dOtherSq = otherLab?.let { compLab.squaredDistanceTo(it) } ?: Double.MAX_VALUE
-                val verticalNearOther = otherMain != null &&
-                    comp.maxY >= otherMain.minY - 4 &&
-                    comp.minY <= otherMain.maxY + 4
-
-                val isBelowTop = sIdx == 0 && comp.minY >= main.maxY - 2 && overlapSelf < 0.25f
-                val isAboveBottom = sIdx == 1 && comp.maxY <= main.minY + 2 && overlapSelf < 0.25f
-                val matchesOtherBetter = otherMain != null &&
-                    verticalNearOther &&
-                    dSelfSq > ISLAND_COLOR_DIFF_DELTA_E_SQ &&
-                    dOtherSq <= ISLAND_COLOR_MATCH_DELTA_E_SQ &&
-                    dOtherSq * 1.44 < dSelfSq
-                val isDisjointOutlier = overlapSelf < 0.20f && dSelfSq > ISLAND_COLOR_DIFF_DELTA_E_SQ
-
-                if (isBelowTop || isAboveBottom || matchesOtherBetter || isDisjointOutlier) {
-                    val moveToOther = otherMain != null &&
-                        verticalNearOther &&
-                        (matchesOtherBetter ||
-                            ((isBelowTop || isAboveBottom) &&
-                                (dOtherSq <= ISLAND_COLOR_MATCH_DELTA_E_SQ || dOtherSq <= dSelfSq * 1.25)))
-                    for (cell in comp.cells) {
-                        val movedMass = slotFields[sIdx][cell]
-                        slotFields[sIdx][cell] = 0f
-                        if (moveToOther) {
-                            slotFields[otherSlot][cell] = (slotFields[otherSlot][cell] + movedMass).coerceAtMost(1f)
-                            hardSlot128[cell] = otherSlot
-                        } else if (hardSlot128[cell] == sIdx) {
-                            hardSlot128[cell] = -1
-                        }
-                    }
                 }
             }
         }
 
-        // 2. Clean FOOTWEAR (2): keep up to 2 main shoes (area >= 4), drop tiny floating specks.
-        val shoeComps = extractConnectedComponents(
-            stride = LOGIT_SIZE,
-            totalHeight = LOGIT_SIZE,
-            x0 = validX0,
-            y0 = validY0,
-            x1 = validX1,
-            y1 = validY1,
-            isActive = { i -> hardSlot128[i] == 2 || slotFields[2][i] >= 0.42f },
-            rgbAt = { i -> guideRgb128[i] },
-        )
-        if (shoeComps.isNotEmpty()) {
-            val minKeep = max(4, (shoeComps[0].area * 0.08f).toInt())
-            for (cIdx in shoeComps.indices) {
-                val comp = shoeComps[cIdx]
-                if (cIdx >= 2 || comp.area < minKeep) {
-                    for (cell in comp.cells) {
-                        slotFields[2][cell] = 0f
-                        if (hardSlot128[cell] == 2) hardSlot128[cell] = -1
+        // 3. Clean FOOTWEAR: keep up to 2 main shoes (area >= 4), drop tiny floating specks.
+        if (footwearIdx >= 0) {
+            val shoeComps = extractConnectedComponents(
+                stride = LOGIT_SIZE,
+                totalHeight = LOGIT_SIZE,
+                x0 = validX0,
+                y0 = validY0,
+                x1 = validX1,
+                y1 = validY1,
+                isActive = { i -> hardSlot128[i] == footwearIdx || slotFields[footwearIdx][i] >= 0.42f },
+                rgbAt = { i -> guideRgb128[i] },
+            )
+            if (shoeComps.isNotEmpty()) {
+                val minKeep = max(4, (shoeComps[0].area * 0.08f).toInt())
+                for (cIdx in shoeComps.indices) {
+                    val comp = shoeComps[cIdx]
+                    if (cIdx >= 2 || comp.area < minKeep) {
+                        for (cell in comp.cells) {
+                            slotFields[footwearIdx][cell] = 0f
+                            if (hardSlot128[cell] == footwearIdx) hardSlot128[cell] = -1
+                        }
                     }
                 }
             }
@@ -904,6 +987,11 @@ object SegformerPostProcessor {
             val shouldDrop = when {
                 comp.area < speckMinPx -> true
                 slotHint == GarmentSlot.FOOTWEAR -> i >= 2 || comp.area < (main.area * 0.14f).toInt()
+                slotHint == GarmentSlot.ONE_PIECE -> {
+                    val deltaESq = comp.toLab().squaredDistanceTo(mainLab)
+                    val sameDressColor = comp.area >= (main.area * 0.20f) && deltaESq <= POST_JBU_COLOR_OUTLIER_DELTA_E_SQ
+                    !sameDressColor && (verticalOverlapFraction(main, comp) < 0.25f || deltaESq > POST_JBU_COLOR_OUTLIER_DELTA_E_SQ)
+                }
                 else -> {
                     val overlapFrac = verticalOverlapFraction(main, comp)
                     val deltaESq = comp.toLab().squaredDistanceTo(mainLab)

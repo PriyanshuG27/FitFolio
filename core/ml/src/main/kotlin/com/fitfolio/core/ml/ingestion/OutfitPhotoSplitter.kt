@@ -47,8 +47,11 @@ class OutfitPhotoSplitter internal constructor(
         val fallbackPreset: CategoryDefault,
     )
 
-    suspend fun splitAndTagOutfit(uprightBitmap: Bitmap): List<IngestionResult> {
-        val segmentedParts = extractSmoothOrFallbackParts(uprightBitmap)
+    suspend fun splitAndTagOutfit(
+        uprightBitmap: Bitmap,
+        includeAccessories: Boolean = false,
+    ): List<IngestionResult> {
+        val segmentedParts = extractSmoothOrFallbackParts(uprightBitmap, includeAccessories)
             ?: throw GarmentIngestionException(
                 "Outfit Splitter model is not downloaded yet. Download the ML models first.",
             )
@@ -64,7 +67,11 @@ class OutfitPhotoSplitter internal constructor(
 
         return try {
             for (part in segmentedParts) {
-                val refinedCutout = if (part.slotHint == GarmentSlot.TOP || part.slotHint == GarmentSlot.LAYER) {
+                val refinedCutout = if (
+                    part.slotHint == GarmentSlot.TOP ||
+                    part.slotHint == GarmentSlot.LAYER ||
+                    part.slotHint == GarmentSlot.ONE_PIECE
+                ) {
                     garmentMaskRefiner.stripFacesFromCutout(part.cutoutBitmap)
                 } else {
                     part.cutoutBitmap
@@ -99,6 +106,8 @@ class OutfitPhotoSplitter internal constructor(
                     GarmentSlot.BOTTOM -> setOf(GarmentSlot.BOTTOM)
                     GarmentSlot.FOOTWEAR -> setOf(GarmentSlot.FOOTWEAR)
                     GarmentSlot.LAYER -> setOf(GarmentSlot.LAYER, GarmentSlot.TOP)
+                    GarmentSlot.ONE_PIECE -> setOf(GarmentSlot.ONE_PIECE)
+                    GarmentSlot.ACCESSORY -> setOf(GarmentSlot.ACCESSORY)
                 }
                 val fallbackPreset = CategoryDefaults.forSlot(part.slotHint).firstOrNull()
                     ?: CategoryDefaults.all.first()
@@ -210,7 +219,10 @@ class OutfitPhotoSplitter internal constructor(
         }
     }
 
-    private suspend fun extractSmoothOrFallbackParts(uprightBitmap: Bitmap): List<SegmentedOutfitPart>? {
+    private suspend fun extractSmoothOrFallbackParts(
+        uprightBitmap: Bitmap,
+        includeAccessories: Boolean,
+    ): List<SegmentedOutfitPart>? {
         val fgBitmap = try {
             foregroundSegmenter?.segmentForeground(uprightBitmap)
         } catch (ce: CancellationException) {
@@ -219,7 +231,11 @@ class OutfitPhotoSplitter internal constructor(
             null
         }
         return try {
-            outfitPartSegmenter.segmentOutfitPartsWithForeground(uprightBitmap, fgBitmap)
+            outfitPartSegmenter.segmentOutfitPartsWithForeground(
+                sourceBitmap = uprightBitmap,
+                foregroundMask = fgBitmap,
+                includeAccessories = includeAccessories,
+            )
         } finally {
             if (fgBitmap != null && fgBitmap !== uprightBitmap && !fgBitmap.isRecycled) {
                 fgBitmap.recycle()

@@ -108,10 +108,10 @@ class FashionPromptClassifier internal constructor(
             rowScores[row] = dot
         }
 
-        val subcatCandidates = if (allowedSlots.isNullOrEmpty()) {
+        val filteredSubcats = if (allowedSlots.isNullOrEmpty()) {
             bank.subcategoryLabels
         } else {
-            bank.subcategoryLabels.filter { it.slot in allowedSlots }.ifEmpty { bank.subcategoryLabels }
+            bank.subcategoryLabels.filter { it.slot in allowedSlots }
         }
 
         val supervised = supervisedHead?.let { head ->
@@ -123,13 +123,28 @@ class FashionPromptClassifier internal constructor(
             head.infer(feats)
         }
 
-        val subcatScoreMap = HashMap<PromptLabelGroup, Float>(subcatCandidates.size)
         val isDenimColor = visualHints?.primaryColor in DENIM_COLOR_BUCKETS
         val hasDistinctSecondary = GarmentTagConstraints.hasHighContrastTwoTone(
             primary = visualHints?.primaryColor,
             secondary = visualHints?.secondaryColor,
         )
         val aspect = visualHints?.aspectRatio
+
+        if (filteredSubcats.isEmpty()) {
+            return classifyExpandedSlotPresets(
+                unit = unit,
+                rowScores = rowScores,
+                bank = bank,
+                allowedSlots = allowedSlots.orEmpty(),
+                supervised = supervised,
+                visualHints = visualHints,
+                isDenimColor = isDenimColor,
+                hasDistinctSecondary = hasDistinctSecondary,
+            )
+        }
+
+        val subcatCandidates = filteredSubcats
+        val subcatScoreMap = HashMap<PromptLabelGroup, Float>(subcatCandidates.size)
 
         for (group in subcatCandidates) {
             var score = hybridLabelScore(group, unit, rowScores)
@@ -155,7 +170,6 @@ class FashionPromptClassifier internal constructor(
 
         val sortedSubcats = subcatScoreMap.entries.sortedByDescending { it.value }
         val topEntry = sortedSubcats.firstOrNull() ?: error("Prompt axis has zero labels")
-        val secondEntry = sortedSubcats.getOrNull(1)
         val topSubcat = topEntry.key
         val topRawScore = hybridLabelScore(topSubcat, unit, rowScores)
 
@@ -192,83 +206,35 @@ class FashionPromptClassifier internal constructor(
             fallbackFit = null,
         )
         val finalSlot = resolvedPreset.slot
-
-        // Pattern scoring with visual texture/color clues + supervised head prior
-        val patternScores = HashMap<GarmentPattern, Float>(bank.patternLabels.size)
-        for (group in bank.patternLabels) {
-            val pat = runCatching { GarmentPattern.valueOf(group.key) }.getOrNull() ?: continue
-            var score = hybridLabelScore(group, unit, rowScores)
-            if (supervised != null) {
-                val idx = bank.patternIndexByKey[group.key]
-                if (idx != null && idx in supervised.patternProbs.indices) {
-                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.patternProbs[idx], 1e-4f))
-                }
-            }
-            when (pat) {
-                GarmentPattern.BUSY -> if (topSubcat.key == "Checked/Flannel Shirt") score += 0.018f
-                GarmentPattern.SUBTLE -> {
-                    if (topSubcat.key == "Striped Shirt" || topSubcat.key == "Two-Tone Sneaker") score += 0.015f
-                    if (finalSlot == GarmentSlot.FOOTWEAR && hasDistinctSecondary) score += 0.012f
-                }
-                GarmentPattern.SOLID -> {
-                    if (topSubcat.key == "Solid Crewneck Tee") score += 0.015f
-                    val chromaStd = visualHints?.interiorChromaStd
-                    val highFreq = visualHints?.highFreqLumDelta
-                    if (chromaStd != null && highFreq != null && chromaStd < 0.025f && highFreq < 0.025f) {
-                        score += 0.015f
-                    }
-                }
-            }
-            patternScores[pat] = score
-        }
-        val predictedPattern = patternScores.maxByOrNull { it.value }?.key ?: GarmentPattern.SOLID
-
-        // Slot-legal Fabric scoring + preset/denim prior + supervised head prior
-        val legalFabrics = GarmentTagConstraints.legalFabricsFor(finalSlot)
-        val fabricScores = HashMap<FabricClass, Float>(bank.fabricLabels.size)
-        for (group in bank.fabricLabels) {
-            val fab = runCatching { FabricClass.valueOf(group.key) }.getOrNull() ?: continue
-            if (fab !in legalFabrics) continue
-            var score = hybridLabelScore(group, unit, rowScores)
-            if (supervised != null) {
-                val idx = bank.fabricIndexByKey[group.key]
-                if (idx != null && idx in supervised.fabricProbs.indices) {
-                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.fabricProbs[idx], 1e-4f))
-                }
-            }
-            if (fab == resolvedPreset.fabric) score += 0.016f
-            if (fab == FabricClass.DENIM && isDenimColor && (topSubcat.key.contains("Jeans") || topSubcat.key == "Denim Jacket")) {
-                score += 0.020f
-            }
-            fabricScores[fab] = score
-        }
-        val finalFabric = fabricScores.maxByOrNull { it.value }?.key ?: resolvedPreset.fabric
-
-        // Slot-legal Fit scoring + supervised head prior
-        val legalFits = GarmentTagConstraints.legalFitsFor(finalSlot, topSubcat.key)
-        val fitScores = HashMap<GarmentFit, Float>(bank.fitLabels.size)
-        for (group in bank.fitLabels) {
-            val fit = runCatching { GarmentFit.valueOf(group.key) }.getOrNull() ?: continue
-            if (fit !in legalFits) continue
-            var score = hybridLabelScore(group, unit, rowScores)
-            if (supervised != null) {
-                val idx = bank.fitIndexByKey[group.key]
-                if (idx != null && idx in supervised.fitProbs.indices) {
-                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.fitProbs[idx], 1e-4f))
-                }
-            }
-            when {
-                topSubcat.key in RELAXED_SILHOUETTE_SUBCATS && fit == GarmentFit.RELAXED_OVERSIZED -> score += 0.014f
-                topSubcat.key in ATHLETIC_SILHOUETTE_SUBCATS && fit == GarmentFit.ATHLETIC -> score += 0.018f
-                finalSlot == GarmentSlot.FOOTWEAR &&
-                    topSubcat.key != "Running/Sports Shoes" &&
-                    topSubcat.key != "Loafers" &&
-                    fit == GarmentFit.REGULAR -> score += 0.012f
-            }
-            fitScores[fit] = score
-        }
-        val finalFit = fitScores.maxByOrNull { it.value }?.key ?: resolvedPreset.fit
-
+        val predictedPattern = scorePattern(
+            unit = unit,
+            rowScores = rowScores,
+            bank = bank,
+            supervised = supervised,
+            subCategoryKey = topSubcat.key,
+            finalSlot = finalSlot,
+            hasDistinctSecondary = hasDistinctSecondary,
+            visualHints = visualHints,
+        )
+        val finalFabric = scoreFabric(
+            unit = unit,
+            rowScores = rowScores,
+            bank = bank,
+            supervised = supervised,
+            subCategoryKey = topSubcat.key,
+            resolvedPreset = resolvedPreset,
+            finalSlot = finalSlot,
+            isDenimColor = isDenimColor,
+        )
+        val finalFit = scoreFit(
+            unit = unit,
+            rowScores = rowScores,
+            bank = bank,
+            supervised = supervised,
+            subCategoryKey = topSubcat.key,
+            resolvedPreset = resolvedPreset,
+            finalSlot = finalSlot,
+        )
         val rainSensitive = resolvedPreset.rainSensitive ||
             (finalSlot == GarmentSlot.FOOTWEAR &&
                 (finalFabric == FabricClass.LEATHER_SUEDE || finalFabric == FabricClass.CANVAS))
@@ -289,6 +255,286 @@ class FashionPromptClassifier internal constructor(
             subcategoryConfidence = calibratedConfidence,
             subcategoryMargin = calibratedMargin,
         )
+    }
+
+    private fun classifyExpandedSlotPresets(
+        unit: FloatArray,
+        rowScores: FloatArray,
+        bank: LoadedPromptBank,
+        allowedSlots: Set<GarmentSlot>,
+        supervised: SupervisedTaggerPredictions?,
+        visualHints: VisualClassificationHints?,
+        isDenimColor: Boolean,
+        hasDistinctSecondary: Boolean,
+    ): FashionClassification {
+        val candidates = CategoryDefaults.all
+            .filter { it.slot in allowedSlots }
+            .ifEmpty { CategoryDefaults.all }
+        val fabricBaseScores = computeAllFabricScores(unit, rowScores, bank, supervised, isDenimColor)
+        val fitBaseScores = computeAllFitScores(unit, rowScores, bank, supervised)
+        val topFabric = fabricBaseScores.maxByOrNull { it.value }?.key
+        val aspect = visualHints?.aspectRatio
+
+        val presetScoreMap = LinkedHashMap<CategoryDefault, Float>(candidates.size)
+        for (preset in candidates) {
+            var score = 0.65f * (fabricBaseScores[preset.fabric] ?: 0f) +
+                0.35f * (fitBaseScores[preset.fit] ?: 0f)
+            when (preset.slot) {
+                GarmentSlot.ONE_PIECE -> {
+                    if (aspect != null) {
+                        when {
+                            aspect < 0.60f && preset.subCategory in ONE_PIECE_TALL_SUBCATS -> score += 0.018f
+                            aspect < 0.60f && preset.subCategory == "Romper" -> score -= 0.012f
+                            aspect >= 0.72f && (preset.subCategory == "Co-ord Set" || preset.subCategory == "Romper") ->
+                                score += 0.015f
+                        }
+                    }
+                    if (isDenimColor && preset.subCategory == "Jumpsuit") {
+                        score += 0.014f
+                    }
+                }
+                GarmentSlot.ACCESSORY -> {
+                    if (aspect != null) {
+                        when {
+                            (aspect > 1.85f || aspect < 0.40f) &&
+                                (preset.subCategory == "Belt" || preset.subCategory == "Scarf" || preset.subCategory == "Sunglasses") ->
+                                score += 0.018f
+                            aspect in 0.65f..1.45f &&
+                                (preset.subCategory == "Tote Bag" || preset.subCategory == "Cap / Hat" || preset.subCategory == "Watch") ->
+                                score += 0.012f
+                        }
+                    }
+                    when (topFabric) {
+                        FabricClass.WOOL -> if (preset.subCategory == "Scarf") score += 0.016f
+                        FabricClass.LEATHER_DRESS -> if (preset.subCategory == "Belt") score += 0.015f
+                        FabricClass.LEATHER_SUEDE -> if (preset.subCategory == "Watch" || preset.subCategory == "Minimal Necklace") score += 0.012f
+                        FabricClass.CANVAS -> if (preset.subCategory == "Tote Bag" || preset.subCategory == "Cap / Hat") score += 0.012f
+                        else -> Unit
+                    }
+                }
+                else -> Unit
+            }
+            presetScoreMap[preset] = score
+        }
+
+        val sorted = presetScoreMap.entries.sortedByDescending { it.value }
+        val topEntry = sorted.first()
+        val maxVal = topEntry.value
+        var expSum = 0.0
+        val probs = DoubleArray(sorted.size)
+        for (i in sorted.indices) {
+            val e = exp(((sorted[i].value - maxVal) * SIGLIP_LOGIT_SCALE).toDouble().coerceIn(-40.0, 0.0))
+            probs[i] = e
+            expSum += e
+        }
+        val invExpSum = if (expSum > 1e-12) 1.0 / expSum else 1.0
+        val topProb = (probs[0] * invExpSum).toFloat()
+        val secondProb = if (probs.size > 1) (probs[1] * invExpSum).toFloat() else topProb
+        val maxPromptScore = rowScores.maxOrNull() ?: 0f
+        val relevanceGate = smoothstep(0.020f, 0.075f, maxPromptScore)
+        val calibratedConfidence = (topProb * relevanceGate).coerceIn(0f, 0.999f)
+        val calibratedMargin = ((topProb - secondProb).coerceAtLeast(0f) * relevanceGate).coerceIn(0f, 1f)
+
+        val resolvedPreset = topEntry.key
+        val finalSlot = resolvedPreset.slot
+        val predictedPattern = scorePattern(
+            unit = unit,
+            rowScores = rowScores,
+            bank = bank,
+            supervised = supervised,
+            subCategoryKey = resolvedPreset.subCategory,
+            finalSlot = finalSlot,
+            hasDistinctSecondary = hasDistinctSecondary,
+            visualHints = visualHints,
+        )
+        val finalFabric = scoreFabric(
+            unit = unit,
+            rowScores = rowScores,
+            bank = bank,
+            supervised = supervised,
+            subCategoryKey = resolvedPreset.subCategory,
+            resolvedPreset = resolvedPreset,
+            finalSlot = finalSlot,
+            isDenimColor = isDenimColor,
+        )
+        val finalFit = scoreFit(
+            unit = unit,
+            rowScores = rowScores,
+            bank = bank,
+            supervised = supervised,
+            subCategoryKey = resolvedPreset.subCategory,
+            resolvedPreset = resolvedPreset,
+            finalSlot = finalSlot,
+        )
+        return FashionClassification(
+            suggestedPreset = resolvedPreset,
+            predictedSubCategory = resolvedPreset.subCategory,
+            predictedSlot = finalSlot,
+            predictedPattern = predictedPattern,
+            predictedFabric = finalFabric,
+            predictedFit = finalFit,
+            formality = resolvedPreset.formality,
+            warmth = resolvedPreset.warmth,
+            occasions = resolvedPreset.occasions,
+            isVersatileBridge = resolvedPreset.isVersatileBridge,
+            rainSensitive = resolvedPreset.rainSensitive,
+            wearLimit = resolvedPreset.wearLimit,
+            subcategoryConfidence = calibratedConfidence,
+            subcategoryMargin = calibratedMargin,
+        )
+    }
+
+    private fun scorePattern(
+        unit: FloatArray,
+        rowScores: FloatArray,
+        bank: LoadedPromptBank,
+        supervised: SupervisedTaggerPredictions?,
+        subCategoryKey: String,
+        finalSlot: GarmentSlot,
+        hasDistinctSecondary: Boolean,
+        visualHints: VisualClassificationHints?,
+    ): GarmentPattern {
+        val patternScores = HashMap<GarmentPattern, Float>(bank.patternLabels.size)
+        for (group in bank.patternLabels) {
+            val pat = runCatching { GarmentPattern.valueOf(group.key) }.getOrNull() ?: continue
+            var score = hybridLabelScore(group, unit, rowScores)
+            if (supervised != null) {
+                val idx = bank.patternIndexByKey[group.key]
+                if (idx != null && idx in supervised.patternProbs.indices) {
+                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.patternProbs[idx], 1e-4f))
+                }
+            }
+            when (pat) {
+                GarmentPattern.BUSY -> if (subCategoryKey == "Checked/Flannel Shirt") score += 0.018f
+                GarmentPattern.SUBTLE -> {
+                    if (subCategoryKey == "Striped Shirt" || subCategoryKey == "Two-Tone Sneaker") score += 0.015f
+                    if (finalSlot == GarmentSlot.FOOTWEAR && hasDistinctSecondary) score += 0.012f
+                }
+                GarmentPattern.SOLID -> {
+                    if (subCategoryKey == "Solid Crewneck Tee") score += 0.015f
+                    val chromaStd = visualHints?.interiorChromaStd
+                    val highFreq = visualHints?.highFreqLumDelta
+                    if (chromaStd != null && highFreq != null && chromaStd < 0.025f && highFreq < 0.025f) {
+                        score += 0.015f
+                    }
+                }
+            }
+            patternScores[pat] = score
+        }
+        return patternScores.maxByOrNull { it.value }?.key ?: GarmentPattern.SOLID
+    }
+
+    private fun computeAllFabricScores(
+        unit: FloatArray,
+        rowScores: FloatArray,
+        bank: LoadedPromptBank,
+        supervised: SupervisedTaggerPredictions?,
+        isDenimColor: Boolean,
+    ): Map<FabricClass, Float> {
+        val scores = HashMap<FabricClass, Float>(bank.fabricLabels.size)
+        for (group in bank.fabricLabels) {
+            val fab = runCatching { FabricClass.valueOf(group.key) }.getOrNull() ?: continue
+            var score = hybridLabelScore(group, unit, rowScores)
+            if (supervised != null) {
+                val idx = bank.fabricIndexByKey[group.key]
+                if (idx != null && idx in supervised.fabricProbs.indices) {
+                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.fabricProbs[idx], 1e-4f))
+                }
+            }
+            if (fab == FabricClass.DENIM && isDenimColor) {
+                score += 0.010f
+            }
+            scores[fab] = score
+        }
+        return scores
+    }
+
+    private fun scoreFabric(
+        unit: FloatArray,
+        rowScores: FloatArray,
+        bank: LoadedPromptBank,
+        supervised: SupervisedTaggerPredictions?,
+        subCategoryKey: String,
+        resolvedPreset: CategoryDefault,
+        finalSlot: GarmentSlot,
+        isDenimColor: Boolean,
+    ): FabricClass {
+        val legalFabrics = GarmentTagConstraints.legalFabricsFor(finalSlot)
+        val fabricScores = HashMap<FabricClass, Float>(bank.fabricLabels.size)
+        for (group in bank.fabricLabels) {
+            val fab = runCatching { FabricClass.valueOf(group.key) }.getOrNull() ?: continue
+            if (fab !in legalFabrics) continue
+            var score = hybridLabelScore(group, unit, rowScores)
+            if (supervised != null) {
+                val idx = bank.fabricIndexByKey[group.key]
+                if (idx != null && idx in supervised.fabricProbs.indices) {
+                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.fabricProbs[idx], 1e-4f))
+                }
+            }
+            if (fab == resolvedPreset.fabric) score += 0.016f
+            if (fab == FabricClass.DENIM && isDenimColor && (subCategoryKey.contains("Jeans") || subCategoryKey == "Denim Jacket")) {
+                score += 0.020f
+            }
+            fabricScores[fab] = score
+        }
+        return fabricScores.maxByOrNull { it.value }?.key ?: resolvedPreset.fabric
+    }
+
+    private fun computeAllFitScores(
+        unit: FloatArray,
+        rowScores: FloatArray,
+        bank: LoadedPromptBank,
+        supervised: SupervisedTaggerPredictions?,
+    ): Map<GarmentFit, Float> {
+        val scores = HashMap<GarmentFit, Float>(bank.fitLabels.size)
+        for (group in bank.fitLabels) {
+            val fit = runCatching { GarmentFit.valueOf(group.key) }.getOrNull() ?: continue
+            var score = hybridLabelScore(group, unit, rowScores)
+            if (supervised != null) {
+                val idx = bank.fitIndexByKey[group.key]
+                if (idx != null && idx in supervised.fitProbs.indices) {
+                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.fitProbs[idx], 1e-4f))
+                }
+            }
+            scores[fit] = score
+        }
+        return scores
+    }
+
+    private fun scoreFit(
+        unit: FloatArray,
+        rowScores: FloatArray,
+        bank: LoadedPromptBank,
+        supervised: SupervisedTaggerPredictions?,
+        subCategoryKey: String,
+        resolvedPreset: CategoryDefault,
+        finalSlot: GarmentSlot,
+    ): GarmentFit {
+        val legalFits = GarmentTagConstraints.legalFitsFor(finalSlot, subCategoryKey)
+        val fitScores = HashMap<GarmentFit, Float>(bank.fitLabels.size)
+        for (group in bank.fitLabels) {
+            val fit = runCatching { GarmentFit.valueOf(group.key) }.getOrNull() ?: continue
+            if (fit !in legalFits) continue
+            var score = hybridLabelScore(group, unit, rowScores)
+            if (supervised != null) {
+                val idx = bank.fitIndexByKey[group.key]
+                if (idx != null && idx in supervised.fitProbs.indices) {
+                    score += SUPERVISED_ATTR_PRIOR_WEIGHT * ln(max(supervised.fitProbs[idx], 1e-4f))
+                }
+            }
+            when {
+                subCategoryKey in RELAXED_SILHOUETTE_SUBCATS && fit == GarmentFit.RELAXED_OVERSIZED -> score += 0.014f
+                subCategoryKey in ATHLETIC_SILHOUETTE_SUBCATS && fit == GarmentFit.ATHLETIC -> score += 0.018f
+                finalSlot == GarmentSlot.FOOTWEAR &&
+                    subCategoryKey != "Running/Sports Shoes" &&
+                    subCategoryKey != "Loafers" &&
+                    fit == GarmentFit.REGULAR -> score += 0.012f
+                (finalSlot == GarmentSlot.ONE_PIECE || finalSlot == GarmentSlot.ACCESSORY) &&
+                    fit == resolvedPreset.fit -> score += 0.012f
+            }
+            fitScores[fit] = score
+        }
+        return fitScores.maxByOrNull { it.value }?.key ?: resolvedPreset.fit
     }
 
     internal fun ensureLoaded(): LoadedPromptBank {
@@ -540,6 +786,16 @@ class FashionPromptClassifier internal constructor(
             "Overshirt/Shacket",
             "Bomber/Puffer",
             "Korean Pleated Pants",
+            "Romper",
+            "Co-ord Set",
+            "Scarf",
+            "Tote Bag",
+        )
+
+        private val ONE_PIECE_TALL_SUBCATS = setOf(
+            "Dress",
+            "Jumpsuit",
+            "Kurta Set",
         )
 
         private val ATHLETIC_SILHOUETTE_SUBCATS = setOf(

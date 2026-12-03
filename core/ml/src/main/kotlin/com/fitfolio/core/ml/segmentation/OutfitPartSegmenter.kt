@@ -41,13 +41,38 @@ interface OutfitPartSegmenter {
     suspend fun segmentOutfitPartsWithForeground(
         sourceBitmap: Bitmap,
         foregroundMask: Bitmap?,
+    ): List<SegmentedOutfitPart>? = segmentOutfitPartsWithForeground(
+        sourceBitmap = sourceBitmap,
+        foregroundMask = foregroundMask,
+        includeAccessories = false,
+    )
+
+    /**
+     * Multi-garment outfit splitting with optional high-res [foregroundMask] and optional
+     * [includeAccessories] extraction (`BAG`, `SCARF`, `BELT`, `HAT`, `SUNGLASSES`).
+     */
+    suspend fun segmentOutfitPartsWithForeground(
+        sourceBitmap: Bitmap,
+        foregroundMask: Bitmap?,
+        includeAccessories: Boolean,
     ): List<SegmentedOutfitPart>? {
+        if (!includeAccessories) {
+            val inference = extractClothesInference(sourceBitmap) ?: return segmentOutfitParts(sourceBitmap)
+            return SegformerPostProcessor.extractSmoothParts(
+                sourceBitmap = sourceBitmap,
+                logitsNchw = inference.logitsNchw,
+                foregroundMask = foregroundMask,
+                letterbox = inference.letterbox,
+                includeAccessories = false,
+            )
+        }
         val inference = extractClothesInference(sourceBitmap) ?: return segmentOutfitParts(sourceBitmap)
         return SegformerPostProcessor.extractSmoothParts(
             sourceBitmap = sourceBitmap,
             logitsNchw = inference.logitsNchw,
             foregroundMask = foregroundMask,
             letterbox = inference.letterbox,
+            includeAccessories = true,
         )
     }
 

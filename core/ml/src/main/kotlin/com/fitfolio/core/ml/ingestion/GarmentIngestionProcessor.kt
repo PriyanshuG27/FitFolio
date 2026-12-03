@@ -21,6 +21,7 @@ import com.fitfolio.core.ml.vision.VisionBatchOutcome
 import com.fitfolio.core.ml.vision.toAvailability
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.CategoryDefaults
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -158,6 +159,9 @@ class GarmentIngestionProcessor(
                         modelStatus = availability,
                     )
                 }
+            } catch (ce: CancellationException) {
+                destinationFile?.delete()
+                throw ce
             } catch (e: GarmentIngestionException) {
                 destinationFile?.delete()
                 throw e
@@ -184,12 +188,15 @@ class GarmentIngestionProcessor(
     }
 
     /**
-     * Full-Body Outfit Photo Mode: runs `segformer_b0_clothes` INT8 ONNX under [pipelineMutex],
-     * closes SegFormer in `finally`, crops each clean clothing region (`TOP`/`LAYER`, `BOTTOM`,
-     * `FOOTWEAR`) to its own EXIF-stripped WebP cutout, and extracts CIELAB colors +
-     * `Marqo-FashionSigLIP` embeddings in one sequential ORT pass.
+     * Full-Body Outfit Photo Mode: runs `segformer_b0_clothes` / `YOLOv8s-seg` under [pipelineMutex],
+     * closes the segmenter session in `finally`, crops each clean clothing region (`TOP`/`LAYER`,
+     * `ONE_PIECE`, `BOTTOM`, `FOOTWEAR`, and optional `ACCESSORY`) to its own EXIF-stripped WebP
+     * cutout, and extracts CIELAB colors + `Marqo-FashionSigLIP` embeddings in one sequential ORT pass.
      */
-    suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> = pipelineMutex.withLock {
+    suspend fun processOutfitPhoto(
+        sourceUri: Uri,
+        includeAccessories: Boolean = false,
+    ): List<IngestionResult> = pipelineMutex.withLock {
         withContext(Dispatchers.IO) {
             storagePaths.ensureDirectories()
             var uprightBitmap: Bitmap? = null
@@ -198,12 +205,17 @@ class GarmentIngestionProcessor(
                 val working = uprightBitmap
                 uprightBitmap = null
                 try {
-                    outfitPhotoSplitter.splitAndTagOutfit(working)
+                    outfitPhotoSplitter.splitAndTagOutfit(
+                        uprightBitmap = working,
+                        includeAccessories = includeAccessories,
+                    )
                 } finally {
                     if (!working.isRecycled) {
                         working.recycle()
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: GarmentIngestionException) {
                 android.util.Log.w("FitFolioIngestion", "Outfit photo split failed: ${e.message}", e)
                 throw e
@@ -300,6 +312,8 @@ class GarmentIngestionProcessor(
                         previewCutoutWebpBytes = previewWebpBytes,
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: GarmentIngestionException) {
                 throw e
             } catch (e: SecurityException) {
@@ -340,10 +354,31 @@ class GarmentIngestionProcessor(
         }
     }
 
-    suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>> {
-        val results = ArrayList<Result<IngestionResult>>(sourceUris.size)
-        for (uri in sourceUris) {
-            results.add(runCatching { processImage(uri) })
+    suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>> =
+        processBatch(sourceUris) { _, _, _, _ -> }
+
+    /**
+     * Sequentially processes [sourceUris] under [pipelineMutex], isolating per-URI failures
+     * (while propagating coroutine [CancellationException]), recycling all bitmaps between items,
+     * and emitting progress after each URI via [onProgress].
+     */
+    suspend fun processBatch(
+        sourceUris: List<Uri>,
+        onProgress: suspend (completedCount: Int, totalCount: Int, sourceUri: Uri, outcome: Result<IngestionResult>) -> Unit,
+    ): List<Result<IngestionResult>> {
+        if (sourceUris.isEmpty()) return emptyList()
+        val totalCount = sourceUris.size
+        val results = ArrayList<Result<IngestionResult>>(totalCount)
+        for ((index, uri) in sourceUris.withIndex()) {
+            val outcome = try {
+                Result.success(processImage(uri))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            results.add(outcome)
+            onProgress(index + 1, totalCount, uri, outcome)
         }
         return results
     }
