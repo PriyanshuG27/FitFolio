@@ -22,6 +22,10 @@ import com.fitfolio.core.model.GarmentTagFallbackRequest
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -49,6 +53,7 @@ class AddGarmentViewModel private constructor(
     private val cleanupDispatcher: CoroutineDispatcher,
     private val modelManager: ModelManager?,
     private val edgeAiAdvisor: EdgeAiAdvisor?,
+    private val batchGateway: BatchIngestionGateway?,
 ) : ViewModel() {
 
     @Inject
@@ -57,6 +62,7 @@ class AddGarmentViewModel private constructor(
         ingestionGateway: GarmentIngestionGateway,
         modelManager: ModelManager,
         edgeAiAdvisor: EdgeAiAdvisor,
+        batchGateway: BatchIngestionGateway,
     ) : this(
         repository = repository,
         ingestionGateway = ingestionGateway,
@@ -64,6 +70,7 @@ class AddGarmentViewModel private constructor(
         cleanupDispatcher = Dispatchers.IO,
         modelManager = modelManager,
         edgeAiAdvisor = edgeAiAdvisor,
+        batchGateway = batchGateway,
     )
 
     internal constructor(
@@ -72,6 +79,7 @@ class AddGarmentViewModel private constructor(
         clockMs: () -> Long,
         modelManager: ModelManager? = null,
         edgeAiAdvisor: EdgeAiAdvisor? = null,
+        batchGateway: BatchIngestionGateway? = null,
     ) : this(
         repository = repository,
         ingestionGateway = ingestionGateway,
@@ -79,6 +87,7 @@ class AddGarmentViewModel private constructor(
         cleanupDispatcher = Dispatchers.IO,
         modelManager = modelManager,
         edgeAiAdvisor = edgeAiAdvisor,
+        batchGateway = batchGateway,
     )
 
     private val _uiState = MutableStateFlow(AddGarmentUiState())
@@ -108,6 +117,13 @@ class AddGarmentViewModel private constructor(
                     edgeAiAdvisor.checkCapability() == EdgeAiCapability.AVAILABLE
                 }.getOrDefault(false)
                 _uiState.update { it.copy(edgeAiAvailable = available) }
+            }
+        }
+        if (batchGateway != null) {
+            viewModelScope.launch {
+                batchGateway.observeBatchProgress().collect { progress ->
+                    _uiState.update { it.copy(batchProgress = progress) }
+                }
             }
         }
     }
@@ -273,6 +289,70 @@ class AddGarmentViewModel private constructor(
         onImagesSelected(listOf(contentUri))
     }
 
+    fun onBatchImportSelected(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val gateway = batchGateway ?: run {
+            _uiState.update {
+                it.copy(errorMessage = "Batch import is unavailable in this configuration.")
+            }
+            return
+        }
+        val capped = uris.take(BatchIngestionWorker.MAX_BATCH_SIZE)
+        val capNotice = if (uris.size > BatchIngestionWorker.MAX_BATCH_SIZE) {
+            "Selected ${uris.size} photos — importing the first ${BatchIngestionWorker.MAX_BATCH_SIZE}."
+        } else {
+            null
+        }
+        _uiState.update {
+            it.copy(
+                errorMessage = null,
+                batchNotice = capNotice,
+                batchProgress = BatchIngestionProgress(
+                    status = BatchIngestionStatus.QUEUED,
+                    completedCount = 0,
+                    totalCount = capped.size,
+                    failedCount = 0,
+                    succeededCount = 0,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val workId = gateway.enqueueBatch(capped)
+                _uiState.update { state ->
+                    if (state.batchProgress.workId == null) {
+                        state.copy(batchProgress = state.batchProgress.copy(workId = workId))
+                    } else {
+                        state
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        batchProgress = BatchIngestionProgress(status = BatchIngestionStatus.FAILED),
+                        errorMessage = "Could not start batch photo import. Please try again.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelBatchImport() {
+        batchGateway?.cancelBatch()
+        _uiState.update {
+            it.copy(
+                batchProgress = it.batchProgress.copy(status = BatchIngestionStatus.CANCELLED),
+                batchNotice = "Batch import cancelled.",
+            )
+        }
+    }
+
+    fun dismissBatchNotice() {
+        _uiState.update { it.copy(batchNotice = null) }
+    }
+
     fun onImagesSelected(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val currentState = _uiState.value
@@ -411,6 +491,7 @@ class AddGarmentViewModel private constructor(
         val draft = _uiState.value.currentDraft ?: return
         if (draft.selectedSlot == slot) return
         val firstForSlot = draft.availablePresets.firstOrNull { it.slot == slot }
+            ?: CategoryDefaults.forSlot(slot).firstOrNull()
         if (firstForSlot != null) {
             selectCategoryPreset(firstForSlot)
         } else {

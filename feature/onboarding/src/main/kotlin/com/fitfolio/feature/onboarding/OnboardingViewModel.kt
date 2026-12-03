@@ -11,7 +11,13 @@ import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.FaceUndertoneProfile
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.UserTasteModelState
+import com.fitfolio.core.scoring.PersonalTasteBandit
+import com.fitfolio.core.scoring.StyleQuizArchetype
+import com.fitfolio.core.scoring.StyleQuizResponse
+import com.fitfolio.core.scoring.StyleQuizSeeder
 import com.fitfolio.feature.onboarding.di.FaceScanGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -25,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,7 +40,9 @@ import java.io.File
 import javax.inject.Inject
 
 enum class OnboardingStep {
+    WELCOME,
     AI_MODELS_SETUP,
+    STYLE_QUIZ,
     FACE_SCAN,
     COLOR_CALIBRATION,
 }
@@ -63,9 +72,19 @@ data class OnboardingUiState(
     val modelsStatus: MlModelsStatus = MlModelsStatus(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
+    val quizDeck: List<StyleQuizArchetype> = StyleQuizSeeder.defaultDeck,
+    val quizCurrentIndex: Int = 0,
+    val quizResponsesCount: Int = 0,
+    val isSavingQuiz: Boolean = false,
+    val isQuizCompleted: Boolean = false,
+    val seededTasteUpdateCount: Int? = null,
+    val hasCompletedOnboarding: Boolean = false,
 ) {
+    val currentQuizCard: StyleQuizArchetype?
+        get() = quizDeck.getOrNull(quizCurrentIndex)
+
     val isBackBlocked: Boolean
-        get() = isCapturingPhoto || scanStage == FaceScanStage.PROCESSING
+        get() = isCapturingPhoto || scanStage == FaceScanStage.PROCESSING || isSavingQuiz
 }
 
 private data class OnboardingControlsState(
@@ -77,6 +96,11 @@ private data class OnboardingControlsState(
     val modelsStatus: MlModelsStatus = MlModelsStatus(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
+    val quizDeck: List<StyleQuizArchetype> = StyleQuizSeeder.defaultDeck,
+    val quizHistory: List<StyleQuizResponse?> = emptyList(),
+    val isSavingQuiz: Boolean = false,
+    val isQuizCompleted: Boolean = false,
+    val seededTasteUpdateCount: Int? = null,
 )
 
 @HiltViewModel
@@ -84,6 +108,7 @@ class OnboardingViewModel internal constructor(
     private val repository: WardrobeRepository,
     private val faceScanGateway: FaceScanGateway,
     private val modelManager: ModelManager? = null,
+    private val onboardingPreferences: FitFolioOnboardingPreferences? = null,
     private val cleanupDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -92,10 +117,12 @@ class OnboardingViewModel internal constructor(
         repository: WardrobeRepository,
         faceScanGateway: FaceScanGateway,
         modelManager: ModelManager,
+        onboardingPreferences: FitFolioOnboardingPreferences,
     ) : this(
         repository = repository,
         faceScanGateway = faceScanGateway,
         modelManager = modelManager,
+        onboardingPreferences = onboardingPreferences,
         cleanupDispatcher = Dispatchers.IO,
     )
 
@@ -127,7 +154,8 @@ class OnboardingViewModel internal constructor(
     val uiState: StateFlow<OnboardingUiState> = combine(
         repository.observeColorProfiles(),
         controls,
-    ) { profiles, ctrl ->
+        onboardingPreferences?.hasCompletedOnboardingFlow ?: flowOf(false),
+    ) { profiles, ctrl, onboardingDone ->
         val byBucket = profiles.associateBy { it.colorBucket }
         OnboardingUiState(
             step = ctrl.step,
@@ -141,16 +169,175 @@ class OnboardingViewModel internal constructor(
             modelsStatus = ctrl.modelsStatus,
             statusMessage = ctrl.statusMessage,
             errorMessage = ctrl.errorMessage,
+            quizDeck = ctrl.quizDeck,
+            quizCurrentIndex = ctrl.quizHistory.size,
+            quizResponsesCount = ctrl.quizHistory.count { it != null },
+            isSavingQuiz = ctrl.isSavingQuiz,
+            isQuizCompleted = ctrl.isQuizCompleted,
+            seededTasteUpdateCount = ctrl.seededTasteUpdateCount,
+            hasCompletedOnboarding = onboardingDone,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = OnboardingUiState(modelsStatus = modelManager?.status?.value ?: MlModelsStatus()),
+        initialValue = OnboardingUiState(
+            modelsStatus = modelManager?.status?.value ?: MlModelsStatus(),
+            hasCompletedOnboarding = onboardingPreferences?.hasCompletedOnboarding ?: false,
+        ),
     )
 
     fun selectStep(step: OnboardingStep) {
-        if (controls.value.isCapturingPhoto || controls.value.scanStage == FaceScanStage.PROCESSING) return
+        val current = controls.value
+        if (current.isCapturingPhoto || current.scanStage == FaceScanStage.PROCESSING || current.isSavingQuiz) return
         controls.update { it.copy(step = step, errorMessage = null) }
+    }
+
+    fun getStartedFromWelcome() {
+        val current = controls.value
+        if (current.isCapturingPhoto || current.scanStage == FaceScanStage.PROCESSING || current.isSavingQuiz) return
+        controls.update {
+            it.copy(
+                step = OnboardingStep.STYLE_QUIZ,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun skipOnboarding(onExit: (() -> Unit)? = null) {
+        val current = controls.value
+        if (current.isCapturingPhoto || current.scanStage == FaceScanStage.PROCESSING || current.isSavingQuiz) return
+        completeOnboarding()
+        controls.update {
+            it.copy(
+                statusMessage = "Onboarding skipped — customize preferences anytime in Settings.",
+                errorMessage = null,
+            )
+        }
+        if (onExit != null) {
+            cleanupAndExit(onExit)
+        }
+    }
+
+    fun completeOnboarding() {
+        onboardingPreferences?.markOnboardingCompleted()
+        modelManager?.setModelOnboardingCompleted(true)
+    }
+
+    fun rateStyleQuizCard(rating: OutfitRatingLevel) {
+        advanceStyleQuizCard(rating = rating)
+    }
+
+    fun skipStyleQuizCard() {
+        advanceStyleQuizCard(rating = null)
+    }
+
+    fun undoLastQuizCard() {
+        val current = controls.value
+        if (current.isSavingQuiz || current.isQuizCompleted || current.quizHistory.isEmpty()) return
+        controls.update {
+            it.copy(
+                quizHistory = it.quizHistory.dropLast(1),
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun skipStyleQuiz() {
+        val current = controls.value
+        if (current.isSavingQuiz) return
+        controls.update {
+            it.copy(
+                step = OnboardingStep.FACE_SCAN,
+                statusMessage = "Skipped style quiz — FitFolio will learn from your daily outfit ratings.",
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun retakeStyleQuiz() {
+        if (controls.value.isSavingQuiz) return
+        controls.update {
+            it.copy(
+                step = OnboardingStep.STYLE_QUIZ,
+                quizHistory = emptyList(),
+                isQuizCompleted = false,
+                seededTasteUpdateCount = null,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    private fun advanceStyleQuizCard(rating: OutfitRatingLevel?) {
+        val current = controls.value
+        if (current.isSavingQuiz || current.isQuizCompleted) return
+        val card = current.quizDeck.getOrNull(current.quizHistory.size) ?: return
+        val previousHistory = current.quizHistory
+        val nextHistory = previousHistory + rating?.let { StyleQuizResponse(card, it) }
+
+        if (nextHistory.size < current.quizDeck.size) {
+            controls.update {
+                it.copy(
+                    quizHistory = nextHistory,
+                    errorMessage = null,
+                )
+            }
+            return
+        }
+
+        val responses = nextHistory.filterNotNull()
+        if (responses.isEmpty()) {
+            controls.update {
+                it.copy(
+                    quizHistory = nextHistory,
+                    isSavingQuiz = false,
+                    isQuizCompleted = true,
+                    seededTasteUpdateCount = 0,
+                    statusMessage = "Style quiz skipped — FitFolio will learn as you rate daily looks.",
+                    errorMessage = null,
+                )
+            }
+            return
+        }
+
+        controls.update {
+            it.copy(
+                quizHistory = nextHistory,
+                isSavingQuiz = true,
+                errorMessage = null,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val existingState = repository.getUserTasteModel() ?: UserTasteModelState.initial()
+                val seeded = PersonalTasteBandit.seedFromStyleQuiz(
+                    initialState = existingState,
+                    responses = responses,
+                )
+                repository.saveUserTasteModel(seeded)
+                controls.update {
+                    it.copy(
+                        isSavingQuiz = false,
+                        isQuizCompleted = true,
+                        seededTasteUpdateCount = seeded.updateCount,
+                        statusMessage = "Style DNA saved (${seeded.updateCount} offline taste updates).",
+                        errorMessage = null,
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        quizHistory = previousHistory,
+                        isSavingQuiz = false,
+                        errorMessage = "Could not save style quiz preferences locally. Please retry.",
+                    )
+                }
+            }
+        }
     }
 
     fun syncInitialCameraPermission(granted: Boolean, shouldShowRationale: Boolean) {
@@ -397,7 +584,7 @@ class OnboardingViewModel internal constructor(
 
     fun cleanupAndExit(onExit: () -> Unit) {
         val state = controls.value
-        if (state.isCapturingPhoto || state.scanStage == FaceScanStage.PROCESSING) return
+        if (state.isCapturingPhoto || state.scanStage == FaceScanStage.PROCESSING || state.isSavingQuiz) return
         val captureToDelete = pendingCaptureFile
         pendingCaptureFile = null
         viewModelScope.launch {

@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.database.storage.CutoutPathValidator
+import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.ingestion.EphemeralGarmentAnalysis
@@ -13,6 +15,7 @@ import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
@@ -23,6 +26,7 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -53,6 +57,8 @@ internal class FakeScannerRepository(
     ),
     initialWoreCount: Int = 10,
     initialTasteModel: UserTasteModelState? = null,
+    initialWishlistItems: List<StoreWishlistItem> = emptyList(),
+    private val storagePaths: StoragePaths? = null,
 ) : WardrobeRepository {
 
     val garmentsFlow = MutableStateFlow(initialGarments)
@@ -62,6 +68,8 @@ internal class FakeScannerRepository(
     val colorProfilesFlow = MutableStateFlow(initialColorProfiles)
     val woreCountFlow = MutableStateFlow(initialWoreCount)
     val tasteModelFlow = MutableStateFlow(initialTasteModel)
+    val wishlistFlow = MutableStateFlow(initialWishlistItems)
+
     var saveTasteModelCalls: Int = 0
         private set
     var upsertGarmentCalls: Int = 0
@@ -70,14 +78,22 @@ internal class FakeScannerRepository(
         private set
     var recordRatingCalls: Int = 0
         private set
+    var promoteWishlistCalls: Int = 0
+        private set
+    var deleteWishlistCalls: Int = 0
+        private set
 
-    override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
+    override fun observeGarments(): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filterNot { it.isDraft } }
+
     override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> =
-        garmentsFlow.map { list -> list.filter { it.isAvailable && !it.isOnCooldown(nowEpochMs) } }
+        garmentsFlow.map { list -> list.filter { !it.isDraft && it.isAvailable && !it.isOnCooldown(nowEpochMs) } }
 
-    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
+    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filterNot { it.isDraft }
+
     override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> =
-        garmentsFlow.value.filter { it.isAvailable && !it.isOnCooldown(nowEpochMs) }
+        garmentsFlow.value.filter { !it.isDraft && it.isAvailable && !it.isOnCooldown(nowEpochMs) }
 
     override suspend fun getGarmentById(id: String, nowEpochMs: Long): Garment? =
         garmentsFlow.value.firstOrNull { it.id == id }
@@ -135,6 +151,87 @@ internal class FakeScannerRepository(
     override suspend fun getTripPack(id: String): TripPack? = null
     override suspend fun saveTripPack(tripPack: TripPack) {}
     override suspend fun deleteTripPack(id: String) {}
+
+    override fun observeWishlistItems(): Flow<List<StoreWishlistItem>> = wishlistFlow
+    override suspend fun getWishlistItems(): List<StoreWishlistItem> = wishlistFlow.value
+    override suspend fun getWishlistItem(id: String): StoreWishlistItem? =
+        wishlistFlow.value.firstOrNull { it.id == id }
+
+    override suspend fun upsertWishlistItem(item: StoreWishlistItem) {
+        CutoutPathValidator.validateRelativeWishlistPath(item.cutoutPath, allowEmpty = true)
+        if (item.embeddingFp16.isNotEmpty()) {
+            require(item.embeddingFp16.size == Float16Codec.EMBEDDING_BYTE_SIZE) {
+                "Expected empty or ${Float16Codec.EMBEDDING_BYTE_SIZE}-byte fp16 embedding"
+            }
+        }
+        wishlistFlow.value = listOf(item) + wishlistFlow.value.filterNot { it.id == item.id }
+    }
+
+    override suspend fun deleteWishlistItem(id: String) {
+        deleteWishlistCalls++
+        val existing = wishlistFlow.value.firstOrNull { it.id == id }
+        wishlistFlow.value = wishlistFlow.value.filterNot { it.id == id }
+        if (existing != null && existing.cutoutPath.isNotEmpty() && storagePaths != null) {
+            runCatching {
+                CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, existing.cutoutPath)
+            }.getOrNull()?.takeIf { it.exists() }?.delete()
+        }
+    }
+
+    override suspend fun promoteWishlistItemToCloset(wishlistId: String, name: String): Garment? {
+        promoteWishlistCalls++
+        val item = wishlistFlow.value.firstOrNull { it.id == wishlistId } ?: return null
+        val newGarmentId = "g_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val targetCutoutName = if (item.cutoutPath.isNotEmpty() && storagePaths != null) {
+            val src = CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, item.cutoutPath)
+            if (!src.exists() || !src.isFile) {
+                throw IllegalStateException("Missing wishlist cutout file: ${item.cutoutPath}")
+            }
+            storagePaths.cutoutsDir.mkdirs()
+            val fileName = CutoutPathValidator.extractWishlistFilename(item.cutoutPath)
+            val dst = CutoutPathValidator.resolveCutoutFile(storagePaths.cutoutsDir, fileName)
+            if (dst.exists()) {
+                dst.delete()
+            }
+            if (!src.renameTo(dst)) {
+                src.copyTo(dst, overwrite = true)
+                check(src.delete()) { "Failed to delete source wishlist cutout $fileName" }
+            }
+            fileName
+        } else {
+            ""
+        }
+
+        val preset = CategoryDefaults.findBySubCategory(item.subCategory)
+        val promoted = Garment(
+            id = newGarmentId,
+            name = name.trim().ifBlank { item.subCategory },
+            slot = item.slot,
+            subCategory = item.subCategory,
+            primaryColor = item.primaryColor,
+            lightnessTier = item.lightnessTier,
+            formality = item.formality,
+            fit = item.fit,
+            pattern = GarmentPattern.SOLID,
+            fabric = item.fabric,
+            warmth = item.warmth,
+            occasions = item.occasions,
+            isVersatileBridge = preset?.isVersatileBridge ?: false,
+            rainSensitive = preset?.rainSensitive ?: false,
+            imageCutoutPath = targetCutoutName,
+            wearLimit = preset?.wearLimit ?: 1,
+            createdAtEpochMs = item.addedEpochMs,
+            isDraft = false,
+        )
+
+        if (item.embeddingFp16.isNotEmpty()) {
+            embeddings.removeAll { it.garmentId == promoted.id }
+            embeddings.add(GarmentEmbedding(promoted.id, item.embeddingFp16))
+        }
+        garmentsFlow.value = garmentsFlow.value + promoted
+        wishlistFlow.value = wishlistFlow.value.filterNot { it.id == wishlistId }
+        return promoted
+    }
 
     override fun observeUserTasteModel(): Flow<UserTasteModelState?> = tasteModelFlow
     override suspend fun getUserTasteModel(): UserTasteModelState? = tasteModelFlow.value
@@ -229,8 +326,11 @@ internal object StoreScannerFixtures {
             GarmentSlot.BOTTOM -> "Straight-Fit Trousers"
             GarmentSlot.FOOTWEAR -> "Minimalist Sneaker"
             GarmentSlot.LAYER -> "Overshirt/Shacket"
+            GarmentSlot.ONE_PIECE -> "Dress"
+            GarmentSlot.ACCESSORY -> "Watch"
         },
         primaryColor: ColorBucket = ColorBucket.BLACK,
+        secondaryColor: ColorBucket? = null,
         formality: Int = 3,
         fit: GarmentFit = GarmentFit.REGULAR,
         pattern: GarmentPattern = GarmentPattern.SOLID,
@@ -239,6 +339,8 @@ internal object StoreScannerFixtures {
             GarmentSlot.BOTTOM -> FabricClass.CHINO_TWILL
             GarmentSlot.FOOTWEAR -> FabricClass.LEATHER_SUEDE
             GarmentSlot.LAYER -> FabricClass.CHINO_TWILL
+            GarmentSlot.ONE_PIECE -> FabricClass.COTTON_KNIT
+            GarmentSlot.ACCESSORY -> FabricClass.LEATHER_SUEDE
         },
         warmth: WarmthTier = WarmthTier.LIGHT,
         occasions: Set<OccasionLane> = setOf(
@@ -247,16 +349,18 @@ internal object StoreScannerFixtures {
             OccasionLane.OUTING,
             OccasionLane.DATE,
         ),
-        isVersatileBridge: Boolean = slot == GarmentSlot.FOOTWEAR,
+        isVersatileBridge: Boolean = slot == GarmentSlot.FOOTWEAR || slot == GarmentSlot.ACCESSORY,
         inLaundry: Boolean = false,
         cooldownUntilEpochMs: Long = 0L,
         isAvailable: Boolean = true,
+        isDraft: Boolean = false,
     ): Garment = Garment(
         id = id,
         name = name,
         slot = slot,
         subCategory = subCategory,
         primaryColor = primaryColor,
+        secondaryColor = secondaryColor,
         lightnessTier = primaryColor.defaultLightness,
         formality = formality,
         fit = fit,
@@ -268,6 +372,56 @@ internal object StoreScannerFixtures {
         inLaundry = inLaundry,
         cooldownUntilEpochMs = cooldownUntilEpochMs,
         isAvailable = isAvailable,
+        isDraft = isDraft,
+    )
+
+    fun makeWishlistItem(
+        id: String = "wish_1",
+        slot: GarmentSlot = GarmentSlot.LAYER,
+        subCategory: String = when (slot) {
+            GarmentSlot.TOP -> "Casual Solid Shirt"
+            GarmentSlot.BOTTOM -> "Straight-Fit Trousers"
+            GarmentSlot.LAYER -> "Overshirt/Shacket"
+            GarmentSlot.FOOTWEAR -> "Minimalist Sneaker"
+            GarmentSlot.ONE_PIECE -> "Dress"
+            GarmentSlot.ACCESSORY -> "Watch"
+        },
+        primaryColor: ColorBucket = ColorBucket.OLIVE,
+        formality: Int = 3,
+        warmth: WarmthTier = WarmthTier.MID,
+        fit: GarmentFit = GarmentFit.RELAXED_OVERSIZED,
+        fabric: FabricClass = FabricClass.CHINO_TWILL,
+        occasions: Set<OccasionLane> = setOf(
+            OccasionLane.REGULAR,
+            OccasionLane.COLLEGE,
+            OccasionLane.OUTING,
+            OccasionLane.DATE,
+        ),
+        cutoutPath: String = "",
+        embeddingFp16: ByteArray = ByteArray(0),
+        priceNote: String? = "$55",
+        brandNote: String? = "COS",
+        addedEpochMs: Long = 10_000L,
+        lastVersatilityPct: Int = 80,
+        lastNewOutfitsCount: Int = 10,
+    ): StoreWishlistItem = StoreWishlistItem(
+        id = id,
+        slot = slot,
+        subCategory = subCategory,
+        primaryColor = primaryColor,
+        lightnessTier = primaryColor.defaultLightness,
+        formality = formality,
+        warmth = warmth,
+        fit = fit,
+        fabric = fabric,
+        occasions = occasions,
+        cutoutPath = cutoutPath,
+        embeddingFp16 = embeddingFp16,
+        priceNote = priceNote,
+        brandNote = brandNote,
+        addedEpochMs = addedEpochMs,
+        lastVersatilityPct = lastVersatilityPct,
+        lastNewOutfitsCount = lastNewOutfitsCount,
     )
 
     /**
@@ -306,6 +460,35 @@ internal object StoreScannerFixtures {
             primaryColor = ColorBucket.LIGHT_GRAY,
             formality = 3,
             cooldownUntilEpochMs = 8_000_000L,
+        ),
+    )
+
+    fun mixedClosetWithOnePieceAndAccessory(): List<Garment> = largeClosetWithLaundry() + listOf(
+        makeGarment(
+            id = "op_navy",
+            name = "Navy Midi Dress",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.NAVY,
+            formality = 3,
+        ),
+        makeGarment(
+            id = "l_beige",
+            name = "Beige Linen Overshirt",
+            slot = GarmentSlot.LAYER,
+            subCategory = "Overshirt/Shacket",
+            primaryColor = ColorBucket.BEIGE_KHAKI,
+            formality = 3,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+        ),
+        makeGarment(
+            id = "acc_watch",
+            name = "Black Leather Watch",
+            slot = GarmentSlot.ACCESSORY,
+            subCategory = "Watch",
+            primaryColor = ColorBucket.BLACK,
+            formality = 3,
+            isVersatileBridge = true,
         ),
     )
 

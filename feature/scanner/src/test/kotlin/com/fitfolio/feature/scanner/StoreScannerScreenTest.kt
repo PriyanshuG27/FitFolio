@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
@@ -24,9 +26,11 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h1200dp-xhdpi")
@@ -52,6 +57,7 @@ class StoreScannerScreenTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         storagePaths = StoragePaths.fromContext(context, databaseName = "scanner_screen_test.db").apply {
             cutoutsDir.deleteRecursively()
+            wishlistDir.deleteRecursively()
             ensureDirectories()
         }
     }
@@ -59,6 +65,7 @@ class StoreScannerScreenTest {
     @After
     fun tearDown() {
         storagePaths.cutoutsDir.deleteRecursively()
+        storagePaths.wishlistDir.deleteRecursively()
     }
 
     @Test
@@ -98,6 +105,7 @@ class StoreScannerScreenTest {
                     onResetScan = {},
                     onOpenGarmentDetail = {},
                     onDismissError = {},
+                    wishlistDir = storagePaths.wishlistDir,
                 )
             }
         }
@@ -126,6 +134,7 @@ class StoreScannerScreenTest {
             initialEmbeddings = embeddings,
             initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
             initialWoreCount = 10,
+            storagePaths = storagePaths,
         )
         val gateway = FakeStoreScannerGateway()
         val uri = Uri.parse("content://picker/black_tee")
@@ -152,6 +161,7 @@ class StoreScannerScreenTest {
             repository = repo,
             scannerGateway = gateway,
             modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
             clockMs = { 1_000_000L },
             initialLane = OccasionLane.COLLEGE,
         )
@@ -166,6 +176,7 @@ class StoreScannerScreenTest {
                     onOpenAppSettings = {},
                     onPickFromGallery = {},
                     onCapturePhoto = {},
+                    onSelectTab = vm::selectTab,
                     onSelectLane = vm::selectLane,
                     onSelectPrimaryColor = vm::selectPrimaryColor,
                     onSelectSecondaryColor = vm::selectSecondaryColor,
@@ -179,11 +190,20 @@ class StoreScannerScreenTest {
                     onUpdateFormality = vm::updateFormality,
                     onToggleOccasion = vm::toggleOccasion,
                     onToggleMoreAttributes = vm::toggleShowMoreAttributes,
+                    onUpdateBrandNote = vm::updateBrandNote,
+                    onUpdatePriceNote = vm::updatePriceNote,
+                    onSaveToWishlist = { vm.saveCurrentScanToWishlist() },
+                    onSelectCompareCandidateA = vm::selectCompareCandidateA,
+                    onSelectCompareCandidateB = vm::selectCompareCandidateB,
+                    onBoughtThis = { vm.promoteWishlistItemToCloset(it) },
+                    onDeleteWishlistItem = vm::deleteWishlistItem,
                     onDownloadModelsOnWifi = vm::downloadModelsOnWifi,
                     onCancelDownloads = vm::cancelModelDownloads,
                     onResetScan = vm::resetScan,
                     onOpenGarmentDetail = { openedGarmentIds.add(it) },
                     onDismissError = vm::dismissError,
+                    onDismissStatusMessage = vm::dismissStatusMessage,
+                    wishlistDir = storagePaths.wishlistDir,
                 )
             }
         }
@@ -226,5 +246,143 @@ class StoreScannerScreenTest {
         assertNull(vm.uiState.value.normalizedEmbedding)
         assertNull(vm.uiState.value.embeddingFp16)
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun wishlistSaveCompareAndBoughtThisFlowWorksEndToEnd() {
+        val uniqueVec = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS).apply { this[4] = 1f }
+        val bytes = StoreScannerFixtures.inMemoryWebpBytes()
+        val existingWishPath = WishlistCutoutStorage.writeCutoutWebp(
+            storagePaths.wishlistDir,
+            "wish_dress.webp",
+            bytes,
+        )
+        val existingDressWish = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_dress",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.NAVY,
+            warmth = WarmthTier.LIGHT,
+            fit = GarmentFit.REGULAR,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+            cutoutPath = existingWishPath,
+            priceNote = "$45",
+            brandNote = "Everlane",
+            addedEpochMs = 5_000L,
+        )
+        val closet = StoreScannerFixtures.mixedClosetWithOnePieceAndAccessory()
+        val repo = FakeScannerRepository(
+            initialGarments = closet,
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialWishlistItems = listOf(existingDressWish),
+            storagePaths = storagePaths,
+        )
+        val gateway = FakeStoreScannerGateway()
+        val uri = Uri.parse("content://picker/olive_overshirt")
+        gateway.analysisByUri[uri] = Result.success(
+            EphemeralGarmentAnalysis(
+                primaryColor = ColorBucket.OLIVE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.OLIVE, ColorBucket.CHARCOAL, ColorBucket.NAVY),
+                lightnessTier = LightnessTier.MID,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Overshirt/Shacket")!!,
+                embeddingFp16 = Float16Codec.encodeEmbedding(uniqueVec),
+                normalizedEmbedding = uniqueVec,
+                suggestedSlot = GarmentSlot.LAYER,
+                autoTagged = true,
+                previewCutoutWebpBytes = bytes,
+            ),
+        )
+
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            clockMs = { 20_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = state,
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectTab = vm::selectTab,
+                    onSelectLane = vm::selectLane,
+                    onSelectPrimaryColor = vm::selectPrimaryColor,
+                    onSelectSecondaryColor = vm::selectSecondaryColor,
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectCategoryPreset = vm::selectCategoryPreset,
+                    onUpdateCustomSubCategory = vm::updateCustomSubCategory,
+                    onUpdateFit = vm::updateFit,
+                    onUpdatePattern = vm::updatePattern,
+                    onUpdateFabric = vm::updateFabric,
+                    onUpdateWarmth = vm::updateWarmth,
+                    onUpdateFormality = vm::updateFormality,
+                    onToggleOccasion = vm::toggleOccasion,
+                    onToggleMoreAttributes = vm::toggleShowMoreAttributes,
+                    onUpdateBrandNote = vm::updateBrandNote,
+                    onUpdatePriceNote = vm::updatePriceNote,
+                    onSaveToWishlist = { vm.saveCurrentScanToWishlist() },
+                    onSelectCompareCandidateA = vm::selectCompareCandidateA,
+                    onSelectCompareCandidateB = vm::selectCompareCandidateB,
+                    onBoughtThis = { vm.promoteWishlistItemToCloset(it) },
+                    onDeleteWishlistItem = vm::deleteWishlistItem,
+                    onDownloadModelsOnWifi = vm::downloadModelsOnWifi,
+                    onCancelDownloads = vm::cancelModelDownloads,
+                    onResetScan = vm::resetScan,
+                    onOpenGarmentDetail = {},
+                    onDismissError = vm::dismissError,
+                    onDismissStatusMessage = vm::dismissStatusMessage,
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        // Scan an item and save to Wishlist with brand & price notes
+        composeRule.runOnUiThread {
+            vm.onImageSelected(uri)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Save to Wishlist").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Brand (optional)").performScrollTo().performTextInput("COS")
+        composeRule.onNodeWithText("Price (optional)").performScrollTo().performTextInput("$68")
+        composeRule.onNodeWithText("Save to Wishlist").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.wishlistItems.size == 2 && vm.uiState.value.savedWishlistItemId != null
+        }
+        assertTrue("cutoutsDir must still be empty", storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
+
+        // Switch to Wishlist tab and verify 2-up Side-by-Side Comparison card
+        composeRule.onNodeWithText("Wishlist").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Compare A vs B").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Compare A vs B").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Winner:", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+
+        // Tap 1-tap "Bought This" on first wishlist card -> promotes to garments & moves cutout
+        val firstWishlistId = vm.uiState.value.wishlistItems.first().id
+        composeRule.onAllNodesWithText("Bought This").onFirst().performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.wishlistItems.size == 1 &&
+                vm.uiState.value.wishlistItems.none { it.id == firstWishlistId }
+        }
+        assertEquals(closet.size + 1, repo.garmentsFlow.value.size)
+
+        // Tap "Remove" on the remaining wishlist item -> deletes row and cleans up file
+        composeRule.onNodeWithText("Remove").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.wishlistItems.isEmpty()
+        }
+        assertFalse(File(storagePaths.wishlistDir, "wish_dress.webp").exists())
     }
 }

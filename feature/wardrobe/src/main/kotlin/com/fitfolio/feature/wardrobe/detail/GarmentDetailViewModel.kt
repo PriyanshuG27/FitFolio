@@ -4,10 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.ml.ingestion.IngestionResult
+import com.fitfolio.core.model.CategoryDefault
+import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
@@ -99,6 +103,53 @@ class GarmentDetailViewModel internal constructor(
 
     fun updateFit(fit: GarmentFit) {
         updateGarment { it.copy(fit = fit) }
+    }
+
+    fun updateFabric(fabric: FabricClass) {
+        updateGarment { it.copy(fabric = fabric) }
+    }
+
+    fun updateSlot(slot: GarmentSlot) {
+        updateGarment { garment ->
+            if (garment.slot == slot) {
+                garment
+            } else {
+                val preset = CategoryDefaults.forSlot(slot).firstOrNull()
+                if (preset != null) {
+                    garment.copy(
+                        slot = slot,
+                        subCategory = preset.subCategory,
+                        fit = preset.fit,
+                        fabric = preset.fabric,
+                        warmth = preset.warmth,
+                        formality = preset.formality,
+                        occasions = preset.occasions,
+                        wearLimit = preset.wearLimit,
+                        isVersatileBridge = preset.isVersatileBridge,
+                        rainSensitive = preset.rainSensitive,
+                    )
+                } else {
+                    garment.copy(slot = slot)
+                }
+            }
+        }
+    }
+
+    fun selectCategoryPreset(preset: CategoryDefault) {
+        updateGarment { garment ->
+            garment.copy(
+                slot = preset.slot,
+                subCategory = preset.subCategory,
+                fit = preset.fit,
+                fabric = preset.fabric,
+                warmth = preset.warmth,
+                formality = preset.formality,
+                occasions = preset.occasions,
+                wearLimit = preset.wearLimit,
+                isVersatileBridge = preset.isVersatileBridge,
+                rainSensitive = preset.rainSensitive,
+            )
+        }
     }
 
     fun updatePattern(pattern: GarmentPattern) {

@@ -5,6 +5,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,18 +23,34 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -40,6 +58,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitfolio.core.model.CategoryDefault
+import com.fitfolio.core.model.CategoryDefaults
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.ui.R as CoreUiR
@@ -50,11 +72,14 @@ import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 
 @Composable
 fun WardrobeGridRoute(
@@ -83,6 +108,19 @@ fun WardrobeGridRoute(
         onDismissStatus = viewModel::dismissStatusMessage,
         onOpenStoreScanner = onOpenStoreScanner,
         onOpenSettings = onOpenSettings,
+        onOpenDraftReview = viewModel::openDraftReview,
+        onDismissDraftReview = viewModel::dismissDraftReview,
+        onSelectDraftIndex = viewModel::selectDraftIndex,
+        onPreviousDraft = viewModel::previousDraft,
+        onNextDraft = viewModel::nextDraft,
+        onUpdateDraftName = viewModel::updateDraftName,
+        onUpdateDraftSlot = viewModel::updateDraftSlot,
+        onUpdateDraftCategoryPreset = viewModel::updateDraftCategoryPreset,
+        onUpdateDraftPrimaryColor = viewModel::updateDraftPrimaryColor,
+        onConfirmDraft = viewModel::confirmDraft,
+        onConfirmAllDrafts = viewModel::confirmAllDrafts,
+        onDiscardDraft = viewModel::discardDraft,
+        onCancelBatchImport = viewModel::cancelBatchImport,
     )
 }
 
@@ -102,6 +140,19 @@ fun WardrobeGridScreen(
     modifier: Modifier = Modifier,
     onOpenStoreScanner: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenDraftReview: () -> Unit = {},
+    onDismissDraftReview: () -> Unit = {},
+    onSelectDraftIndex: (Int) -> Unit = {},
+    onPreviousDraft: () -> Unit = {},
+    onNextDraft: () -> Unit = {},
+    onUpdateDraftName: (String, String) -> Unit = { _, _ -> },
+    onUpdateDraftSlot: (String, GarmentSlot) -> Unit = { _, _ -> },
+    onUpdateDraftCategoryPreset: (String, CategoryDefault) -> Unit = { _, _ -> },
+    onUpdateDraftPrimaryColor: (String, ColorBucket) -> Unit = { _, _ -> },
+    onConfirmDraft: (String) -> Unit = {},
+    onConfirmAllDrafts: () -> Unit = {},
+    onDiscardDraft: (String) -> Unit = {},
+    onCancelBatchImport: () -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
 
@@ -245,6 +296,25 @@ fun WardrobeGridScreen(
                 }
             }
 
+            if (uiState.draftGarments.isNotEmpty() || uiState.batchProgress.isActive) {
+                PendingDraftReviewBanner(
+                    drafts = uiState.draftGarments,
+                    activeDraftIndex = uiState.activeDraftIndex,
+                    batchProgress = uiState.batchProgress,
+                    isBusy = uiState.isProcessingDraftAction,
+                    onOpenDraftReview = onOpenDraftReview,
+                    onPreviousDraft = onPreviousDraft,
+                    onNextDraft = onNextDraft,
+                    onConfirmDraft = onConfirmDraft,
+                    onDiscardDraft = onDiscardDraft,
+                    onConfirmAllDrafts = onConfirmAllDrafts,
+                    onCancelBatchImport = onCancelBatchImport,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
             when {
                 uiState.isLoading -> {
                     Box(
@@ -316,6 +386,417 @@ fun WardrobeGridScreen(
                 }
             }
         }
+    }
+
+    val activeDraft = uiState.activeDraft
+    if (uiState.isDraftReviewOpen && activeDraft != null) {
+        DraftReviewDeckSheet(
+            draft = activeDraft,
+            draftIndex = uiState.activeDraftIndex,
+            totalDrafts = uiState.draftGarments.size,
+            isBusy = uiState.isProcessingDraftAction,
+            onDismiss = onDismissDraftReview,
+            onPrevious = onPreviousDraft,
+            onNext = onNextDraft,
+            onUpdateName = { name -> onUpdateDraftName(activeDraft.id, name) },
+            onSelectSlot = { slot -> onUpdateDraftSlot(activeDraft.id, slot) },
+            onSelectPreset = { preset -> onUpdateDraftCategoryPreset(activeDraft.id, preset) },
+            onSelectPrimaryColor = { color -> onUpdateDraftPrimaryColor(activeDraft.id, color) },
+            onConfirmDraft = { onConfirmDraft(activeDraft.id) },
+            onDiscardDraft = { onDiscardDraft(activeDraft.id) },
+            onConfirmAllDrafts = onConfirmAllDrafts,
+        )
+    }
+}
+
+@Composable
+private fun PendingDraftReviewBanner(
+    drafts: List<Garment>,
+    activeDraftIndex: Int,
+    batchProgress: BatchIngestionProgress,
+    isBusy: Boolean,
+    onOpenDraftReview: () -> Unit,
+    onPreviousDraft: () -> Unit,
+    onNextDraft: () -> Unit,
+    onConfirmDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
+    onConfirmAllDrafts: () -> Unit,
+    onCancelBatchImport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val activeDraft = drafts.getOrNull(activeDraftIndex)
+
+    AtelierStudioCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = semantic.bronzeSoft.copy(alpha = 0.45f),
+        borderColor = semantic.bronzeAccent.copy(alpha = 0.35f),
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (drafts.isNotEmpty()) {
+                            "Pending Review (${drafts.size})"
+                        } else {
+                            "Batch Import (${batchProgress.completedCount}/${batchProgress.totalCount})"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (batchProgress.isActive) {
+                        Text(
+                            text = "Processed ${batchProgress.completedCount}/${batchProgress.totalCount} items — Review Drafts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text = "Confirm tags or edit slots before adding to Morning Feed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (drafts.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            onClick = onConfirmAllDrafts,
+                            enabled = !isBusy,
+                        ) {
+                            Text("Confirm All")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenDraftReview,
+                            enabled = !isBusy,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text("Review Deck", maxLines = 1)
+                        }
+                    }
+                } else if (batchProgress.isActive) {
+                    TextButton(onClick = onCancelBatchImport) {
+                        Text("Cancel")
+                    }
+                }
+            }
+
+            if (batchProgress.isActive) {
+                LinearProgressIndicator(
+                    progress = { batchProgress.progressFraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (activeDraft != null) {
+                Surface(
+                    onClick = onOpenDraftReview,
+                    shape = RoundedCornerShape(16.dp),
+                    color = semantic.studioCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CutoutImage(
+                            imageCutoutPath = activeDraft.imageCutoutPath,
+                            contentDescription = activeDraft.name,
+                            slotFallback = activeDraft.slot,
+                            cornerRadius = 12.dp,
+                            modifier = Modifier.size(56.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = activeDraft.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ColorDot(colorBucket = activeDraft.primaryColor, size = 10.dp)
+                                Text(
+                                    text = "${activeDraft.slot.displayName()} • ${activeDraft.subCategory}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (drafts.size > 1) {
+                                Text(
+                                    text = "Draft ${activeDraftIndex + 1} of ${drafts.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.bronzeAccent,
+                                )
+                            }
+                        }
+                        if (drafts.size > 1) {
+                            IconButton(
+                                onClick = onPreviousDraft,
+                                enabled = !isBusy,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                    contentDescription = "Previous draft",
+                                )
+                            }
+                            IconButton(
+                                onClick = onNextDraft,
+                                enabled = !isBusy,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Next draft",
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onDiscardDraft(activeDraft.id) },
+                            enabled = !isBusy,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Discard draft ${activeDraft.name}",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Surface(
+                            onClick = { onConfirmDraft(activeDraft.id) },
+                            enabled = !isBusy,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Confirm draft ${activeDraft.name}",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun DraftReviewDeckSheet(
+    draft: Garment,
+    draftIndex: Int,
+    totalDrafts: Int,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onUpdateName: (String) -> Unit,
+    onSelectSlot: (GarmentSlot) -> Unit,
+    onSelectPreset: (CategoryDefault) -> Unit,
+    onSelectPrimaryColor: (ColorBucket) -> Unit,
+    onConfirmDraft: () -> Unit,
+    onDiscardDraft: () -> Unit,
+    onConfirmAllDrafts: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val semantic = FitFolioThemeTokens.semantic
+    val slotPresets = remember(draft.slot) { CategoryDefaults.forSlot(draft.slot) }
+    var showColorPalette by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PENDING REVIEW ($totalDrafts)",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                    )
+                    Text(
+                        text = "Draft ${draftIndex + 1} of $totalDrafts",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
+                if (totalDrafts > 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(onClick = onPrevious, enabled = !isBusy) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Previous draft",
+                            )
+                        }
+                        IconButton(onClick = onNext, enabled = !isBusy) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Next draft",
+                            )
+                        }
+                    }
+                }
+            }
+
+            CutoutImage(
+                imageCutoutPath = draft.imageCutoutPath,
+                contentDescription = draft.name,
+                slotFallback = draft.slot,
+                cornerRadius = 20.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp),
+            )
+
+            OutlinedTextField(
+                value = draft.name,
+                onValueChange = onUpdateName,
+                label = { Text("Draft label") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Color", style = MaterialTheme.typography.labelLarge)
+                AtelierPillChip(
+                    label = draft.primaryColor.displayName(),
+                    selected = true,
+                    onClick = { showColorPalette = true },
+                    leadingIcon = { ColorDot(colorBucket = draft.primaryColor, size = 14.dp) },
+                )
+            }
+
+            Text("Slot", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GarmentSlot.entries.forEach { slot ->
+                    AtelierPillChip(
+                        label = slot.displayName(),
+                        selected = draft.slot == slot,
+                        onClick = { onSelectSlot(slot) },
+                    )
+                }
+            }
+
+            Text("Category", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                slotPresets.forEach { preset ->
+                    AtelierPillChip(
+                        label = preset.subCategory,
+                        selected = draft.subCategory == preset.subCategory,
+                        onClick = { onSelectPreset(preset) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDiscardDraft,
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 46.dp),
+                ) {
+                    Text("Discard")
+                }
+                Button(
+                    onClick = onConfirmDraft,
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .defaultMinSize(minHeight = 46.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Confirm Draft")
+                }
+            }
+
+            if (totalDrafts > 1) {
+                FilledTonalButton(
+                    onClick = onConfirmAllDrafts,
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Confirm All ($totalDrafts)")
+                }
+            }
+        }
+    }
+
+    if (showColorPalette) {
+        FullColorPaletteBottomSheet(
+            title = "Choose Draft Color",
+            selectedColor = draft.primaryColor,
+            allowClear = false,
+            onSelectColor = { picked ->
+                if (picked != null) {
+                    onSelectPrimaryColor(picked)
+                }
+            },
+            onDismiss = { showColorPalette = false },
+        )
     }
 }
 

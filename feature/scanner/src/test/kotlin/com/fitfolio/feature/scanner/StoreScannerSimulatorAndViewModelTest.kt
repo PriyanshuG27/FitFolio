@@ -2,10 +2,11 @@ package com.fitfolio.feature.scanner
 
 import android.content.Context
 import android.net.Uri
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
+import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.ingestion.EphemeralGarmentAnalysis
@@ -26,7 +27,9 @@ import com.fitfolio.core.model.NeuralOutfitTuple
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
+import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.PersonalTasteBandit
@@ -38,6 +41,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -65,6 +69,7 @@ class StoreScannerSimulatorAndViewModelTest {
         context = ApplicationProvider.getApplicationContext()
         storagePaths = StoragePaths.fromContext(context, databaseName = "scanner_vm_test.db").apply {
             cutoutsDir.deleteRecursively()
+            wishlistDir.deleteRecursively()
             cameraTempDir.deleteRecursively()
             ensureDirectories()
         }
@@ -74,6 +79,7 @@ class StoreScannerSimulatorAndViewModelTest {
     fun tearDown() {
         Dispatchers.resetMain()
         storagePaths.cutoutsDir.deleteRecursively()
+        storagePaths.wishlistDir.deleteRecursively()
         storagePaths.cameraTempDir.deleteRecursively()
     }
 
@@ -125,8 +131,9 @@ class StoreScannerSimulatorAndViewModelTest {
         assertEquals(2, report.laundryIncludedCount)
         assertTrue(report.laundryIncludedOutfitsCount > 0)
         assertTrue(
-            report.topComboPreviews.none { it.bottom.id == "b_archived_unavailable" },
+            report.topComboPreviews.none { it.bottom?.id == "b_archived_unavailable" },
         )
+        assertTrue(report.versatilityPct > 0)
     }
 
     @Test
@@ -186,6 +193,102 @@ class StoreScannerSimulatorAndViewModelTest {
     }
 
     @Test
+    fun `simulator supports ONE_PIECE and ACCESSORY candidates and excludes draft garments`() {
+        val simulator = StoreScannerSimulator()
+        val draftFootwear = StoreScannerFixtures.makeGarment(
+            id = "s_draft",
+            name = "Draft Sneaker",
+            slot = GarmentSlot.FOOTWEAR,
+            primaryColor = ColorBucket.WHITE,
+            isDraft = true,
+        )
+        val draftDress = StoreScannerFixtures.makeGarment(
+            id = "op_draft",
+            name = "Draft Dress",
+            slot = GarmentSlot.ONE_PIECE,
+            primaryColor = ColorBucket.OLIVE,
+            isDraft = true,
+        )
+        val closet = listOf(
+            StoreScannerFixtures.makeGarment("t_white", "White Tee", GarmentSlot.TOP, primaryColor = ColorBucket.WHITE),
+            StoreScannerFixtures.makeGarment("b_navy", "Navy Trousers", GarmentSlot.BOTTOM, primaryColor = ColorBucket.NAVY),
+            StoreScannerFixtures.makeGarment("s_white", "White Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE),
+            StoreScannerFixtures.makeGarment("acc_watch", "Black Watch", GarmentSlot.ACCESSORY, primaryColor = ColorBucket.BLACK),
+            draftFootwear,
+            draftDress,
+        )
+        val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
+        val closetEmbeddings = listOf(
+            GarmentEmbedding(
+                draftDress.id,
+                Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.99f)),
+            ),
+        )
+
+        val onePieceCandidate = StoreScannerFixtures.makeGarment(
+            id = CandidateScanDraft.CANDIDATE_GARMENT_ID,
+            name = "Olive Midi Dress",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.OLIVE,
+            formality = 3,
+        )
+        val ctx = ScoringContext.fromProfiles(
+            lane = OccasionLane.DATE,
+            weather = WeatherContext(tempC = 22.0, precipProb = 0.0),
+            nowEpochMs = 1_000L,
+            profiles = StoreScannerFixtures.defaultColorProfiles(),
+        )
+
+        val onePieceReport = simulator.simulate(
+            candidate = onePieceCandidate,
+            candidateNormalizedEmbedding = candidateVec,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = ctx,
+        )
+
+        assertEquals(1, onePieceReport.totalCleanOutfitsCount)
+        assertEquals(1, onePieceReport.unlocked82PlusCount)
+        assertTrue(onePieceReport.isGapFill)
+        assertEquals("First One-Piece in closet", onePieceReport.gapFillSummary)
+        assertTrue("Draft duplicate must be ignored", onePieceReport.redundantMatches.isEmpty())
+        val preview = onePieceReport.topComboPreviews.single()
+        assertNull(preview.top)
+        assertNull(preview.bottom)
+        assertEquals(onePieceCandidate.id, preview.onePiece?.id)
+        assertEquals("s_white", preview.footwear.id)
+        assertEquals("acc_watch", preview.accessory?.id)
+
+        // Accessory candidate combines with both two-piece and confirmed one-piece closet items
+        val accessoryCandidate = StoreScannerFixtures.makeGarment(
+            id = "cand_acc",
+            name = "Navy Tote Bag",
+            slot = GarmentSlot.ACCESSORY,
+            subCategory = "Tote Bag",
+            primaryColor = ColorBucket.NAVY,
+            formality = 3,
+        )
+        val accessoryReport = simulator.simulate(
+            candidate = accessoryCandidate,
+            candidateNormalizedEmbedding = null,
+            closet = closet + StoreScannerFixtures.makeGarment(
+                id = "op_confirmed",
+                name = "Black Dress",
+                slot = GarmentSlot.ONE_PIECE,
+                primaryColor = ColorBucket.BLACK,
+                formality = 3,
+            ),
+            closetEmbeddings = emptyList(),
+            scoringContext = ctx,
+        )
+        assertEquals(2, accessoryReport.totalCleanOutfitsCount)
+        assertTrue(accessoryReport.topComboPreviews.all { it.accessory?.id == accessoryCandidate.id })
+        assertTrue(accessoryReport.topComboPreviews.any { it.isOnePiece })
+        assertTrue(accessoryReport.topComboPreviews.any { !it.isOnePiece })
+    }
+
+    @Test
     fun `viewmodel analyzes ephemerally recalculates tags and clears memory and temp files on reset`() = runTest {
         val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
         val candidateFp16 = Float16Codec.encodeEmbedding(candidateVec)
@@ -200,6 +303,7 @@ class StoreScannerSimulatorAndViewModelTest {
             initialEmbeddings = embeddings,
             initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
             initialWoreCount = 10,
+            storagePaths = storagePaths,
         )
         val gateway = FakeStoreScannerGateway()
         val modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = false))
@@ -230,6 +334,8 @@ class StoreScannerSimulatorAndViewModelTest {
             repository = repo,
             scannerGateway = gateway,
             modelManager = modelManager,
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
             clockMs = { 1_000_000L },
         )
         advanceUntilIdle()
@@ -285,10 +391,10 @@ class StoreScannerSimulatorAndViewModelTest {
         assertEquals(GarmentPattern.SUBTLE, editedCandidate.pattern)
         assertEquals("Boxy Heavyweight Tee", editedCandidate.subCategory)
 
-        // Switching Slot recalculates against other slots
-        vm.selectSlotFilter(GarmentSlot.BOTTOM)
+        // Switching Slot recalculates against other slots (including ONE_PIECE)
+        vm.selectSlotFilter(GarmentSlot.ONE_PIECE)
         advanceUntilIdle()
-        assertEquals(GarmentSlot.BOTTOM, vm.uiState.value.report!!.candidate.slot)
+        assertEquals(GarmentSlot.ONE_PIECE, vm.uiState.value.report!!.candidate.slot)
 
         // Pending camera temp file + in-memory bytes cleared on resetScan()
         val pendingFile = File(storagePaths.cameraTempDir, "pending_rack.jpg").apply { writeText("temp") }
@@ -305,6 +411,339 @@ class StoreScannerSimulatorAndViewModelTest {
         assertNull(resetState.embeddingFp16)
         assertTrue(gateway.deletedTempFiles.contains(pendingFile))
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun `save to wishlist enforces private containment under wishlistDir without polluting garments`() = runTest {
+        val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(0.4f)
+        val candidateFp16 = Float16Codec.encodeEmbedding(candidateVec)
+        val previewBytes = StoreScannerFixtures.inMemoryWebpBytes()
+        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val repo = FakeScannerRepository(
+            initialGarments = closet,
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            storagePaths = storagePaths,
+        )
+        val gateway = FakeStoreScannerGateway()
+        val uri = Uri.parse("content://picker/olive_overshirt")
+        val layerPreset = CategoryDefaults.findBySubCategory("Overshirt/Shacket")!!
+        gateway.analysisByUri[uri] = Result.success(
+            EphemeralGarmentAnalysis(
+                primaryColor = ColorBucket.OLIVE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.OLIVE, ColorBucket.FOREST_GREEN, ColorBucket.CHARCOAL),
+                lightnessTier = LightnessTier.MID,
+                suggestedPreset = layerPreset,
+                embeddingFp16 = candidateFp16,
+                normalizedEmbedding = candidateVec,
+                suggestedSlot = GarmentSlot.LAYER,
+                autoTagged = true,
+                previewCutoutWebpBytes = previewBytes,
+            ),
+        )
+
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            clockMs = { 50_000L },
+        )
+        advanceUntilIdle()
+
+        vm.onImageSelected(uri)
+        advanceUntilIdle()
+
+        vm.updateBrandNote("COS")
+        vm.updatePriceNote("$68")
+        vm.saveCurrentScanToWishlist()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertNotNull(state.savedWishlistItemId)
+        assertEquals(1, state.wishlistItems.size)
+        val saved = state.wishlistItems.single()
+        assertEquals("COS", saved.brandNote)
+        assertEquals("$68", saved.priceNote)
+        assertEquals(GarmentSlot.LAYER, saved.slot)
+        assertArrayEquals(candidateFp16, saved.embeddingFp16)
+        assertTrue(saved.lastNewOutfitsCount > 0)
+        assertTrue(saved.lastVersatilityPct > 0)
+        assertTrue(saved.cutoutPath.startsWith("wishlist/"))
+
+        val resolvedFile = CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, saved.cutoutPath)
+        assertTrue(resolvedFile.exists())
+        assertTrue(resolvedFile.canonicalPath.startsWith(storagePaths.wishlistDir.canonicalPath + File.separator))
+        assertArrayEquals(previewBytes, resolvedFile.readBytes())
+
+        // Closet garments & cutoutsDir remain completely unpolluted
+        assertEquals(0, repo.upsertGarmentCalls)
+        assertEquals(closet, repo.getAllGarments())
+        assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
+
+        // Direct path-containment guard rejects traversal / invalid extensions
+        var traversalBlocked = false
+        try {
+            WishlistCutoutStorage.writeCutoutWebp(storagePaths.wishlistDir, "../evil.webp", previewBytes)
+        } catch (_: IllegalArgumentException) {
+            traversalBlocked = true
+        }
+        assertTrue(traversalBlocked)
+    }
+
+    @Test
+    fun `wishlist dynamically re-simulates when live confirmed closet evolves and ignores drafts`() = runTest {
+        val dressWish = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_dress",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.OLIVE,
+            warmth = WarmthTier.LIGHT,
+            fit = GarmentFit.REGULAR,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE, OccasionLane.OUTING),
+            priceNote = "$49",
+            brandNote = "Uniqlo",
+        )
+        val initialShoe = StoreScannerFixtures.makeGarment(
+            id = "s_white_1",
+            name = "White Sneaker",
+            slot = GarmentSlot.FOOTWEAR,
+            primaryColor = ColorBucket.WHITE,
+            formality = 3,
+        )
+        val repo = FakeScannerRepository(
+            initialGarments = listOf(initialShoe),
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles() +
+                UserColorProfile(ColorBucket.OLIVE, faceModifier = 0.8),
+            initialWishlistItems = listOf(dressWish),
+            storagePaths = storagePaths,
+        )
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = FakeStoreScannerGateway(),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            clockMs = { 10_000L },
+            initialLane = OccasionLane.DATE,
+        )
+        advanceUntilIdle()
+
+        val initialEval = vm.uiState.value.evaluatedWishlist.single()
+        assertEquals(1, initialEval.unlocked82PlusCount)
+
+        // Adding a draft shoe must NOT change live wishlist evaluation
+        val draftShoe = StoreScannerFixtures.makeGarment(
+            id = "s_draft_shoe",
+            name = "Draft Loafers",
+            slot = GarmentSlot.FOOTWEAR,
+            primaryColor = ColorBucket.BLACK,
+            formality = 3,
+            isDraft = true,
+        )
+        repo.garmentsFlow.value = listOf(initialShoe, draftShoe)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.evaluatedWishlist.single().unlocked82PlusCount)
+
+        // Confirming a new layer & shoe dynamically boosts unlocked 82+ combos on the wishlist item
+        val confirmedLoafers = draftShoe.copy(isDraft = false, name = "Black Leather Loafers")
+        val confirmedLayer = StoreScannerFixtures.makeGarment(
+            id = "l_beige",
+            name = "Beige Overshirt",
+            slot = GarmentSlot.LAYER,
+            primaryColor = ColorBucket.BEIGE_KHAKI,
+            formality = 3,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+        )
+        repo.garmentsFlow.value = listOf(initialShoe, confirmedLoafers, confirmedLayer)
+        advanceUntilIdle()
+
+        val updatedEval = vm.uiState.value.evaluatedWishlist.single()
+        assertTrue(
+            "Expected unlocked82PlusCount > 1 after closet grew, got ${updatedEval.unlocked82PlusCount}",
+            updatedEval.unlocked82PlusCount > 1,
+        )
+        assertTrue(updatedEval.report.topComboPreviews.all { it.isOnePiece && it.top == null && it.bottom == null })
+
+        // Switching to GYM lane immediately reflects lane lock in dynamic re-simulation
+        vm.selectLane(OccasionLane.GYM)
+        advanceUntilIdle()
+        val gymEval = vm.uiState.value.evaluatedWishlist.single()
+        assertEquals(0, gymEval.unlocked82PlusCount)
+        assertFalse(gymEval.fitsSelectedLane)
+    }
+
+    @Test
+    fun `side-by-side comparison ranks Candidate A vs B accurately and supports A B selection swaps`() = runTest {
+        val dupVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
+        val uniqueVec = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS).apply { this[5] = 1f }
+        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val closetEmbeddings = listOf(
+            GarmentEmbedding("t_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.98f))),
+            GarmentEmbedding("t_black_2", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.95f))),
+        )
+
+        // Candidate A: versatile unique Olive Overshirt (fills missing layer gap, fits 4 lanes, 0 duplicates)
+        val candidateA = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_a_overshirt",
+            slot = GarmentSlot.LAYER,
+            subCategory = "Overshirt/Shacket",
+            primaryColor = ColorBucket.OLIVE,
+            formality = 3,
+            warmth = WarmthTier.MID,
+            fit = GarmentFit.RELAXED_OVERSIZED,
+            fabric = FabricClass.CHINO_TWILL,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE, OccasionLane.OUTING, OccasionLane.DATE),
+            embeddingFp16 = Float16Codec.encodeEmbedding(uniqueVec),
+            brandNote = "COS",
+            priceNote = "$65",
+        )
+        // Candidate B: redundant Black Tee (> 0.90 duplicate of 2 owned black tees, only 1 lane)
+        val candidateB = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_b_dup_tee",
+            slot = GarmentSlot.TOP,
+            subCategory = "Solid Crewneck Tee",
+            primaryColor = ColorBucket.BLACK,
+            formality = 2,
+            warmth = WarmthTier.LIGHT,
+            fit = GarmentFit.REGULAR,
+            fabric = FabricClass.COTTON_KNIT,
+            occasions = setOf(OccasionLane.REGULAR),
+            embeddingFp16 = Float16Codec.encodeEmbedding(dupVec),
+            brandNote = "Zara",
+            priceNote = "$25",
+        )
+
+        val simulator = StoreScannerSimulator()
+        val ctx = ScoringContext.fromProfiles(
+            lane = OccasionLane.COLLEGE,
+            weather = WeatherContext(tempC = 20.0, precipProb = 0.0),
+            nowEpochMs = 1_000L,
+            profiles = StoreScannerFixtures.defaultColorProfiles(),
+            embeddingsByGarmentId = closetEmbeddings.associateBy { it.garmentId },
+        )
+
+        val compAB = simulator.compareWishlistCandidates(
+            itemA = candidateA,
+            itemB = candidateB,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = ctx,
+        )
+        assertEquals(ComparisonWinner.CANDIDATE_A, compAB.winner)
+        assertTrue(compAB.candidateA.compositeScore > compAB.candidateB.compositeScore)
+        assertTrue(compAB.candidateA.evaluated.unlocked82PlusCount > compAB.candidateB.evaluated.unlocked82PlusCount)
+        assertEquals(0, compAB.candidateA.evaluated.redundantMatches.size)
+        assertEquals(2, compAB.candidateB.evaluated.redundantMatches.size)
+        assertTrue(compAB.winnerReason.contains("Overshirt"))
+
+        // Symmetry: swapping (B, A) flips winner to CANDIDATE_B
+        val compBA = simulator.compareWishlistCandidates(
+            itemA = candidateB,
+            itemB = candidateA,
+            closet = closet,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = ctx,
+        )
+        assertEquals(ComparisonWinner.CANDIDATE_B, compBA.winner)
+
+        // ViewModel A/B selection and swap guard (never A == B)
+        val repo = FakeScannerRepository(
+            initialGarments = closet,
+            initialEmbeddings = closetEmbeddings,
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialWishlistItems = listOf(candidateA, candidateB),
+            storagePaths = storagePaths,
+        )
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = FakeStoreScannerGateway(),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            initialLane = OccasionLane.COLLEGE,
+        )
+        advanceUntilIdle()
+
+        assertEquals(candidateA.id, vm.uiState.value.compareCandidateAId)
+        assertEquals(candidateB.id, vm.uiState.value.compareCandidateBId)
+        assertEquals(ComparisonWinner.CANDIDATE_A, vm.uiState.value.comparison?.winner)
+
+        // Selecting B as Candidate A swaps A <-> B cleanly
+        vm.selectCompareCandidateA(candidateB.id)
+        advanceUntilIdle()
+        assertEquals(candidateB.id, vm.uiState.value.compareCandidateAId)
+        assertEquals(candidateA.id, vm.uiState.value.compareCandidateBId)
+        assertEquals(ComparisonWinner.CANDIDATE_B, vm.uiState.value.comparison?.winner)
+    }
+
+    @Test
+    fun `bought this promotes wishlist item atomically to closet and delete cleans wishlist file`() = runTest {
+        val bytesA = StoreScannerFixtures.inMemoryWebpBytes()
+        val bytesB = StoreScannerFixtures.inMemoryWebpBytes()
+        val embA = Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.3f))
+        val pathA = WishlistCutoutStorage.writeCutoutWebp(storagePaths.wishlistDir, "wish_a.webp", bytesA)
+        val pathB = WishlistCutoutStorage.writeCutoutWebp(storagePaths.wishlistDir, "wish_b.webp", bytesB)
+
+        val wishA = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_a",
+            slot = GarmentSlot.LAYER,
+            subCategory = "Overshirt/Shacket",
+            primaryColor = ColorBucket.OLIVE,
+            cutoutPath = pathA,
+            embeddingFp16 = embA,
+            brandNote = "COS",
+        )
+        val wishB = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_b",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Dress",
+            primaryColor = ColorBucket.NAVY,
+            cutoutPath = pathB,
+            brandNote = null,
+        )
+
+        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val repo = FakeScannerRepository(
+            initialGarments = closet,
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialWishlistItems = listOf(wishA, wishB),
+            storagePaths = storagePaths,
+        )
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = FakeStoreScannerGateway(),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            clockMs = { 70_000L },
+        )
+        advanceUntilIdle()
+
+        // 1-tap "Bought This" on wishA
+        vm.promoteWishlistItemToCloset(wishA.id)
+        advanceUntilIdle()
+
+        assertEquals(1, repo.promoteWishlistCalls)
+        assertEquals(listOf(wishB.id), vm.uiState.value.wishlistItems.map { it.id })
+        val promoted = repo.getAllGarments().firstOrNull { it.subCategory == "Overshirt/Shacket" && it.primaryColor == ColorBucket.OLIVE }
+        assertNotNull(promoted)
+        assertFalse(promoted!!.isDraft)
+        assertEquals("wish_a.webp", promoted.imageCutoutPath)
+        assertFalse(File(storagePaths.wishlistDir, "wish_a.webp").exists())
+        val movedCutout = File(storagePaths.cutoutsDir, "wish_a.webp")
+        assertTrue(movedCutout.exists())
+        assertArrayEquals(bytesA, movedCutout.readBytes())
+        assertArrayEquals(embA, repo.getGarmentEmbedding(promoted.id)!!.vectorFp16)
+        assertEquals(closet.size + 1, vm.uiState.value.closetSize)
+
+        // Delete wishB from wishlist cleans up wishlist file without adding to closet
+        vm.deleteWishlistItem(wishB.id)
+        advanceUntilIdle()
+
+        assertEquals(1, repo.deleteWishlistCalls)
+        assertTrue(vm.uiState.value.wishlistItems.isEmpty())
+        assertFalse(File(storagePaths.wishlistDir, "wish_b.webp").exists())
+        assertEquals(closet.size + 1, repo.getAllGarments().size)
     }
 
     @Test
@@ -336,6 +775,8 @@ class StoreScannerSimulatorAndViewModelTest {
                     repository = repo,
                     scannerGateway = gateway,
                     modelManager = FakeScannerModelManager(),
+                    storagePaths = storagePaths,
+                    ioDispatcher = testDispatcher,
                     clockMs = { 1_000_000L },
                 ) as T
         }
@@ -432,8 +873,6 @@ class StoreScannerSimulatorAndViewModelTest {
             trainedState = PersonalTasteBandit.update(trainedState, negFeatures, OutfitRatingLevel.PASS.reward)
         }
 
-        // Leave embeddingsByGarmentId empty on ScoringContext to prove simulate() injects
-        // closetEmbeddings + candidateNormalizedEmbedding while retaining banditState.
         val trainedContext = baselineContext.copy(banditState = trainedState)
         val likedReport = simulator.simulate(
             candidate = candidate,
@@ -450,9 +889,9 @@ class StoreScannerSimulatorAndViewModelTest {
             scoringContext = trainedContext,
         )
 
-        val baseCombo = baselineReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
-        val likedCombo = likedReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
-        val dislikedCombo = dislikedReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        val baseCombo = baselineReport.topComboPreviews.first { it.bottom?.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        val likedCombo = likedReport.topComboPreviews.first { it.bottom?.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        val dislikedCombo = dislikedReport.topComboPreviews.first { it.bottom?.id == "b_blk_1" && it.footwear.id == "s_white_1" }
 
         assertEquals(50.0, baseCombo.personalScore, 1e-6)
         assertTrue("Expected liked personalScore > 50, got ${likedCombo.personalScore}", likedCombo.personalScore > baseCombo.personalScore)
@@ -472,7 +911,7 @@ class StoreScannerSimulatorAndViewModelTest {
                 ),
             ),
         )
-        val prePopulatedCombo = prePopulatedReport.topComboPreviews.first { it.bottom.id == "b_blk_1" && it.footwear.id == "s_white_1" }
+        val prePopulatedCombo = prePopulatedReport.topComboPreviews.first { it.bottom?.id == "b_blk_1" && it.footwear.id == "s_white_1" }
         assertEquals(dislikedCombo.score, prePopulatedCombo.score, 1e-6)
         assertTrue(baselineContext.embeddingsByGarmentId.isEmpty())
         assertTrue(trainedContext.embeddingsByGarmentId.isEmpty())
@@ -495,6 +934,7 @@ class StoreScannerSimulatorAndViewModelTest {
             initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
             initialWoreCount = 0,
             initialTasteModel = null,
+            storagePaths = storagePaths,
         )
         val gateway = FakeStoreScannerGateway()
         val uri = Uri.parse("content://picker/bandit_react_tee")
@@ -522,6 +962,8 @@ class StoreScannerSimulatorAndViewModelTest {
             repository = repo,
             scannerGateway = gateway,
             modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
             clockMs = { 1_000_000L },
         )
         advanceUntilIdle()

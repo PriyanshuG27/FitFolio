@@ -12,6 +12,7 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.ui.components.displayName
@@ -27,6 +28,11 @@ enum class StoreScannerStage {
     CAPTURE,
     ANALYZING,
     REPORT,
+}
+
+enum class StoreScannerTab {
+    SCAN,
+    WISHLIST,
 }
 
 /**
@@ -135,6 +141,7 @@ data class CandidateScanDraft(
 }
 
 data class StoreScannerUiState(
+    val activeTab: StoreScannerTab = StoreScannerTab.SCAN,
     val stage: StoreScannerStage = StoreScannerStage.CAPTURE,
     val cameraPermission: ScannerCameraPermissionState = ScannerCameraPermissionState.NOT_REQUESTED,
     val isCapturingPhoto: Boolean = false,
@@ -145,6 +152,16 @@ data class StoreScannerUiState(
     val draft: CandidateScanDraft? = null,
     val report: StoreScanSimulationReport? = null,
     val showMoreAttributes: Boolean = false,
+    val brandNoteInput: String = "",
+    val priceNoteInput: String = "",
+    val savedWishlistItemId: String? = null,
+    val isSavingToWishlist: Boolean = false,
+    val promotingWishlistId: String? = null,
+    val evaluatedWishlist: List<WishlistEvaluatedItem> = emptyList(),
+    val compareCandidateAId: String? = null,
+    val compareCandidateBId: String? = null,
+    val comparison: WishlistComparisonResult? = null,
+    val statusMessage: String? = null,
     val errorMessage: String? = null,
 ) {
     val previewCutoutWebpBytes: ByteArray?
@@ -155,9 +172,17 @@ data class StoreScannerUiState(
 
     val embeddingFp16: ByteArray?
         get() = draft?.embeddingFp16
+
+    val wishlistItems: List<StoreWishlistItem>
+        get() = evaluatedWishlist.map { it.item }
 }
 
 internal const val MAX_SUBCATEGORY_LENGTH = 60
+internal const val MAX_BRAND_NOTE_LENGTH = 40
+internal const val MAX_PRICE_NOTE_LENGTH = 24
 
 internal fun sanitizeSubCategoryInput(raw: String): String =
     raw.filterNot { it.isISOControl() }.take(MAX_SUBCATEGORY_LENGTH)
+
+internal fun sanitizeNoteInput(raw: String, maxLength: Int): String =
+    raw.filterNot { it.isISOControl() }.take(maxLength)

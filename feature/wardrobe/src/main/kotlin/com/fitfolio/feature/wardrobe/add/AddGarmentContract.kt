@@ -14,6 +14,7 @@ import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 
 enum class CameraPermissionState {
     NOT_REQUESTED,
@@ -229,6 +230,8 @@ data class AddGarmentUiState(
     val edgeAiAvailable: Boolean = false,
     val isRunningEdgeAiTagFallback: Boolean = false,
     val edgeAiTagNotice: String? = null,
+    val batchProgress: BatchIngestionProgress = BatchIngestionProgress(),
+    val batchNotice: String? = null,
     val errorMessage: String? = null,
 ) {
     val currentDraft: DraftGarmentReview?

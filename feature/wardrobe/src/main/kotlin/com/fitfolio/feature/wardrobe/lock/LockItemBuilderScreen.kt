@@ -47,6 +47,7 @@ import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
+import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
@@ -319,9 +320,9 @@ fun LockItemBuilderScreen(
                         ) {
                             itemsIndexed(
                                 items = uiState.outfits,
-                                key = { _, it -> "${it.top.id}_${it.bottom.id}_${it.footwear.id}_${it.layer?.id.orEmpty()}" },
+                                key = { _, it -> OutfitActionHelper.outfitKey(it) },
                             ) { index, outfit ->
-                                val outfitKey = "${outfit.top.id}_${outfit.bottom.id}_${outfit.footwear.id}_${outfit.layer?.id.orEmpty()}"
+                                val outfitKey = OutfitActionHelper.outfitKey(outfit)
                                 StaggeredEntrance(key = outfitKey, index = index) {
                                     OutfitCandidateCard(
                                         outfit = outfit,
