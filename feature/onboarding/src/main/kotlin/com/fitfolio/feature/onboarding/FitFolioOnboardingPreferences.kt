@@ -16,7 +16,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class FitFolioOnboardingPreferences @Inject constructor(
-    @param:ApplicationContext context: Context,
+    @ApplicationContext context: Context,
 ) {
     private val prefs: SharedPreferences =
         (context.applicationContext ?: context)

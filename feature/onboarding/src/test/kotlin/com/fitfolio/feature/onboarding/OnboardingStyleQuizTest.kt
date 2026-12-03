@@ -305,7 +305,7 @@ class OnboardingStyleQuizTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) { doneCount == 1 }
         assertTrue(onboardingPrefs.hasCompletedOnboarding)
         assertTrue(modelManager.hasCompletedModelOnboarding())
-        assertNull(repo.getUserTasteModel())
+        assertNull(repo.tasteModelState)
     }
 
     @Test
