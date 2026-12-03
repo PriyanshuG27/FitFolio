@@ -50,7 +50,7 @@ abstract class FitFolioDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "fitfolio.db"
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
 
         val V1_REQUIRED_TABLES: Set<String> = setOf(
             "garments",
@@ -84,6 +84,12 @@ abstract class FitFolioDatabase : RoomDatabase() {
                 connection.execSQL("ALTER TABLE garments ADD COLUMN mannequin_offset_x REAL NOT NULL DEFAULT 0.0")
                 connection.execSQL("ALTER TABLE garments ADD COLUMN mannequin_offset_y REAL NOT NULL DEFAULT 0.0")
                 connection.execSQL("ALTER TABLE garments ADD COLUMN mannequin_scale REAL NOT NULL DEFAULT 1.0")
+            }
+        }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE garments ADD COLUMN mannequin_rotation_deg REAL NOT NULL DEFAULT 0.0")
             }
         }
     }

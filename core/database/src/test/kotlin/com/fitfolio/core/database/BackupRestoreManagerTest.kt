@@ -86,6 +86,7 @@ class BackupRestoreManagerTest {
                     .addMigrations(
                         FitFolioDatabase.MIGRATION_1_2,
                         FitFolioDatabase.MIGRATION_2_3,
+                        FitFolioDatabase.MIGRATION_3_4,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -620,31 +621,31 @@ class BackupRestoreManagerTest {
     }
 
     /**
-     * Verifies v3 ZIP backup/restore round-trips MannequinAnchorOffset values (including boundary
-     * -0.5f, 0.5f, 0.75f, 1.35f).
+     * Verifies v4 ZIP backup/restore round-trips MannequinAnchorOffset values (including boundary
+     * -0.5f, 0.5f, 0.75f, 1.35f, -45f, 45f).
      */
     @Test
     fun `v3MannequinRoundTrip`() = runBlocking {
         val (_, cutoutBytes1) = seedPopulatedState()
-        val offset1 = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f)
-        val offset2 = MannequinAnchorOffset(offsetX = 0.5f, offsetY = -0.5f, scale = 1.35f)
-        val offset3 = MannequinAnchorOffset(offsetX = -0.18f, offsetY = 0.24f, scale = 1.12f)
+        val offset1 = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f, rotationDegrees = -45f)
+        val offset2 = MannequinAnchorOffset(offsetX = 0.5f, offsetY = -0.5f, scale = 1.35f, rotationDegrees = 45f)
+        val offset3 = MannequinAnchorOffset(offsetX = -0.18f, offsetY = 0.24f, scale = 1.12f, rotationDegrees = 14f)
 
         repository.upsertGarment(testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp").copy(mannequinOffset = offset1))
         repository.upsertGarment(testGarment("g2", "Korean Pants", GarmentSlot.BOTTOM, "g2.webp").copy(mannequinOffset = offset2))
         repository.upsertGarment(testGarment("g3", "White Sneakers", GarmentSlot.FOOTWEAR, "").copy(mannequinOffset = offset3))
 
-        val v3ZipOut = ByteArrayOutputStream()
-        val v3Export = backupManager.exportBackup(v3ZipOut, appVersion = "3.0.0", nowEpochMs = 35_000L)
-        assertEquals(3, v3Export.manifest.schemaVersion)
-        val v3ZipBytes = v3ZipOut.toByteArray()
+        val v4ZipOut = ByteArrayOutputStream()
+        val v4Export = backupManager.exportBackup(v4ZipOut, appVersion = "4.0.0", nowEpochMs = 35_000L)
+        assertEquals(FitFolioDatabase.SCHEMA_VERSION, v4Export.manifest.schemaVersion)
+        val v4ZipBytes = v4ZipOut.toByteArray()
 
         // Mutate live offsets & delete one garment before restore
         repository.upsertGarment(testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp").copy(mannequinOffset = MannequinAnchorOffset.IDENTITY))
         repository.deleteGarment("g2")
 
-        val v3Restore = backupManager.restoreBackup(ByteArrayInputStream(v3ZipBytes))
-        assertEquals(3, v3Restore.manifest.schemaVersion)
+        val v4Restore = backupManager.restoreBackup(ByteArrayInputStream(v4ZipBytes))
+        assertEquals(FitFolioDatabase.SCHEMA_VERSION, v4Restore.manifest.schemaVersion)
         assertEquals(offset1, repository.getGarmentById("g1")!!.mannequinOffset)
         assertEquals(offset2, repository.getGarmentById("g2")!!.mannequinOffset)
         assertEquals(offset3, repository.getGarmentById("g3")!!.mannequinOffset)
@@ -704,15 +705,15 @@ class BackupRestoreManagerTest {
     @Test
     fun `badV3MannequinColumnsRejected`() = runBlocking {
         val (_, expectedCutout1) = seedPopulatedState()
-        val liveOffset = MannequinAnchorOffset(offsetX = -0.2f, offsetY = 0.3f, scale = 1.15f)
+        val liveOffset = MannequinAnchorOffset(offsetX = -0.2f, offsetY = 0.3f, scale = 1.15f, rotationDegrees = 10f)
         repository.upsertGarment(
             testGarment("g1", "Black Tee", GarmentSlot.TOP, "g1.webp").copy(mannequinOffset = liveOffset),
         )
 
-        fun buildV3ManifestForDb(dbBytes: ByteArray): ByteArray = Json.encodeToString(
+        fun buildV4ManifestForDb(dbBytes: ByteArray): ByteArray = Json.encodeToString(
             BackupManifest(
-                schemaVersion = 3,
-                appVersion = "3.0.0",
+                schemaVersion = 4,
+                appVersion = "4.0.0",
                 createdAtEpochMs = 40_000L,
                 dbSha256 = sha256Hex(dbBytes),
                 cutoutChecksums = emptyMap(),
@@ -726,11 +727,16 @@ class BackupRestoreManagerTest {
             "UPDATE garments SET mannequin_offset_y = 0.60 WHERE id = 'g1'",
             "UPDATE garments SET mannequin_scale = 0.74 WHERE id = 'g1'",
             "UPDATE garments SET mannequin_scale = 1.36 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_rotation_deg = -45.5 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_rotation_deg = 45.5 WHERE id = 'g1'",
             "UPDATE garments SET mannequin_offset_x = 9e999 WHERE id = 'g1'",
             "UPDATE garments SET mannequin_offset_y = -9e999 WHERE id = 'g1'",
             "UPDATE garments SET mannequin_scale = 9e999 WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_rotation_deg = 9e999 WHERE id = 'g1'",
             "UPDATE garments SET mannequin_offset_x = 'bad_float' WHERE id = 'g1'",
             "UPDATE garments SET mannequin_scale = X'DEADBEEF' WHERE id = 'g1'",
+            "UPDATE garments SET mannequin_rotation_deg = 'bad_rot' WHERE id = 'g1'",
+            "ALTER TABLE garments DROP COLUMN mannequin_rotation_deg",
             "ALTER TABLE garments DROP COLUMN mannequin_scale",
             "ALTER TABLE garments DROP COLUMN mannequin_offset_x",
         )
@@ -738,7 +744,7 @@ class BackupRestoreManagerTest {
         for (sql in badSqlMutations) {
             val poisonedDb = createPoisonedSqliteCopy(storagePaths.databaseFile, sql)
             assertRejects<BackupValidationException>(
-                buildZip(listOf("manifest.json" to buildV3ManifestForDb(poisonedDb), "database/fitfolio.db" to poisonedDb)),
+                buildZip(listOf("manifest.json" to buildV4ManifestForDb(poisonedDb), "database/fitfolio.db" to poisonedDb)),
                 expectedCutout1,
             )
             assertEquals(liveOffset, repository.getGarmentById("g1", 50_000L)!!.mannequinOffset)
@@ -751,7 +757,7 @@ class BackupRestoreManagerTest {
             )
             conn.execSQL("DROP TABLE garments")
             conn.execSQL(
-                "CREATE TABLE `garments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `image_cutout_path` TEXT NOT NULL, `slot` TEXT NOT NULL, `subcategory` TEXT NOT NULL, `primary_color` TEXT NOT NULL, `secondary_color` TEXT, `lightness_tier` TEXT NOT NULL, `is_neutral` INTEGER NOT NULL, `is_denim` INTEGER NOT NULL, `formality` INTEGER NOT NULL, `is_versatile_bridge` INTEGER NOT NULL DEFAULT 0, `fit` TEXT NOT NULL, `pattern` TEXT NOT NULL, `fabric` TEXT NOT NULL, `warmth` TEXT NOT NULL, `rain_sensitive` INTEGER NOT NULL DEFAULT 0, `lanes_bitmask` INTEGER NOT NULL, `stock_count` INTEGER NOT NULL DEFAULT 1, `embedding_fp16` BLOB, `wears_since_wash` INTEGER NOT NULL DEFAULT 0, `wear_limit` INTEGER NOT NULL DEFAULT 1, `cooldown_until_epoch` INTEGER NOT NULL DEFAULT 0, `is_available` INTEGER NOT NULL DEFAULT 1, `total_wears` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `mannequin_offset_x` REAL, `mannequin_offset_y` REAL, `mannequin_scale` REAL, PRIMARY KEY(`id`))",
+                "CREATE TABLE `garments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `image_cutout_path` TEXT NOT NULL, `slot` TEXT NOT NULL, `subcategory` TEXT NOT NULL, `primary_color` TEXT NOT NULL, `secondary_color` TEXT, `lightness_tier` TEXT NOT NULL, `is_neutral` INTEGER NOT NULL, `is_denim` INTEGER NOT NULL, `formality` INTEGER NOT NULL, `is_versatile_bridge` INTEGER NOT NULL DEFAULT 0, `fit` TEXT NOT NULL, `pattern` TEXT NOT NULL, `fabric` TEXT NOT NULL, `warmth` TEXT NOT NULL, `rain_sensitive` INTEGER NOT NULL DEFAULT 0, `lanes_bitmask` INTEGER NOT NULL, `stock_count` INTEGER NOT NULL DEFAULT 1, `embedding_fp16` BLOB, `wears_since_wash` INTEGER NOT NULL DEFAULT 0, `wear_limit` INTEGER NOT NULL DEFAULT 1, `cooldown_until_epoch` INTEGER NOT NULL DEFAULT 0, `is_available` INTEGER NOT NULL DEFAULT 1, `total_wears` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `mannequin_offset_x` REAL, `mannequin_offset_y` REAL, `mannequin_scale` REAL, `mannequin_rotation_deg` REAL, PRIMARY KEY(`id`))",
             )
             conn.execSQL("INSERT INTO garments SELECT * FROM garments_tmp")
             conn.execSQL("DROP TABLE garments_tmp")
@@ -761,7 +767,7 @@ class BackupRestoreManagerTest {
             }
         }
         assertRejects<BackupValidationException>(
-            buildZip(listOf("manifest.json" to buildV3ManifestForDb(nullableNullDb), "database/fitfolio.db" to nullableNullDb)),
+            buildZip(listOf("manifest.json" to buildV4ManifestForDb(nullableNullDb), "database/fitfolio.db" to nullableNullDb)),
             expectedCutout1,
         )
         assertEquals(liveOffset, repository.getGarmentById("g1", 50_000L)!!.mannequinOffset)

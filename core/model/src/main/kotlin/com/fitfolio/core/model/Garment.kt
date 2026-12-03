@@ -1,12 +1,13 @@
 package com.fitfolio.core.model
 
 /**
- * Normalized per-garment anchor nudge and scale override on the 2D mannequin stage.
+ * Normalized per-garment anchor nudge, scale, and rotation override on the 2D mannequin stage.
  */
 data class MannequinAnchorOffset(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
     val scale: Float = 1f,
+    val rotationDegrees: Float = 0f,
 ) {
     init {
         require(offsetX.isFinite() && offsetX in MIN_OFFSET..MAX_OFFSET) {
@@ -18,6 +19,9 @@ data class MannequinAnchorOffset(
         require(scale.isFinite() && scale in MIN_SCALE..MAX_SCALE) {
             "MannequinAnchorOffset scale must be finite and in [$MIN_SCALE, $MAX_SCALE], got $scale"
         }
+        require(rotationDegrees.isFinite() && rotationDegrees in MIN_ROTATION..MAX_ROTATION) {
+            "MannequinAnchorOffset rotationDegrees must be finite and in [$MIN_ROTATION, $MAX_ROTATION], got $rotationDegrees"
+        }
     }
 
     companion object {
@@ -25,21 +29,25 @@ data class MannequinAnchorOffset(
         const val MAX_OFFSET: Float = 0.5f
         const val MIN_SCALE: Float = 0.75f
         const val MAX_SCALE: Float = 1.35f
+        const val MIN_ROTATION: Float = -45f
+        const val MAX_ROTATION: Float = 45f
 
         val IDENTITY: MannequinAnchorOffset = MannequinAnchorOffset()
 
         /**
-         * Clamps [offsetX], [offsetY], and [scale] into valid finite bounds,
+         * Clamps [offsetX], [offsetY], [scale], and [rotationDegrees] into valid finite bounds,
          * falling back to identity defaults for non-finite values.
          */
         fun coerce(
             offsetX: Float = 0f,
             offsetY: Float = 0f,
             scale: Float = 1f,
+            rotationDegrees: Float = 0f,
         ): MannequinAnchorOffset = MannequinAnchorOffset(
             offsetX = sanitizeFloat(offsetX, MIN_OFFSET, MAX_OFFSET, default = 0f),
             offsetY = sanitizeFloat(offsetY, MIN_OFFSET, MAX_OFFSET, default = 0f),
             scale = sanitizeFloat(scale, MIN_SCALE, MAX_SCALE, default = 1f),
+            rotationDegrees = sanitizeFloat(rotationDegrees, MIN_ROTATION, MAX_ROTATION, default = 0f),
         )
 
         private fun sanitizeFloat(value: Float, min: Float, max: Float, default: Float): Float {

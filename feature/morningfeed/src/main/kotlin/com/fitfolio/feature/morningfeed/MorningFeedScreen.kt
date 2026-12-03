@@ -523,9 +523,6 @@ private fun LookbookFeedContent(
             ) { page ->
                 val outfit = outfits[page]
                 val key = MorningFeedViewModel.outfitKey(outfit)
-                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                    .absoluteValue
-                    .coerceIn(0f, 1f)
 
                 StaggeredEntrance(key = key) {
                     OutfitCandidateCard(
@@ -552,6 +549,9 @@ private fun LookbookFeedContent(
                         displayStageMode = displayStageMode,
                         onOpenStudio = onOpenStudio?.let { open -> { open(outfit) } },
                         modifier = Modifier.graphicsLayer {
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .absoluteValue
+                                .coerceIn(0f, 1f)
                             val scale = 1f - (pageOffset * 0.04f)
                             scaleX = scale
                             scaleY = scale

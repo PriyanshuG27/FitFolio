@@ -203,7 +203,8 @@ class Wardrobe1DScreensTest {
                     onDismissStatus = vm::dismissStatusMessage,
                     onOpenMannequinFitModal = vm::openMannequinFitModal,
                     onDismissMannequinFitModal = vm::dismissMannequinFitModal,
-                    onSaveMannequinFit = vm::saveMannequinFit,
+                    onSaveMannequinFit = { x, y, scale -> vm.saveMannequinFit(x, y, scale) },
+                    onSaveMannequinFitWithRotation = vm::saveMannequinFit,
                 )
             }
         }
@@ -218,9 +219,12 @@ class Wardrobe1DScreensTest {
         }
         composeRule.onNodeWithText("MANNEQUIN CALIBRATION").assertIsDisplayed()
         composeRule.onNodeWithTag("mannequin_fit_preview_canvas").assertIsDisplayed()
+        composeRule.onNodeWithText("Cutout Rotation Picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("mannequin_auto_fit_chip").assertIsDisplayed()
         composeRule.onNodeWithText("Horizontal Nudge").assertIsDisplayed()
         composeRule.onNodeWithText("Vertical Nudge").assertIsDisplayed()
         composeRule.onNodeWithText("Scale").assertIsDisplayed()
+        composeRule.onNodeWithText("Rotation").assertIsDisplayed()
         composeRule.onNodeWithText("Reset Fit").assertIsDisplayed()
         composeRule.onNodeWithText("Save Fit").assertIsDisplayed()
 
@@ -230,16 +234,20 @@ class Wardrobe1DScreensTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.15f) }
         composeRule.onNodeWithTag("mannequin_slider_scale")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1.20f) }
+        composeRule.onNodeWithTag("mannequin_slider_rotation")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(12f) }
 
         composeRule.onNodeWithText("+0.25").assertIsDisplayed()
         composeRule.onNodeWithText("-0.15").assertIsDisplayed()
         composeRule.onNodeWithText("1.20x").assertIsDisplayed()
+        composeRule.onNodeWithText("+12°").assertIsDisplayed()
 
         composeRule.onNodeWithText("Reset Fit").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("1.00x").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, composeRule.onAllNodesWithText("0.00").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("0°").assertIsDisplayed()
 
         composeRule.onNodeWithTag("mannequin_slider_x")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0.30f) }
@@ -247,6 +255,8 @@ class Wardrobe1DScreensTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.20f) }
         composeRule.onNodeWithTag("mannequin_slider_scale")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1.15f) }
+        composeRule.onNodeWithTag("mannequin_slider_rotation")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(-8f) }
 
         composeRule.onNodeWithText("Save Fit").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -257,6 +267,7 @@ class Wardrobe1DScreensTest {
         assertEquals(0.30f, saved.offsetX, 1e-4f)
         assertEquals(-0.20f, saved.offsetY, 1e-4f)
         assertEquals(1.15f, saved.scale, 1e-4f)
+        assertEquals(-8f, saved.rotationDegrees, 0.5f)
         assertFalse(vm.uiState.value.showMannequinFitModal)
     }
 

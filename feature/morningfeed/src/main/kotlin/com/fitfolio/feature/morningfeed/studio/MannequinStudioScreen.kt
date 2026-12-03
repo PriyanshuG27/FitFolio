@@ -82,14 +82,14 @@ import kotlin.math.roundToInt
 
 @Composable
 fun MannequinStudioRoute(
+    onBack: () -> Unit,
+    onOpenGarmentDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
     seedTopId: String? = null,
     seedBottomId: String? = null,
     seedFootwearId: String? = null,
     seedLayerId: String? = null,
     lockedSlot: GarmentSlot? = null,
-    onBack: () -> Unit,
-    onOpenGarmentDetail: (String) -> Unit,
-    modifier: Modifier = Modifier,
     viewModel: MannequinStudioViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()

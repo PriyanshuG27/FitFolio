@@ -438,14 +438,20 @@ class BackupRestoreManager(
 
     private fun validateGarmentMannequinOffsets(connection: SQLiteConnection, userVersion: Long) {
         val columns = readTableColumns(connection, "garments")
-        val mannequinColumns = listOf("mannequin_offset_x", "mannequin_offset_y", "mannequin_scale")
-        val presentColumns = mannequinColumns.filter { it in columns }
-        if (userVersion >= 3L && presentColumns.size != mannequinColumns.size) {
-            val missing = mannequinColumns.filterNot { it in columns }
+        val v3Columns = listOf("mannequin_offset_x", "mannequin_offset_y", "mannequin_scale")
+        val v4Columns = v3Columns + "mannequin_rotation_deg"
+        val requiredForVersion = when {
+            userVersion >= 4L -> v4Columns
+            userVersion >= 3L -> v3Columns
+            else -> emptyList()
+        }
+        val missingRequired = requiredForVersion.filterNot { it in columns }
+        if (missingRequired.isNotEmpty()) {
             throw BackupValidationException(
-                "Backup v$userVersion garments missing mannequin columns: ${missing.joinToString()}",
+                "Backup v$userVersion garments missing mannequin columns: ${missingRequired.joinToString()}",
             )
         }
+        val presentColumns = v4Columns.filter { it in columns }
         if (presentColumns.isEmpty()) return
 
         connection.prepare("SELECT ${presentColumns.joinToString(", ")} FROM garments").use { stmt ->
@@ -466,10 +472,13 @@ class BackupRestoreManager(
                             "Non-finite garments.$columnName in backup database: $value",
                         )
                     }
-                    val (minBound, maxBound) = if (columnName == "mannequin_scale") {
-                        MannequinAnchorOffset.MIN_SCALE.toDouble() to MannequinAnchorOffset.MAX_SCALE.toDouble()
-                    } else {
-                        MannequinAnchorOffset.MIN_OFFSET.toDouble() to MannequinAnchorOffset.MAX_OFFSET.toDouble()
+                    val (minBound, maxBound) = when (columnName) {
+                        "mannequin_scale" ->
+                            MannequinAnchorOffset.MIN_SCALE.toDouble() to MannequinAnchorOffset.MAX_SCALE.toDouble()
+                        "mannequin_rotation_deg" ->
+                            MannequinAnchorOffset.MIN_ROTATION.toDouble() to MannequinAnchorOffset.MAX_ROTATION.toDouble()
+                        else ->
+                            MannequinAnchorOffset.MIN_OFFSET.toDouble() to MannequinAnchorOffset.MAX_OFFSET.toDouble()
                     }
                     if (value !in minBound..maxBound) {
                         throw BackupValidationException(

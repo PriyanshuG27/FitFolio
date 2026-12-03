@@ -244,7 +244,7 @@ fun OutfitCandidateCard(
                         DisplayStageMode.MANNEQUIN -> MannequinStage(
                             outfit = outfit,
                             onGarmentClick = onGarmentClick,
-                            modifier = Modifier.height(270.dp),
+                            modifier = Modifier.height(216.dp),
                         )
                     }
 

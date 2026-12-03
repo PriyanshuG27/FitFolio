@@ -178,23 +178,25 @@ class Wardrobe1DViewModelsTest {
         assertFalse(vm.uiState.value.showMannequinFitModal)
 
         vm.openMannequinFitModal()
-        vm.updateMannequinOffset(offsetX = 1.4f, offsetY = -2.5f, scale = 0.2f)
+        vm.updateMannequinOffset(offsetX = 1.4f, offsetY = -2.5f, scale = 0.2f, rotationDegrees = -90f)
         assertEquals(
             MannequinAnchorOffset(
                 offsetX = MannequinAnchorOffset.MAX_OFFSET,
                 offsetY = MannequinAnchorOffset.MIN_OFFSET,
                 scale = MannequinAnchorOffset.MIN_SCALE,
+                rotationDegrees = MannequinAnchorOffset.MIN_ROTATION,
             ),
             vm.uiState.value.garment!!.mannequinOffset,
         )
         assertTrue(repo.upsertedGarments.isEmpty())
 
-        vm.updateMannequinOffset(offsetX = Float.NaN, offsetY = Float.POSITIVE_INFINITY, scale = 9.0f)
+        vm.updateMannequinOffset(offsetX = Float.NaN, offsetY = Float.POSITIVE_INFINITY, scale = 9.0f, rotationDegrees = 120f)
         assertEquals(
             MannequinAnchorOffset(
                 offsetX = 0f,
                 offsetY = 0f,
                 scale = MannequinAnchorOffset.MAX_SCALE,
+                rotationDegrees = MannequinAnchorOffset.MAX_ROTATION,
             ),
             vm.uiState.value.garment!!.mannequinOffset,
         )
@@ -202,7 +204,7 @@ class Wardrobe1DViewModelsTest {
         vm.resetMannequinOffset()
         assertEquals(MannequinAnchorOffset.IDENTITY, vm.uiState.value.garment!!.mannequinOffset)
 
-        vm.saveMannequinFit(offsetX = 0.85f, offsetY = -0.22f, scale = 1.75f)
+        vm.saveMannequinFit(offsetX = 0.85f, offsetY = -0.22f, scale = 1.75f, rotationDegrees = -14f)
         advanceUntilIdle()
 
         assertEquals(1, repo.upsertedGarments.size)
@@ -210,6 +212,7 @@ class Wardrobe1DViewModelsTest {
             offsetX = MannequinAnchorOffset.MAX_OFFSET,
             offsetY = -0.22f,
             scale = MannequinAnchorOffset.MAX_SCALE,
+            rotationDegrees = -14f,
         )
         val persisted = repo.getGarmentById("t_blk", 1_000_000L)!!
         assertEquals(expectedPersisted, persisted.mannequinOffset)

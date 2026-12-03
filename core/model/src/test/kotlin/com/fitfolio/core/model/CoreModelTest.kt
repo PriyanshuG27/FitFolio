@@ -368,10 +368,12 @@ class CoreModelTest {
         assertEquals(1f, identity.scale)
         assertEquals(MannequinAnchorOffset.IDENTITY, identity)
 
-        val minBoundary = MannequinAnchorOffset(offsetX = -0.5f, offsetY = -0.5f, scale = 0.75f)
-        val maxBoundary = MannequinAnchorOffset(offsetX = 0.5f, offsetY = 0.5f, scale = 1.35f)
+        val minBoundary = MannequinAnchorOffset(offsetX = -0.5f, offsetY = -0.5f, scale = 0.75f, rotationDegrees = -45f)
+        val maxBoundary = MannequinAnchorOffset(offsetX = 0.5f, offsetY = 0.5f, scale = 1.35f, rotationDegrees = 45f)
         assertEquals(-0.5f, minBoundary.offsetX)
         assertEquals(1.35f, maxBoundary.scale)
+        assertEquals(-45f, minBoundary.rotationDegrees)
+        assertEquals(45f, maxBoundary.rotationDegrees)
 
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetX = -0.501f) }
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetX = 0.501f) }
@@ -379,17 +381,20 @@ class CoreModelTest {
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetY = 0.501f) }
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(scale = 0.749f) }
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(scale = 1.351f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(rotationDegrees = -45.1f) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(rotationDegrees = 45.1f) }
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetX = Float.NaN) }
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(offsetY = Float.POSITIVE_INFINITY) }
         assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(scale = Float.NEGATIVE_INFINITY) }
+        assertThrows(IllegalArgumentException::class.java) { MannequinAnchorOffset(rotationDegrees = Float.NaN) }
 
         assertEquals(
-            MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f),
-            MannequinAnchorOffset.coerce(offsetX = -2.0f, offsetY = 1.25f, scale = 0.2f),
+            MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f, rotationDegrees = -45f),
+            MannequinAnchorOffset.coerce(offsetX = -2.0f, offsetY = 1.25f, scale = 0.2f, rotationDegrees = -90f),
         )
         assertEquals(
-            MannequinAnchorOffset(offsetX = 0.2f, offsetY = -0.3f, scale = 1.35f),
-            MannequinAnchorOffset.coerce(offsetX = 0.2f, offsetY = -0.3f, scale = 2.5f),
+            MannequinAnchorOffset(offsetX = 0.2f, offsetY = -0.3f, scale = 1.35f, rotationDegrees = 45f),
+            MannequinAnchorOffset.coerce(offsetX = 0.2f, offsetY = -0.3f, scale = 2.5f, rotationDegrees = 120f),
         )
         assertEquals(
             MannequinAnchorOffset.IDENTITY,
@@ -397,11 +402,12 @@ class CoreModelTest {
                 offsetX = Float.NaN,
                 offsetY = Float.POSITIVE_INFINITY,
                 scale = Float.NEGATIVE_INFINITY,
+                rotationDegrees = Float.NaN,
             ),
         )
         assertEquals(
             MannequinAnchorOffset.IDENTITY,
-            MannequinAnchorOffset.coerce(offsetX = -0.0f, offsetY = -0.0f, scale = 1.0f),
+            MannequinAnchorOffset.coerce(offsetX = -0.0f, offsetY = -0.0f, scale = 1.0f, rotationDegrees = -0.0f),
         )
 
         val garment = Garment(

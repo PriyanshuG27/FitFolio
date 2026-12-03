@@ -155,13 +155,14 @@ class Float16CodecAndValidatorTest {
         assertFalse(atExpiredCooldown.inLaundry)
         assertEquals(MannequinAnchorOffset.IDENTITY, atExpiredCooldown.mannequinOffset)
 
-        val customOffset = MannequinAnchorOffset(offsetX = -0.25f, offsetY = 0.4f, scale = 1.25f)
+        val customOffset = MannequinAnchorOffset(offsetX = -0.25f, offsetY = 0.4f, scale = 1.25f, rotationDegrees = -12f)
         val nudgedEntity = garment.copy(mannequinOffset = customOffset).toEntity()
         assertEquals(customOffset, nudgedEntity.toDomain().mannequinOffset)
         assertEquals(nudgedEntity, nudgedEntity.copy())
         assertEquals(nudgedEntity.hashCode(), nudgedEntity.copy().hashCode())
         assertNotEquals(entity, nudgedEntity)
         assertNotEquals(nudgedEntity, nudgedEntity.copy(mannequinScale = 1.0f))
+        assertNotEquals(nudgedEntity, nudgedEntity.copy(mannequinRotationDeg = 0f))
 
         assertThrows(IllegalArgumentException::class.java) {
             nudgedEntity.copy(mannequinOffsetX = -0.51f)
@@ -171,6 +172,12 @@ class Float16CodecAndValidatorTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             nudgedEntity.copy(mannequinScale = 1.36f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            nudgedEntity.copy(mannequinRotationDeg = 45.1f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            nudgedEntity.copy(mannequinRotationDeg = Float.NaN)
         }
         assertThrows(IllegalArgumentException::class.java) {
             GarmentEntity(

@@ -68,6 +68,7 @@ class Phase3ColorProfileAndTripPackTest {
                     .addMigrations(
                         FitFolioDatabase.MIGRATION_1_2,
                         FitFolioDatabase.MIGRATION_2_3,
+                        FitFolioDatabase.MIGRATION_3_4,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)

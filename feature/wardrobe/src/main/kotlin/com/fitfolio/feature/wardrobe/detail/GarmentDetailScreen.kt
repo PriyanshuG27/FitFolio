@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,12 +64,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -92,14 +90,19 @@ import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
+import com.fitfolio.core.ui.components.MannequinGarmentLayer
+import com.fitfolio.core.ui.components.MannequinSilhouetteCanvas
 import com.fitfolio.core.ui.components.StockCountStepper
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.components.mannequinSlotAnchorFor
+import com.fitfolio.core.ui.components.rememberCutoutRotationVariants
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private enum class DetailPaletteTarget {
     PRIMARY,
@@ -145,7 +148,8 @@ fun GarmentDetailRoute(
         onDismissStatus = viewModel::dismissStatusMessage,
         onOpenMannequinFitModal = viewModel::openMannequinFitModal,
         onDismissMannequinFitModal = viewModel::dismissMannequinFitModal,
-        onSaveMannequinFit = viewModel::saveMannequinFit,
+        onSaveMannequinFit = { x, y, scale -> viewModel.saveMannequinFit(x, y, scale) },
+        onSaveMannequinFitWithRotation = viewModel::saveMannequinFit,
     )
 }
 
@@ -176,6 +180,7 @@ fun GarmentDetailScreen(
     onOpenMannequinFitModal: () -> Unit = {},
     onDismissMannequinFitModal: () -> Unit = {},
     onSaveMannequinFit: (offsetX: Float, offsetY: Float, scale: Float) -> Unit = { _, _, _ -> },
+    onSaveMannequinFitWithRotation: ((offsetX: Float, offsetY: Float, scale: Float, rotationDegrees: Float) -> Unit)? = null,
 ) {
     var paletteTarget by remember { mutableStateOf<DetailPaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
@@ -628,43 +633,12 @@ fun GarmentDetailScreen(
             garment = garment,
             isSaving = uiState.isSaving,
             onDismiss = onDismissMannequinFitModal,
-            onSaveFit = onSaveMannequinFit,
+            onSaveFit = { x, y, scale, rotationDeg ->
+                onSaveMannequinFitWithRotation?.invoke(x, y, scale, rotationDeg)
+                    ?: onSaveMannequinFit(x, y, scale)
+            },
         )
     }
-}
-
-private data class SlotMannequinBand(
-    val yTop: Float,
-    val yBottom: Float,
-    val widthFraction: Float,
-    val contentAlignment: Alignment,
-)
-
-private fun slotBandFor(garment: Garment): SlotMannequinBand = when (garment.slot) {
-    GarmentSlot.TOP -> SlotMannequinBand(
-        yTop = 0.17f,
-        yBottom = 0.50f,
-        widthFraction = if (garment.fit == GarmentFit.RELAXED_OVERSIZED) 0.56f else 0.50f,
-        contentAlignment = Alignment.TopCenter,
-    )
-    GarmentSlot.BOTTOM -> SlotMannequinBand(
-        yTop = 0.42f,
-        yBottom = 0.87f,
-        widthFraction = 0.44f,
-        contentAlignment = Alignment.TopCenter,
-    )
-    GarmentSlot.FOOTWEAR -> SlotMannequinBand(
-        yTop = 0.83f,
-        yBottom = 0.96f,
-        widthFraction = 0.34f,
-        contentAlignment = Alignment.BottomCenter,
-    )
-    GarmentSlot.LAYER -> SlotMannequinBand(
-        yTop = 0.16f,
-        yBottom = 0.54f,
-        widthFraction = 0.58f,
-        contentAlignment = Alignment.TopCenter,
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -673,14 +647,22 @@ private fun AdjustMannequinFitModal(
     garment: Garment,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onSaveFit: (offsetX: Float, offsetY: Float, scale: Float) -> Unit,
+    onSaveFit: (offsetX: Float, offsetY: Float, scale: Float, rotationDegrees: Float) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semantic = FitFolioThemeTokens.semantic
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val silhouetteColor = if (isDark) Color(0xFF2E2822) else Color(0xFFE6DDD0)
-    val guideColor = if (isDark) Color(0xFF4B4239) else Color(0xFFCBBFAD)
-    val band = remember(garment.slot, garment.fit) { slotBandFor(garment) }
+    val anchor = remember(garment.slot, garment.fit) { mannequinSlotAnchorFor(garment.slot, garment.fit) }
+    val slotAspect = remember(anchor) {
+        (anchor.widthFraction * (2f / 3f)) / (anchor.yBottom - anchor.yTop).coerceAtLeast(0.05f)
+    }
+    val rotationVariants = rememberCutoutRotationVariants(
+        imageCutoutPath = garment.imageCutoutPath,
+        slot = garment.slot,
+        slotBoxAspect = slotAspect,
+    )
+    val autoRecommendedDeg = remember(rotationVariants) {
+        rotationVariants.firstOrNull { it.isRecommended }?.rotationDegrees ?: 0f
+    }
 
     var draftOffsetX by remember(garment.id, garment.mannequinOffset) {
         mutableFloatStateOf(garment.mannequinOffset.offsetX)
@@ -690,6 +672,28 @@ private fun AdjustMannequinFitModal(
     }
     var draftScale by remember(garment.id, garment.mannequinOffset) {
         mutableFloatStateOf(garment.mannequinOffset.scale)
+    }
+    var draftRotationDegrees by remember(garment.id, garment.mannequinOffset) {
+        mutableFloatStateOf(garment.mannequinOffset.rotationDegrees)
+    }
+    var syncedInitialAutoRotation by remember(garment.id, garment.mannequinOffset) {
+        mutableStateOf(garment.mannequinOffset != MannequinAnchorOffset.IDENTITY)
+    }
+
+    LaunchedEffect(rotationVariants, garment.id) {
+        if (!syncedInitialAutoRotation && rotationVariants.isNotEmpty()) {
+            draftRotationDegrees = autoRecommendedDeg
+            syncedInitialAutoRotation = true
+        }
+    }
+
+    val draftAnchor = remember(draftOffsetX, draftOffsetY, draftScale, draftRotationDegrees) {
+        MannequinAnchorOffset.coerce(
+            offsetX = draftOffsetX,
+            offsetY = draftOffsetY,
+            scale = draftScale,
+            rotationDegrees = draftRotationDegrees,
+        )
     }
 
     ModalBottomSheet(
@@ -702,8 +706,8 @@ private fun AdjustMannequinFitModal(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -716,7 +720,7 @@ private fun AdjustMannequinFitModal(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Text(
-                    text = "Pinch or drag on the silhouette, or fine-tune nudge & scale below.",
+                    text = "Pinch, twist, or drag on the silhouette — or pick an auto-matched cutout rotation below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -727,7 +731,7 @@ private fun AdjustMannequinFitModal(
                 color = semantic.cutoutStage,
                 border = BorderStroke(1.dp, semantic.cutoutBorder),
                 modifier = Modifier
-                    .width(168.dp)
+                    .width(148.dp)
                     .aspectRatio(2f / 3f)
                     .align(Alignment.CenterHorizontally),
             ) {
@@ -736,67 +740,127 @@ private fun AdjustMannequinFitModal(
                         .fillMaxSize()
                         .clipToBounds()
                         .pointerInput(garment.id) {
-                            detectTransformGestures { _, pan, zoom, _ ->
+                            detectTransformGestures { _, pan, zoom, rotationChange ->
+                                syncedInitialAutoRotation = true
                                 val stageW = size.width.toFloat().coerceAtLeast(1f)
                                 val stageH = size.height.toFloat().coerceAtLeast(1f)
                                 val coerced = MannequinAnchorOffset.coerce(
                                     offsetX = draftOffsetX + (pan.x / stageW),
                                     offsetY = draftOffsetY + (pan.y / stageH),
                                     scale = draftScale * zoom,
+                                    rotationDegrees = draftRotationDegrees + rotationChange,
                                 )
                                 draftOffsetX = coerced.offsetX
                                 draftOffsetY = coerced.offsetY
                                 draftScale = coerced.scale
+                                draftRotationDegrees = coerced.rotationDegrees
                             }
                         },
                 ) {
                     val density = LocalDensity.current
-                    val stageWidthPx = with(density) { maxWidth.toPx() }
-                    val stageHeightPx = with(density) { maxHeight.toPx() }
+                    val stageW = maxWidth
+                    val stageH = maxHeight
+                    val stageWidthPx = with(density) { stageW.toPx() }
+                    val stageHeightPx = with(density) { stageH.toPx() }
 
-                    Canvas(
+                    MannequinSilhouetteCanvas(
+                        showProportionGuides = true,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("mannequin_fit_preview_canvas"),
-                    ) {
-                        drawMannequinFitPreview(
-                            silhouetteColor = silhouetteColor,
-                            guideColor = guideColor,
-                            activeBandTop = band.yTop,
-                            activeBandBottom = band.yBottom,
-                            activeBandWidthFraction = band.widthFraction,
-                            activeBandFill = semantic.bronzeAccent.copy(alpha = 0.12f),
-                            activeBandStroke = semantic.bronzeAccent.copy(alpha = 0.42f),
+                    )
+
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val bandW = size.width * anchor.widthFraction
+                        val bandLeft = (size.width - bandW) * 0.5f
+                        val bandTop = size.height * anchor.yTop
+                        val bandHeight = size.height * (anchor.yBottom - anchor.yTop)
+                        val guideEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        drawRoundRect(
+                            color = semantic.bronzeAccent.copy(alpha = 0.10f),
+                            topLeft = Offset(bandLeft, bandTop),
+                            size = Size(bandW, bandHeight),
+                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            color = semantic.bronzeAccent.copy(alpha = 0.42f),
+                            topLeft = Offset(bandLeft, bandTop),
+                            size = Size(bandW, bandHeight),
+                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                            style = Stroke(width = 1.dp.toPx(), pathEffect = guideEffect),
                         )
                     }
 
-                    val bandWidth = maxWidth * band.widthFraction
-                    val bandHeight = maxHeight * (band.yBottom - band.yTop)
-                    val bandTopOffset = maxHeight * band.yTop
+                    MannequinGarmentLayer(
+                        garment = garment,
+                        stageW = stageW,
+                        stageH = stageH,
+                        stageWPx = stageWidthPx,
+                        stageHPx = stageHeightPx,
+                        openLayerOverlay = false,
+                        manualOverrideOffset = draftAnchor,
+                        preferAutoBestWhenIdentity = false,
+                        layerTestTag = "mannequin_fit_garment_layer",
+                        onClick = null,
+                    )
+                }
+            }
 
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = bandTopOffset)
-                            .width(bandWidth)
-                            .height(bandHeight)
-                            .graphicsLayer {
-                                translationX = draftOffsetX * stageWidthPx
-                                translationY = draftOffsetY * stageHeightPx
-                                scaleX = draftScale
-                                scaleY = draftScale
+            if (rotationVariants.isNotEmpty()) {
+                AtelierStudioCard(
+                    containerColor = semantic.studioCard,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Cutout Rotation Picker",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            AtelierPillChip(
+                                label = "Auto Fit (${formatRotationLabel(autoRecommendedDeg)})",
+                                selected = abs(draftRotationDegrees - autoRecommendedDeg) < 0.25f &&
+                                    abs(draftOffsetX) < 0.005f &&
+                                    abs(draftOffsetY) < 0.005f &&
+                                    abs(draftScale - 1f) < 0.005f,
+                                onClick = {
+                                    syncedInitialAutoRotation = true
+                                    draftOffsetX = 0f
+                                    draftOffsetY = 0f
+                                    draftScale = 1f
+                                    draftRotationDegrees = autoRecommendedDeg
+                                },
+                                modifier = Modifier.testTag("mannequin_auto_fit_chip"),
+                            )
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(
+                                items = rotationVariants,
+                                key = { it.rotationDegrees },
+                            ) { variant ->
+                                val isSelected = abs(draftRotationDegrees - variant.rotationDegrees) < 0.6f
+                                val chipLabel = if (variant.isRecommended) {
+                                    "${formatRotationLabel(variant.rotationDegrees)} Auto"
+                                } else {
+                                    formatRotationLabel(variant.rotationDegrees)
+                                }
+                                AtelierPillChip(
+                                    label = chipLabel,
+                                    selected = isSelected,
+                                    onClick = {
+                                        syncedInitialAutoRotation = true
+                                        draftRotationDegrees = variant.rotationDegrees
+                                    },
+                                )
                             }
-                            .testTag("mannequin_fit_garment_layer"),
-                        contentAlignment = band.contentAlignment,
-                    ) {
-                        CutoutImage(
-                            imageCutoutPath = garment.imageCutoutPath,
-                            contentDescription = garment.name,
-                            slotFallback = garment.slot,
-                            cornerRadius = 8.dp,
-                            showFrame = false,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        }
                     }
                 }
             }
@@ -817,6 +881,7 @@ private fun AdjustMannequinFitModal(
                                 offsetX = next,
                                 offsetY = draftOffsetY,
                                 scale = draftScale,
+                                rotationDegrees = draftRotationDegrees,
                             ).offsetX
                         },
                     )
@@ -831,6 +896,7 @@ private fun AdjustMannequinFitModal(
                                 offsetX = draftOffsetX,
                                 offsetY = next,
                                 scale = draftScale,
+                                rotationDegrees = draftRotationDegrees,
                             ).offsetY
                         },
                     )
@@ -845,7 +911,24 @@ private fun AdjustMannequinFitModal(
                                 offsetX = draftOffsetX,
                                 offsetY = draftOffsetY,
                                 scale = next,
+                                rotationDegrees = draftRotationDegrees,
                             ).scale
+                        },
+                    )
+                    MannequinFitSliderRow(
+                        label = "Rotation",
+                        valueLabel = formatRotationLabel(draftRotationDegrees),
+                        value = draftRotationDegrees,
+                        valueRange = MannequinAnchorOffset.MIN_ROTATION..MannequinAnchorOffset.MAX_ROTATION,
+                        sliderTestTag = "mannequin_slider_rotation",
+                        onValueChange = { next ->
+                            syncedInitialAutoRotation = true
+                            draftRotationDegrees = MannequinAnchorOffset.coerce(
+                                offsetX = draftOffsetX,
+                                offsetY = draftOffsetY,
+                                scale = draftScale,
+                                rotationDegrees = next,
+                            ).rotationDegrees
                         },
                     )
                 }
@@ -857,9 +940,11 @@ private fun AdjustMannequinFitModal(
             ) {
                 OutlinedButton(
                     onClick = {
+                        syncedInitialAutoRotation = true
                         draftOffsetX = MannequinAnchorOffset.IDENTITY.offsetX
                         draftOffsetY = MannequinAnchorOffset.IDENTITY.offsetY
                         draftScale = MannequinAnchorOffset.IDENTITY.scale
+                        draftRotationDegrees = MannequinAnchorOffset.IDENTITY.rotationDegrees
                     },
                     enabled = !isSaving,
                     shape = CircleShape,
@@ -878,7 +963,9 @@ private fun AdjustMannequinFitModal(
                     Text("Reset Fit", maxLines = 1)
                 }
                 Button(
-                    onClick = { onSaveFit(draftOffsetX, draftOffsetY, draftScale) },
+                    onClick = {
+                        onSaveFit(draftOffsetX, draftOffsetY, draftScale, draftRotationDegrees)
+                    },
                     enabled = !isSaving,
                     shape = CircleShape,
                     modifier = Modifier
@@ -936,118 +1023,6 @@ private fun MannequinFitSliderRow(
     }
 }
 
-private fun DrawScope.drawMannequinFitPreview(
-    silhouetteColor: Color,
-    guideColor: Color,
-    activeBandTop: Float,
-    activeBandBottom: Float,
-    activeBandWidthFraction: Float,
-    activeBandFill: Color,
-    activeBandStroke: Color,
-) {
-    val w = size.width
-    val h = size.height
-    val cx = w * 0.5f
-
-    // Head (0.03H .. 0.115H)
-    drawOval(
-        color = silhouetteColor,
-        topLeft = Offset(cx - w * 0.065f, h * 0.03f),
-        size = Size(w * 0.13f, h * 0.085f),
-    )
-
-    // Neck (0.112H .. 0.172H)
-    drawRoundRect(
-        color = silhouetteColor,
-        topLeft = Offset(cx - w * 0.038f, h * 0.112f),
-        size = Size(w * 0.076f, h * 0.06f),
-        cornerRadius = CornerRadius(w * 0.02f, w * 0.02f),
-    )
-
-    // Torso + hips + legs within 0.48W and 0.17H..0.96H
-    val bodyPath = Path().apply {
-        moveTo(cx - w * 0.055f, h * 0.168f)
-        quadraticTo(cx - w * 0.16f, h * 0.17f, cx - w * 0.24f, h * 0.205f)
-        cubicTo(
-            cx - w * 0.22f,
-            h * 0.30f,
-            cx - w * 0.15f,
-            h * 0.38f,
-            cx - w * 0.13f,
-            h * 0.43f,
-        )
-        cubicTo(
-            cx - w * 0.16f,
-            h * 0.47f,
-            cx - w * 0.185f,
-            h * 0.50f,
-            cx - w * 0.17f,
-            h * 0.56f,
-        )
-        lineTo(cx - w * 0.115f, h * 0.88f)
-        lineTo(cx - w * 0.135f, h * 0.96f)
-        lineTo(cx - w * 0.045f, h * 0.96f)
-        lineTo(cx - w * 0.038f, h * 0.88f)
-        lineTo(cx - w * 0.02f, h * 0.56f)
-        lineTo(cx + w * 0.02f, h * 0.56f)
-        lineTo(cx + w * 0.038f, h * 0.88f)
-        lineTo(cx + w * 0.045f, h * 0.96f)
-        lineTo(cx + w * 0.135f, h * 0.96f)
-        lineTo(cx + w * 0.115f, h * 0.88f)
-        lineTo(cx + w * 0.17f, h * 0.56f)
-        cubicTo(
-            cx + w * 0.185f,
-            h * 0.50f,
-            cx + w * 0.16f,
-            h * 0.47f,
-            cx + w * 0.13f,
-            h * 0.43f,
-        )
-        cubicTo(
-            cx + w * 0.15f,
-            h * 0.38f,
-            cx + w * 0.22f,
-            h * 0.30f,
-            cx + w * 0.24f,
-            h * 0.205f,
-        )
-        quadraticTo(cx + w * 0.16f, h * 0.17f, cx + w * 0.055f, h * 0.168f)
-        close()
-    }
-    drawPath(path = bodyPath, color = silhouetteColor)
-
-    // Subtle anatomical proportion guides: shoulder (0.18H), waist (0.43H), hip (0.50H), ankle (0.88H)
-    val guideEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-    listOf(0.18f, 0.43f, 0.50f, 0.88f).forEach { yFraction ->
-        drawLine(
-            color = guideColor,
-            start = Offset(w * 0.12f, h * yFraction),
-            end = Offset(w * 0.88f, h * yFraction),
-            strokeWidth = 1.dp.toPx(),
-            pathEffect = guideEffect,
-        )
-    }
-
-    // Active slot band highlight box
-    val bandW = w * activeBandWidthFraction
-    val bandLeft = cx - bandW * 0.5f
-    val bandTop = h * activeBandTop
-    val bandHeight = h * (activeBandBottom - activeBandTop)
-    drawRoundRect(
-        color = activeBandFill,
-        topLeft = Offset(bandLeft, bandTop),
-        size = Size(bandW, bandHeight),
-        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-    )
-    drawRoundRect(
-        color = activeBandStroke,
-        topLeft = Offset(bandLeft, bandTop),
-        size = Size(bandW, bandHeight),
-        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-        style = Stroke(width = 1.dp.toPx(), pathEffect = guideEffect),
-    )
-}
-
 private fun formatSignedOffset(value: Float): String {
     val clean = if (abs(value) < 0.005f) 0f else value
     return if (clean == 0f) "0.00" else String.format(Locale.US, "%+.2f", clean)
@@ -1055,3 +1030,8 @@ private fun formatSignedOffset(value: Float): String {
 
 private fun formatScaleLabel(value: Float): String =
     String.format(Locale.US, "%.2fx", value)
+
+private fun formatRotationLabel(value: Float): String {
+    val rounded = value.roundToInt()
+    return if (rounded == 0) "0°" else String.format(Locale.US, "%+d°", rounded)
+}

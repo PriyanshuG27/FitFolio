@@ -56,6 +56,7 @@ fun GarmentRow.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garment 
             offsetX = mannequinOffsetX,
             offsetY = mannequinOffsetY,
             scale = mannequinScale,
+            rotationDegrees = mannequinRotationDeg,
         ),
     )
 }
@@ -91,6 +92,7 @@ fun GarmentEntity.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garme
             offsetX = mannequinOffsetX,
             offsetY = mannequinOffsetY,
             scale = mannequinScale,
+            rotationDegrees = mannequinRotationDeg,
         ),
     )
 }
@@ -127,6 +129,7 @@ fun Garment.toEntity(embeddingFp16: ByteArray? = null): GarmentEntity {
         mannequinOffsetX = mannequinOffset.offsetX,
         mannequinOffsetY = mannequinOffset.offsetY,
         mannequinScale = mannequinOffset.scale,
+        mannequinRotationDeg = mannequinOffset.rotationDegrees,
     )
 }
 

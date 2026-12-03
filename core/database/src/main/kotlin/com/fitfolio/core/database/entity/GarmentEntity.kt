@@ -82,6 +82,8 @@ data class GarmentEntity(
     val mannequinOffsetY: Float = 0f,
     @ColumnInfo(name = "mannequin_scale", defaultValue = "1.0")
     val mannequinScale: Float = 1f,
+    @ColumnInfo(name = "mannequin_rotation_deg", defaultValue = "0.0")
+    val mannequinRotationDeg: Float = 0f,
 ) {
     init {
         require(id.isNotBlank()) { "Garment id must not be blank" }
@@ -107,6 +109,12 @@ data class GarmentEntity(
                 mannequinScale in MannequinAnchorOffset.MIN_SCALE..MannequinAnchorOffset.MAX_SCALE,
         ) {
             "mannequinScale must be finite and in [${MannequinAnchorOffset.MIN_SCALE}, ${MannequinAnchorOffset.MAX_SCALE}], got $mannequinScale"
+        }
+        require(
+            mannequinRotationDeg.isFinite() &&
+                mannequinRotationDeg in MannequinAnchorOffset.MIN_ROTATION..MannequinAnchorOffset.MAX_ROTATION,
+        ) {
+            "mannequinRotationDeg must be finite and in [${MannequinAnchorOffset.MIN_ROTATION}, ${MannequinAnchorOffset.MAX_ROTATION}], got $mannequinRotationDeg"
         }
     }
 
@@ -141,7 +149,8 @@ data class GarmentEntity(
             createdAtEpochMs == other.createdAtEpochMs &&
             mannequinOffsetX.compareTo(other.mannequinOffsetX) == 0 &&
             mannequinOffsetY.compareTo(other.mannequinOffsetY) == 0 &&
-            mannequinScale.compareTo(other.mannequinScale) == 0
+            mannequinScale.compareTo(other.mannequinScale) == 0 &&
+            mannequinRotationDeg.compareTo(other.mannequinRotationDeg) == 0
     }
 
     override fun hashCode(): Int {
@@ -174,6 +183,7 @@ data class GarmentEntity(
         result = 31 * result + mannequinOffsetX.hashCode()
         result = 31 * result + mannequinOffsetY.hashCode()
         result = 31 * result + mannequinScale.hashCode()
+        result = 31 * result + mannequinRotationDeg.hashCode()
         return result
     }
 }
@@ -216,6 +226,7 @@ data class GarmentRow(
     @ColumnInfo(name = "mannequin_offset_x") val mannequinOffsetX: Float = 0f,
     @ColumnInfo(name = "mannequin_offset_y") val mannequinOffsetY: Float = 0f,
     @ColumnInfo(name = "mannequin_scale") val mannequinScale: Float = 1f,
+    @ColumnInfo(name = "mannequin_rotation_deg") val mannequinRotationDeg: Float = 0f,
 )
 
 /**

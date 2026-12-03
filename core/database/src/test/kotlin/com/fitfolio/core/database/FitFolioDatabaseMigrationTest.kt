@@ -58,6 +58,7 @@ class FitFolioDatabaseMigrationTest {
                     .addMigrations(
                         FitFolioDatabase.MIGRATION_1_2,
                         FitFolioDatabase.MIGRATION_2_3,
+                        FitFolioDatabase.MIGRATION_3_4,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -171,14 +172,14 @@ class FitFolioDatabaseMigrationTest {
         assertNotNull(tripPack)
         assertEquals(listOf("t1", "b1", "s1"), tripPack!!.garmentIds)
 
-        // PRAGMA user_version must now be 3 and user_taste_model starts empty.
+        // PRAGMA user_version must now be 4 and user_taste_model starts empty.
         val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
             conn.usePrepared("PRAGMA user_version") { stmt ->
                 stmt.step()
                 stmt.getLong(0)
             }
         }
-        assertEquals(3L, migratedVersion)
+        assertEquals(4L, migratedVersion)
         assertNull(repository.getUserTasteModel())
         assertNull(repository.observeUserTasteModel().first())
 
@@ -215,15 +216,20 @@ class FitFolioDatabaseMigrationTest {
         assertEquals(OutfitRatingLevel.LOVE.reward, updatedLogs.first().ratingValue!!, 1e-6)
         assertNull(updatedLogs.last().ratingValue)
 
-        val customOffset = MannequinAnchorOffset(offsetX = -0.25f, offsetY = 0.35f, scale = 1.25f)
+        val customOffset = MannequinAnchorOffset(
+            offsetX = -0.25f,
+            offsetY = 0.35f,
+            scale = 1.25f,
+            rotationDegrees = -14f,
+        )
         val top = repository.getGarmentById("t1", nowEpochMs = 2_000L)!!
         repository.upsertGarment(top.copy(mannequinOffset = customOffset))
         assertEquals(customOffset, repository.getGarmentById("t1", nowEpochMs = 2_000L)!!.mannequinOffset)
     }
 
     /**
-     * Verifies Migration(2, 3) preserves all v2 rows across all 7 tables, defaults
-     * garments mannequin offsets to identity (0f, 0f, 1f), and supports reading/writing
+     * Verifies Migration(2, 4) preserves all v2 rows across all 7 tables, defaults
+     * garments mannequin offsets to identity (0f, 0f, 1f, 0f), and supports reading/writing
      * custom MannequinAnchorOffset values.
      */
     @Test
@@ -250,6 +256,7 @@ class FitFolioDatabaseMigrationTest {
             assertEquals(0f, garment.mannequinOffset.offsetX)
             assertEquals(0f, garment.mannequinOffset.offsetY)
             assertEquals(1f, garment.mannequinOffset.scale)
+            assertEquals(0f, garment.mannequinOffset.rotationDegrees)
         }
         assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
         assertEquals(seededTaste, repository.getUserTasteModel())
@@ -267,10 +274,10 @@ class FitFolioDatabaseMigrationTest {
                 stmt.getLong(0)
             }
         }
-        assertEquals(3L, migratedVersion)
+        assertEquals(4L, migratedVersion)
 
-        val customTopOffset = MannequinAnchorOffset(offsetX = 0.45f, offsetY = -0.3f, scale = 1.35f)
-        val customBottomOffset = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f)
+        val customTopOffset = MannequinAnchorOffset(offsetX = 0.45f, offsetY = -0.3f, scale = 1.35f, rotationDegrees = 18f)
+        val customBottomOffset = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f, rotationDegrees = -22f)
         val top = repository.getGarmentById("t1", nowEpochMs = 2_000L)!!
         val bottom = repository.getGarmentById("b1", nowEpochMs = 2_000L)!!
         repository.upsertGarment(top.copy(mannequinOffset = customTopOffset))
@@ -281,6 +288,36 @@ class FitFolioDatabaseMigrationTest {
         assertEquals(customBottomOffset, observed.getValue("b1").mannequinOffset)
         assertEquals(MannequinAnchorOffset.IDENTITY, observed.getValue("s1").mannequinOffset)
         assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
+    }
+
+    /**
+     * Verifies Migration(3, 4) preserves existing v3 mannequin offset/scale values,
+     * defaults mannequin_rotation_deg to 0f, and enables rotation persistence.
+     */
+    @Test
+    fun migration3To4() = runBlocking {
+        createSeededV2DatabaseFile(storagePaths.databaseFile)
+        val conn = BundledSQLiteDriver().open(storagePaths.databaseFile.absolutePath)
+        try {
+            FitFolioDatabase.MIGRATION_2_3.migrate(conn)
+            conn.execSQL("UPDATE garments SET mannequin_offset_x = 0.12, mannequin_offset_y = -0.18, mannequin_scale = 1.2 WHERE id = 't1'")
+            conn.execSQL("PRAGMA user_version = 3")
+        } finally {
+            conn.close()
+        }
+
+        val garments = repository.getAllGarments(nowEpochMs = 2_000L).associateBy { it.id }
+        assertEquals(
+            MannequinAnchorOffset(offsetX = 0.12f, offsetY = -0.18f, scale = 1.2f, rotationDegrees = 0f),
+            garments.getValue("t1").mannequinOffset,
+        )
+        assertEquals(MannequinAnchorOffset.IDENTITY, garments.getValue("s1").mannequinOffset)
+
+        val rotatedShoe = garments.getValue("s1").copy(
+            mannequinOffset = MannequinAnchorOffset(offsetX = 0f, offsetY = 0.04f, scale = 1.05f, rotationDegrees = 24f),
+        )
+        repository.upsertGarment(rotatedShoe)
+        assertEquals(24f, repository.getGarmentById("s1", nowEpochMs = 2_000L)!!.mannequinOffset.rotationDegrees)
     }
 
     companion object {

@@ -58,6 +58,7 @@ fun CutoutImage(
     contentScale: ContentScale = ContentScale.Fit,
     showFrame: Boolean = true,
     alignment: Alignment = Alignment.Center,
+    innerPadding: Dp = if (showFrame) 8.dp else 4.dp,
 ) {
     val context = LocalContext.current
     val cutoutsDir = rememberCutoutsDirCompat()
@@ -102,7 +103,7 @@ fun CutoutImage(
                 alignment = alignment,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(if (showFrame) 8.dp else 4.dp),
+                    .padding(innerPadding),
             )
         } else {
             val fallbackIcon = when (slotFallback) {

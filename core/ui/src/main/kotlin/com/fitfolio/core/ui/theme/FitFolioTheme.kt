@@ -1,6 +1,7 @@
 package com.fitfolio.core.ui.theme
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -78,18 +79,18 @@ object FitFolioThemePreferences {
         _themeMode.value = mode
         (context.applicationContext ?: context)
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_THEME_MODE, mode.storageKey)
-            .apply()
+            .edit {
+                putString(KEY_THEME_MODE, mode.storageKey)
+            }
     }
 
     fun setDisplayStageMode(context: Context, mode: DisplayStageMode) {
         _displayStageMode.value = mode
         (context.applicationContext ?: context)
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_DISPLAY_STAGE_MODE, mode.storageKey)
-            .apply()
+            .edit {
+                putString(KEY_DISPLAY_STAGE_MODE, mode.storageKey)
+            }
     }
 }
 

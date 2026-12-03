@@ -157,11 +157,17 @@ class GarmentDetailViewModel internal constructor(
         _uiState.update { it.copy(showMannequinFitModal = false) }
     }
 
-    fun updateMannequinOffset(offsetX: Float, offsetY: Float, scale: Float) {
+    fun updateMannequinOffset(
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
+        rotationDegrees: Float = 0f,
+    ) {
         val coerced = MannequinAnchorOffset.coerce(
             offsetX = offsetX,
             offsetY = offsetY,
             scale = scale,
+            rotationDegrees = rotationDegrees,
         )
         updateGarment { it.copy(mannequinOffset = coerced) }
     }
@@ -170,13 +176,19 @@ class GarmentDetailViewModel internal constructor(
         updateGarment { it.copy(mannequinOffset = MannequinAnchorOffset.IDENTITY) }
     }
 
-    fun saveMannequinFit(offsetX: Float, offsetY: Float, scale: Float) {
+    fun saveMannequinFit(
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
+        rotationDegrees: Float = 0f,
+    ) {
         val garment = _uiState.value.garment ?: return
         if (_uiState.value.isSaving) return
         val coerced = MannequinAnchorOffset.coerce(
             offsetX = offsetX,
             offsetY = offsetY,
             scale = scale,
+            rotationDegrees = rotationDegrees,
         )
         val sanitized = sanitizeForPersistence(garment.copy(mannequinOffset = coerced))
         _uiState.update {

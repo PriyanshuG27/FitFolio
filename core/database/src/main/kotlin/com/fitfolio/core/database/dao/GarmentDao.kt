@@ -13,7 +13,7 @@ private const val GARMENT_ROW_COLUMNS =
         "lightness_tier, is_neutral, is_denim, formality, is_versatile_bridge, fit, pattern, " +
         "fabric, warmth, rain_sensitive, lanes_bitmask, stock_count, wears_since_wash, " +
         "wear_limit, cooldown_until_epoch, is_available, total_wears, created_at, " +
-        "mannequin_offset_x, mannequin_offset_y, mannequin_scale"
+        "mannequin_offset_x, mannequin_offset_y, mannequin_scale, mannequin_rotation_deg"
 
 @Dao
 interface GarmentDao {

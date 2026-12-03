@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,16 +48,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -74,6 +79,7 @@ import com.fitfolio.core.model.FaceUndertoneProfile
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.SkinDepth
 import com.fitfolio.core.model.Undertone
@@ -88,8 +94,8 @@ private const val STAGE_ASPECT_RATIO = 2f / 3f
 private const val LAYER_OVERLAY_SHIFT_DP = 6
 private const val LAYER_OVERLAY_ALPHA = 0.88f
 
-private const val MANNEQUIN_LIGHT_BASE_HEX = 0xFFE6DDD0
-private const val MANNEQUIN_DARK_BASE_HEX = 0xFF2E2822
+private const val MANNEQUIN_LIGHT_BASE_HEX = 0xFF1B1A1D
+private const val MANNEQUIN_DARK_BASE_HEX = 0xFFF1ECE5
 
 private const val MANNEQUIN_SHEEN_AGSL = """
 uniform float2 uResolution;
@@ -97,11 +103,12 @@ uniform float4 uBaseColor;
 uniform float4 uSheenColor;
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(uResolution, float2(1.0));
-    float dx = (uv.x - 0.42) * 1.45;
-    float dy = (uv.y - 0.28) * 0.90;
+    float dx = (uv.x - 0.50) * 2.10;
+    float dy = (uv.y - 0.44) * 1.40;
     float dist = clamp(sqrt(dx * dx + dy * dy), 0.0, 1.0);
-    float sheen = smoothstep(0.95, 0.05, dist) * 0.26;
-    return half4(mix(uBaseColor.rgb, uSheenColor.rgb, sheen), uBaseColor.a);
+    float glow = smoothstep(0.90, 0.0, dist);
+    float alpha = glow * uSheenColor.a;
+    return half4(uSheenColor.rgb * alpha, alpha);
 }
 """
 
@@ -214,35 +221,42 @@ fun deriveMannequinSkinToneTint(profile: FaceUndertoneProfile?): Color? {
     }
 }
 
-private data class MannequinSlotAnchor(
+data class MannequinSlotAnchor(
     val yTop: Float,
     val yBottom: Float,
     val widthFraction: Float,
     val zIndex: Float,
 )
 
-private fun slotAnchorFor(slot: GarmentSlot, fit: GarmentFit? = null): MannequinSlotAnchor = when (slot) {
-    GarmentSlot.FOOTWEAR -> MannequinSlotAnchor(yTop = 0.83f, yBottom = 0.96f, widthFraction = 0.34f, zIndex = 1f)
-    GarmentSlot.BOTTOM -> MannequinSlotAnchor(yTop = 0.42f, yBottom = 0.87f, widthFraction = 0.44f, zIndex = 2f)
+fun mannequinSlotAnchorFor(slot: GarmentSlot, fit: GarmentFit? = null): MannequinSlotAnchor = when (slot) {
+    GarmentSlot.FOOTWEAR -> MannequinSlotAnchor(yTop = 0.848f, yBottom = 0.972f, widthFraction = 0.34f, zIndex = 1f)
+    GarmentSlot.BOTTOM -> MannequinSlotAnchor(
+        yTop = 0.415f,
+        yBottom = 0.905f,
+        widthFraction = if (fit == GarmentFit.RELAXED_OVERSIZED) 0.43f else 0.39f,
+        zIndex = 2f,
+    )
     GarmentSlot.TOP -> MannequinSlotAnchor(
-        yTop = 0.17f,
-        yBottom = 0.50f,
-        widthFraction = if (fit == GarmentFit.RELAXED_OVERSIZED) 0.56f else 0.50f,
+        yTop = 0.175f,
+        yBottom = 0.535f,
+        widthFraction = if (fit == GarmentFit.RELAXED_OVERSIZED) 0.53f else 0.47f,
         zIndex = 3f,
     )
-    GarmentSlot.LAYER -> MannequinSlotAnchor(yTop = 0.16f, yBottom = 0.54f, widthFraction = 0.58f, zIndex = 4f)
+    GarmentSlot.LAYER -> MannequinSlotAnchor(yTop = 0.165f, yBottom = 0.560f, widthFraction = 0.55f, zIndex = 4f)
 }
 
 /**
- * Minimalist 2:3 tailor/atelier mannequin form silhouette (`#E6DDD0` light / `#2E2822` dark)
- * with subtle head, neck, shoulder (`0.18H`), waist (`0.43H`), hip (`0.50H`), and ankle (`0.88H`)
- * proportion guides, optional [skinToneTint], and API 33+ AGSL studio sheen.
+ * Editorial 2:3 boutique mannequin silhouette featuring matte obsidian black resin in light theme
+ * and matte alabaster white plaster in dark theme (head, neck, arms, articulated hands, legs, feet),
+ * optional subtle [skinToneTint], API 33+ AGSL studio spotlight glow, optional [fadeFootTipsForFootwear]
+ * when shoes cover bare feet, and optional calibration guides.
  */
 @Composable
 fun MannequinSilhouetteCanvas(
     modifier: Modifier = Modifier,
     skinToneTint: Color? = null,
-    showProportionGuides: Boolean = true,
+    showProportionGuides: Boolean = false,
+    fadeFootTipsForFootwear: Boolean = false,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val defaultBase = Color(if (isDark) MANNEQUIN_DARK_BASE_HEX else MANNEQUIN_LIGHT_BASE_HEX)
@@ -250,128 +264,108 @@ fun MannequinSilhouetteCanvas(
         if (skinToneTint == null) {
             defaultBase
         } else {
-            lerp(defaultBase, skinToneTint, if (isDark) 0.24f else 0.34f)
+            lerp(defaultBase, skinToneTint, if (isDark) 0.20f else 0.14f)
         }
     }
     val sheenColor = remember(baseColor, isDark) {
         if (isDark) {
-            lerp(baseColor, Color(0xFF5A4E43), 0.55f)
+            lerp(baseColor, Color(0xFFFFFFFF), 0.35f)
         } else {
-            lerp(baseColor, Color(0xFFFAF5EE), 0.65f)
+            lerp(baseColor, Color(0xFF433F3C), 0.35f)
         }
     }
     val outlineColor = remember(baseColor, isDark) {
         if (isDark) {
-            lerp(baseColor, Color(0xFF6B5D50), 0.35f)
+            Color(0xFFB5AA9D)
         } else {
-            lerp(baseColor, Color(0xFFB3A28E), 0.38f)
+            Color(0xFF3E3A36)
         }
     }
     val guideColor = remember(outlineColor, isDark) {
-        outlineColor.copy(alpha = if (isDark) 0.45f else 0.50f)
+        outlineColor.copy(alpha = if (isDark) 0.38f else 0.40f)
     }
-    val agslBrush = remember(baseColor, sheenColor) {
+    val agslBrush = remember(baseColor, sheenColor, isDark) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            createAgslMannequinSheenBrush(baseColor, sheenColor)
+            createAgslMannequinSheenBrush(
+                Color.Transparent,
+                sheenColor.copy(alpha = if (isDark) 0.11f else 0.08f),
+            )
         } else {
             null
         }
     }
+    val mannequinTintFilter = remember(skinToneTint, isDark) {
+        if (skinToneTint == null) {
+            null
+        } else {
+            val blend = if (isDark) 0.22f else 0.14f
+            val keep = 1f - blend
+            ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        keep, 0f, 0f, 0f, skinToneTint.red * 255f * blend,
+                        0f, keep, 0f, 0f, skinToneTint.green * 255f * blend,
+                        0f, 0f, keep, 0f, skinToneTint.blue * 255f * blend,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+        }
+    }
 
-    Canvas(modifier = modifier.aspectRatio(STAGE_ASPECT_RATIO)) {
-        val w = size.width
-        val h = size.height
-        val cx = w * 0.5f
-
-        val fillBrush = agslBrush ?: Brush.verticalGradient(
-            colors = listOf(sheenColor, baseColor, lerp(baseColor, outlineColor, 0.14f)),
-        )
-
-        // Subtle head oval (0.03H .. 0.114H)
-        val headRect = Rect(
-            left = cx - (w * 0.056f),
-            top = h * 0.030f,
-            right = cx + (w * 0.056f),
-            bottom = h * 0.114f,
-        )
-        val headPath = Path().apply { addOval(headRect) }
-        drawPath(path = headPath, brush = fillBrush)
-        drawPath(path = headPath, color = outlineColor, style = Stroke(width = 1.dp.toPx()))
-
-        // Continuous tailor silhouette (neck -> shoulder 0.18H -> waist 0.43H -> hip 0.50H -> ankle 0.88H -> base 0.96H)
-        // Stays well inside 0.48W (max half-width 0.17W -> 0.34W total) and 0.03H..0.96H vertically.
-        val bodyPath = Path().apply {
-            moveTo(cx - w * 0.030f, h * 0.110f)
-            lineTo(cx + w * 0.030f, h * 0.110f)
-            lineTo(cx + w * 0.036f, h * 0.156f)
-
-            // Right shoulder & torso
-            cubicTo(
-                cx + w * 0.092f, h * 0.160f,
-                cx + w * 0.156f, h * 0.172f,
-                cx + w * 0.165f, h * 0.192f,
+    Box(modifier = modifier.aspectRatio(STAGE_ASPECT_RATIO)) {
+        // Subtle borderless radial studio spotlight fading to 0 alpha behind the figure
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val haloBrush = agslBrush ?: Brush.radialGradient(
+                colors = listOf(
+                    sheenColor.copy(alpha = if (isDark) 0.10f else 0.07f),
+                    Color.Transparent,
+                ),
+                center = Offset(cx, h * 0.44f),
+                radius = (h * 0.42f).coerceAtLeast(1f),
             )
-            cubicTo(
-                cx + w * 0.168f, h * 0.252f,
-                cx + w * 0.122f, h * 0.355f,
-                cx + w * 0.098f, h * 0.430f,
-            )
-            // Right waist -> hip -> outer thigh -> ankle 0.88H -> foot 0.96H
-            cubicTo(
-                cx + w * 0.122f, h * 0.468f,
-                cx + w * 0.136f, h * 0.495f,
-                cx + w * 0.130f, h * 0.545f,
-            )
-            cubicTo(
-                cx + w * 0.116f, h * 0.655f,
-                cx + w * 0.094f, h * 0.775f,
-                cx + w * 0.074f, h * 0.880f,
-            )
-            lineTo(cx + w * 0.086f, h * 0.942f)
-            quadraticTo(cx + w * 0.086f, h * 0.960f, cx + w * 0.056f, h * 0.960f)
-            lineTo(cx + w * 0.032f, h * 0.960f)
-            quadraticTo(cx + w * 0.022f, h * 0.960f, cx + w * 0.022f, h * 0.880f)
-            lineTo(cx + w * 0.016f, h * 0.705f)
-            lineTo(cx + w * 0.008f, h * 0.550f)
-
-            // Crotch apex
-            quadraticTo(cx, h * 0.544f, cx - w * 0.008f, h * 0.550f)
-
-            // Left inner leg -> foot -> outer ankle -> hip -> waist -> shoulder -> neck
-            lineTo(cx - w * 0.016f, h * 0.705f)
-            lineTo(cx - w * 0.022f, h * 0.880f)
-            quadraticTo(cx - w * 0.022f, h * 0.960f, cx - w * 0.032f, h * 0.960f)
-            lineTo(cx - w * 0.056f, h * 0.960f)
-            quadraticTo(cx - w * 0.086f, h * 0.960f, cx - w * 0.086f, h * 0.942f)
-            lineTo(cx - w * 0.074f, h * 0.880f)
-            cubicTo(
-                cx - w * 0.094f, h * 0.775f,
-                cx - w * 0.116f, h * 0.655f,
-                cx - w * 0.130f, h * 0.545f,
-            )
-            cubicTo(
-                cx - w * 0.136f, h * 0.495f,
-                cx - w * 0.122f, h * 0.468f,
-                cx - w * 0.098f, h * 0.430f,
-            )
-            cubicTo(
-                cx - w * 0.122f, h * 0.355f,
-                cx - w * 0.168f, h * 0.252f,
-                cx - w * 0.165f, h * 0.192f,
-            )
-            cubicTo(
-                cx - w * 0.156f, h * 0.172f,
-                cx - w * 0.092f, h * 0.160f,
-                cx - w * 0.036f, h * 0.156f,
-            )
-            close()
+            drawRect(brush = haloBrush)
         }
 
-        drawPath(path = bodyPath, brush = fillBrush)
-        drawPath(path = bodyPath, color = outlineColor, style = Stroke(width = 1.dp.toPx()))
+        val mannequinImageModifier = if (fadeFootTipsForFootwear) {
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Black,
+                            0.910f to Color.Black,
+                            0.942f to Color.Transparent,
+                            1.0f to Color.Transparent,
+                            startY = 0f,
+                            endY = size.height.coerceAtLeast(1f),
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+        } else {
+            Modifier.fillMaxSize()
+        }
+
+        Image(
+            painter = painterResource(
+                id = if (isDark) R.drawable.mannequin_dark_white else R.drawable.mannequin_light_black,
+            ),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            colorFilter = mannequinTintFilter,
+            modifier = mannequinImageModifier,
+        )
 
         if (showProportionGuides) {
-            drawAtelierProportionGuides(cx = cx, stageW = w, stageH = h, guideColor = guideColor)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawAtelierProportionGuides(cx = size.width * 0.5f, stageW = size.width, stageH = size.height, guideColor = guideColor)
+            }
         }
     }
 }
@@ -457,9 +451,10 @@ fun MannequinStage(
         val stageWPx = with(density) { stageW.toPx() }
         val stageHPx = with(density) { stageH.toPx() }
 
-        // z = 0: Mannequin Base (0.03H..0.96H, 0.48W)
+        // z = 0: Mannequin Base (0.03H..0.96H, fades bare toe tips cleanly under worn footwear)
         MannequinSilhouetteCanvas(
             skinToneTint = skinToneTint,
+            fadeFootTipsForFootwear = true,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(0f),
@@ -559,6 +554,7 @@ fun MannequinStudioStage(
         // Layer A: Unclipped z-ordered mannequin + cutouts synced to the 4 PagerStates
         MannequinSilhouetteCanvas(
             skinToneTint = skinToneTint,
+            fadeFootTipsForFootwear = true,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(0f),
@@ -674,7 +670,18 @@ private fun StudioSyncedCutoutsForSlot(
 ) {
     if (items.isEmpty()) return
     val currentPage = pagerState.currentPage.coerceIn(0, items.lastIndex)
-    val fraction = pagerState.currentPageOffsetFraction
+    val showNext by remember(pagerState, items.size) {
+        derivedStateOf {
+            pagerState.currentPageOffsetFraction > 0.001f &&
+                pagerState.currentPage + 1 <= items.lastIndex
+        }
+    }
+    val showPrev by remember(pagerState, items.size) {
+        derivedStateOf {
+            pagerState.currentPageOffsetFraction < -0.001f &&
+                pagerState.currentPage - 1 >= 0
+        }
+    }
 
     items[currentPage]?.let { current ->
         MannequinGarmentLayer(
@@ -684,15 +691,16 @@ private fun StudioSyncedCutoutsForSlot(
             stageWPx = stageWPx,
             stageHPx = stageHPx,
             openLayerOverlay = openLayerOverlay,
-            dragTranslationXPx = -fraction * stageWPx,
-            dragAlpha = (1f - abs(fraction) * 0.35f).coerceIn(0.45f, 1f),
+            dragTranslationXProvider = { -pagerState.currentPageOffsetFraction * stageWPx },
+            dragAlphaProvider = { (1f - abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
             exposeContentDescription = false,
             onClick = null,
         )
     }
 
-    if (fraction > 0.001f && currentPage + 1 <= items.lastIndex) {
-        items[currentPage + 1]?.let { next ->
+    if (showNext) {
+        val nextIndex = (currentPage + 1).coerceAtMost(items.lastIndex)
+        items[nextIndex]?.let { next ->
             MannequinGarmentLayer(
                 garment = next,
                 stageW = stageW,
@@ -700,14 +708,15 @@ private fun StudioSyncedCutoutsForSlot(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
-                dragTranslationXPx = (1f - fraction) * stageWPx,
-                dragAlpha = (0.65f + abs(fraction) * 0.35f).coerceIn(0.45f, 1f),
+                dragTranslationXProvider = { (1f - pagerState.currentPageOffsetFraction) * stageWPx },
+                dragAlphaProvider = { (0.65f + abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
                 exposeContentDescription = false,
                 onClick = null,
             )
         }
-    } else if (fraction < -0.001f && currentPage - 1 >= 0) {
-        items[currentPage - 1]?.let { prev ->
+    } else if (showPrev) {
+        val prevIndex = (currentPage - 1).coerceAtLeast(0)
+        items[prevIndex]?.let { prev ->
             MannequinGarmentLayer(
                 garment = prev,
                 stageW = stageW,
@@ -715,8 +724,8 @@ private fun StudioSyncedCutoutsForSlot(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
-                dragTranslationXPx = (-1f - fraction) * stageWPx,
-                dragAlpha = (0.65f + abs(fraction) * 0.35f).coerceIn(0.45f, 1f),
+                dragTranslationXProvider = { (-1f - pagerState.currentPageOffsetFraction) * stageWPx },
+                dragAlphaProvider = { (0.65f + abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
                 exposeContentDescription = false,
                 onClick = null,
             )
@@ -724,24 +733,42 @@ private fun StudioSyncedCutoutsForSlot(
     }
 }
 
+/**
+ * Renders a single [garment] inside its anatomical slot box on a 2:3 stage, combining off-main-thread
+ * auto-trim/spine/rotation alignment with any explicit user [manualOverrideOffset] (or [Garment.mannequinOffset]).
+ */
 @Composable
-private fun MannequinGarmentLayer(
+fun MannequinGarmentLayer(
     garment: Garment,
     stageW: Dp,
     stageH: Dp,
     stageWPx: Float,
     stageHPx: Float,
     openLayerOverlay: Boolean,
-    dragTranslationXPx: Float = 0f,
-    dragAlpha: Float = 1f,
+    dragTranslationXProvider: () -> Float = { 0f },
+    dragAlphaProvider: () -> Float = { 1f },
     exposeContentDescription: Boolean = true,
+    manualOverrideOffset: MannequinAnchorOffset? = null,
+    preferAutoBestWhenIdentity: Boolean = manualOverrideOffset == null,
+    layerTestTag: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val anchor = slotAnchorFor(garment.slot, garment.fit)
+    val anchor = mannequinSlotAnchorFor(garment.slot, garment.fit)
     val slotWidth = stageW * anchor.widthFraction
     val slotHeight = stageH * (anchor.yBottom - anchor.yTop)
     val xStart = (stageW - slotWidth) * 0.5f
     val yTop = stageH * anchor.yTop
+    val density = LocalDensity.current
+    val slotWidthPx = with(density) { slotWidth.toPx() }
+    val slotHeightPx = with(density) { slotHeight.toPx() }
+    val slotAspect = (anchor.widthFraction * STAGE_ASPECT_RATIO) / (anchor.yBottom - anchor.yTop).coerceAtLeast(0.05f)
+
+    val resolved = rememberResolvedMannequinSlotTransform(
+        garment = garment,
+        slotBoxAspect = slotAspect,
+        manualOverrideOffset = manualOverrideOffset,
+        preferAutoBestWhenIdentity = preferAutoBestWhenIdentity,
+    )
 
     val layerShiftDp by animateDpAsState(
         targetValue = if (garment.slot == GarmentSlot.LAYER && openLayerOverlay) LAYER_OVERLAY_SHIFT_DP.dp else 0.dp,
@@ -753,7 +780,6 @@ private fun MannequinGarmentLayer(
         animationSpec = tween(durationMillis = 180),
         label = "layerOverlayAlpha",
     )
-    val density = LocalDensity.current
     val layerShiftPx = with(density) { layerShiftDp.toPx() }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
@@ -762,12 +788,19 @@ private fun MannequinGarmentLayer(
             .zIndex(anchor.zIndex)
             .offset(x = xStart, y = yTop)
             .size(width = slotWidth, height = slotHeight)
+            .then(if (layerTestTag != null) Modifier.testTag(layerTestTag) else Modifier)
             .graphicsLayer {
-                translationX = (garment.mannequinOffset.offsetX * stageWPx) + layerShiftPx + dragTranslationXPx
-                translationY = garment.mannequinOffset.offsetY * stageHPx
-                scaleX = garment.mannequinOffset.scale
-                scaleY = garment.mannequinOffset.scale
-                alpha = (layerAlpha * dragAlpha).coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin.Center
+                translationX = (resolved.slotOffsetX * slotWidthPx) +
+                    (resolved.stageOffsetX * stageWPx) +
+                    layerShiftPx +
+                    dragTranslationXProvider()
+                translationY = (resolved.slotOffsetY * slotHeightPx) +
+                    (resolved.stageOffsetY * stageHPx)
+                scaleX = resolved.scale
+                scaleY = resolved.scale
+                rotationZ = resolved.rotationDegrees
+                alpha = (layerAlpha * dragAlphaProvider()).coerceIn(0f, 1f)
             }
             .then(
                 when (garment.slot) {
@@ -819,6 +852,7 @@ private fun MannequinGarmentLayer(
             contentScale = ContentScale.Fit,
             showFrame = false,
             alignment = if (garment.slot == GarmentSlot.FOOTWEAR) Alignment.BottomCenter else Alignment.TopCenter,
+            innerPadding = 0.dp,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -877,6 +911,9 @@ private fun StudioPagerBand(
                         shape = CircleShape,
                         color = semantic.studioCard.copy(alpha = 0.90f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 44.dp),
                     ) {
                         Text(
                             text = "No Layer",
