@@ -183,7 +183,8 @@ class LockItemBuilderViewModel internal constructor(
                 presetCities = presetCityNames,
             )
         }
-        val locked = snapshot.garments.firstOrNull { it.id == targetId }
+        val activeGarments = snapshot.garments.filterNot { it.isDraft }
+        val locked = activeGarments.firstOrNull { it.id == targetId }
         if (locked == null) {
             return@combine LockItemBuilderUiState(
                 isLoading = false,
@@ -209,7 +210,7 @@ class LockItemBuilderViewModel internal constructor(
         latestContext = scoringContext
 
         val result = scoringEngine.solveLockedItem(
-            closet = snapshot.garments,
+            closet = activeGarments,
             request = LockItemRequest(
                 lockedGarments = listOf(locked),
                 context = scoringContext,
@@ -223,12 +224,9 @@ class LockItemBuilderViewModel internal constructor(
             pins = ctrl.pinnedSwaps,
         ) { cand ->
             scoringEngine.scoreOutfit(
-                top = cand.top,
-                bottom = cand.bottom,
-                footwear = cand.footwear,
-                layer = cand.layer,
+                outfit = cand,
                 context = scoringContext,
-                closetForDiagnosis = snapshot.garments,
+                closetForDiagnosis = activeGarments,
             )
         }
         val emptyReason = if (displayedOutfits.isEmpty()) {
@@ -489,7 +487,7 @@ class LockItemBuilderViewModel internal constructor(
         val candidates = scoringEngine.swapSlotCandidates(
             outfit = outfit,
             slotToSwap = slot,
-            closet = snapshot.garments,
+            closet = snapshot.garments.filterNot { it.isDraft },
             context = ctx,
             topK = 10,
         )

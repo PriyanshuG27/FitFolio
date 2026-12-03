@@ -46,32 +46,44 @@ internal class FakeWardrobe1DRepository(
     val colorProfilesFlow = MutableStateFlow<List<UserColorProfile>>(emptyList())
     val recentLogsFlow = MutableStateFlow<List<OutfitLog>>(emptyList())
     val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
+    val embeddingsById = LinkedHashMap<String, ByteArray>()
 
     val deletedIds = mutableListOf<String>()
+    val discardedDraftIds = mutableListOf<String>()
+    val confirmedDraftIds = mutableListOf<String>()
+    val confirmedDraftGarments = mutableListOf<Garment>()
     val upsertedGarments = mutableListOf<Garment>()
     var didLaundryCalls = 0
     val cleanNowIds = mutableListOf<String>()
 
-    override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
+    override fun observeGarments(): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filterNot { it.isDraft } }
 
     override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> =
-        garmentsFlow.map { list -> list.filter { it.isAvailable && !it.isOnCooldown(nowEpochMs) } }
+        garmentsFlow.map { list ->
+            list.filter { !it.isDraft && it.isAvailable && !it.isOnCooldown(nowEpochMs) }
+        }
 
-    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
+    override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filterNot { it.isDraft }
 
     override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> =
-        garmentsFlow.value.filter { it.isAvailable && !it.isOnCooldown(nowEpochMs) }
+        garmentsFlow.value.filter { !it.isDraft && it.isAvailable && !it.isOnCooldown(nowEpochMs) }
 
     override suspend fun getGarmentById(id: String, nowEpochMs: Long): Garment? =
         garmentsFlow.value.firstOrNull { it.id == id }
 
     override suspend fun upsertGarment(garment: Garment, embeddingFp16: ByteArray?) {
         upsertedGarments.add(garment)
+        if (embeddingFp16 != null) {
+            embeddingsById[garment.id] = embeddingFp16
+        }
         garmentsFlow.value = garmentsFlow.value.filterNot { it.id == garment.id } + garment
     }
 
     override suspend fun deleteGarment(id: String) {
         deletedIds.add(id)
+        embeddingsById.remove(id)
         garmentsFlow.value = garmentsFlow.value.filterNot { it.id == id }
     }
 
@@ -81,13 +93,64 @@ internal class FakeWardrobe1DRepository(
         }
     }
 
-    override suspend fun getGarmentEmbedding(id: String): GarmentEmbedding? = null
-    override suspend fun getAllEmbeddings(): List<GarmentEmbedding> = emptyList()
-    override suspend fun saveEmbedding(embedding: GarmentEmbedding) {}
+    override fun observeActiveGarmentCount(): Flow<Int> =
+        garmentsFlow.map { list -> list.count { !it.isDraft } }
+
+    override suspend fun getActiveGarmentCount(): Int =
+        garmentsFlow.value.count { !it.isDraft }
+
+    override fun observeDraftGarments(): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filter { it.isDraft } }
+
+    override suspend fun getDraftGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filter { it.isDraft }
+
+    override suspend fun confirmDraftGarments(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        confirmedDraftIds.addAll(ids)
+        garmentsFlow.value = garmentsFlow.value.map { garment ->
+            if (garment.id in idSet && garment.isDraft) {
+                garment.copy(isDraft = false)
+            } else {
+                garment
+            }
+        }
+    }
+
+    override suspend fun confirmDraftGarment(garment: Garment) {
+        val confirmed = garment.copy(isDraft = false)
+        confirmedDraftGarments.add(confirmed)
+        upsertGarment(confirmed, embeddingFp16 = null)
+    }
+
+    override suspend fun discardDraftGarment(id: String) {
+        val isDraftPresent = garmentsFlow.value.any { it.id == id && it.isDraft }
+        if (!isDraftPresent) return
+        discardedDraftIds.add(id)
+        embeddingsById.remove(id)
+        garmentsFlow.value = garmentsFlow.value.filterNot { it.id == id && it.isDraft }
+    }
+
+    override suspend fun getGarmentEmbedding(id: String): GarmentEmbedding? =
+        embeddingsById[id]?.let { GarmentEmbedding(id, it) }
+
+    override suspend fun getAllEmbeddings(): List<GarmentEmbedding> {
+        val activeIds = garmentsFlow.value.asSequence().filterNot { it.isDraft }.map { it.id }.toSet()
+        return embeddingsById.entries
+            .filter { it.key in activeIds }
+            .map { (id, bytes) -> GarmentEmbedding(id, bytes) }
+    }
+
+    override suspend fun saveEmbedding(embedding: GarmentEmbedding) {
+        embeddingsById[embedding.garmentId] = embedding.vectorFp16
+    }
 
     override suspend fun markDidLaundry() {
         didLaundryCalls += 1
-        garmentsFlow.value = TasteGraphEngine.markDidLaundry(garmentsFlow.value)
+        val drafts = garmentsFlow.value.filter { it.isDraft }
+        val activeClean = TasteGraphEngine.markDidLaundry(garmentsFlow.value.filterNot { it.isDraft })
+        garmentsFlow.value = activeClean + drafts
     }
 
     override suspend fun markCleanNow(garmentId: String) {
@@ -123,19 +186,44 @@ internal class FakeWardrobe1DRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
-        val byId = garmentsFlow.value.associateBy { it.id }
-        val outfit = OutfitCandidate(
-            top = byId.getValue(topId),
-            bottom = byId.getValue(bottomId),
-            footwear = byId.getValue(footwearId),
-            layer = layerId?.let { byId[it] },
-            score = ruleScore ?: 80.0,
-            ruleScore = ruleScore ?: 80.0,
-            colorScore = 80.0,
-            silhouetteScore = 80.0,
-            footwearScore = 80.0,
-            faceScore = 50.0,
-            untriedMatch = UntriedMatchMetadata(isUntried = false),
+        recordWoreOutfit(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordWoreOutfit(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        val outfit = buildCandidate(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryId = accessoryIds.firstOrNull(),
+            ruleScore = ruleScore,
         )
         pairEdgesFlow.value = TasteGraphEngine.recordWoreThis(pairEdgesFlow.value, outfit, nowEpochMs)
         garmentsFlow.value = TasteGraphEngine.applyWoreThisToGarments(garmentsFlow.value, outfit, nowEpochMs)
@@ -156,19 +244,48 @@ internal class FakeWardrobe1DRepository(
         keptPairBonus: Double,
         nowEpochMs: Long,
     ) {
-        val byId = garmentsFlow.value.associateBy { it.id }
-        val outfit = OutfitCandidate(
-            top = byId.getValue(topId),
-            bottom = byId.getValue(bottomId),
-            footwear = byId.getValue(footwearId),
-            layer = layerId?.let { byId[it] },
-            score = ruleScore ?: 80.0,
-            ruleScore = ruleScore ?: 80.0,
-            colorScore = 80.0,
-            silhouetteScore = 80.0,
-            footwearScore = 80.0,
-            faceScore = 50.0,
-            untriedMatch = UntriedMatchMetadata(isUntried = false),
+        recordSwapOutfitPiece(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            swappedSlot = swappedSlot,
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            keptPairBonus = keptPairBonus,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordSwapOutfitPiece(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        swappedSlot: GarmentSlot,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        keptPairBonus: Double,
+        nowEpochMs: Long,
+    ) {
+        val outfit = buildCandidate(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryId = accessoryIds.firstOrNull(),
+            ruleScore = ruleScore,
         )
         pairEdgesFlow.value = TasteGraphEngine.recordSwapOnePiece(
             edges = pairEdgesFlow.value,
@@ -193,11 +310,72 @@ internal class FakeWardrobe1DRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
+        recordNeverPairOutfit(
+            itemId1 = itemId1,
+            itemId2 = itemId2,
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordNeverPairOutfit(
+        itemId1: String,
+        itemId2: String,
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String?,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane?,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
         pairEdgesFlow.value = TasteGraphEngine.recordNeverPair(
             edges = pairEdgesFlow.value,
             itemId1 = itemId1,
             itemId2 = itemId2,
             nowEpochMs = nowEpochMs,
+        )
+    }
+
+    private fun buildCandidate(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryId: String?,
+        ruleScore: Double?,
+    ): OutfitCandidate {
+        val byId = garmentsFlow.value.associateBy { it.id }
+        return OutfitCandidate(
+            top = topId?.let { byId.getValue(it) },
+            bottom = bottomId?.let { byId.getValue(it) },
+            onePiece = onePieceId?.let { byId.getValue(it) },
+            footwear = byId.getValue(footwearId),
+            layer = layerId?.let { byId[it] },
+            accessory = accessoryId?.let { byId[it] },
+            score = ruleScore ?: 80.0,
+            ruleScore = ruleScore ?: 80.0,
+            colorScore = 80.0,
+            silhouetteScore = 80.0,
+            footwearScore = 80.0,
+            faceScore = 50.0,
+            untriedMatch = UntriedMatchMetadata(isUntried = false),
         )
     }
 
@@ -272,9 +450,11 @@ internal object Wardrobe1DFixtures {
         slot: GarmentSlot,
         subCategory: String = when (slot) {
             GarmentSlot.TOP -> "Solid Crewneck Tee"
-            GarmentSlot.BOTTOM -> "Straight Trousers"
+            GarmentSlot.BOTTOM -> "Straight-Fit Trousers"
             GarmentSlot.FOOTWEAR -> "Minimalist Sneaker"
-            GarmentSlot.LAYER -> "Overshirt / Shacket"
+            GarmentSlot.LAYER -> "Overshirt/Shacket"
+            GarmentSlot.ONE_PIECE -> "Dress"
+            GarmentSlot.ACCESSORY -> "Watch"
         },
         primaryColor: ColorBucket = ColorBucket.BLACK,
         secondaryColor: ColorBucket? = null,
@@ -288,6 +468,7 @@ internal object Wardrobe1DFixtures {
         stockCount: Int = 1,
         inLaundry: Boolean = false,
         cooldownUntilEpochMs: Long = 0L,
+        isDraft: Boolean = false,
     ): Garment = Garment(
         id = id,
         name = name,
@@ -306,6 +487,7 @@ internal object Wardrobe1DFixtures {
         stockCount = stockCount,
         inLaundry = inLaundry,
         cooldownUntilEpochMs = cooldownUntilEpochMs,
+        isDraft = isDraft,
     )
 
     fun seedCloset(): List<Garment> = listOf(

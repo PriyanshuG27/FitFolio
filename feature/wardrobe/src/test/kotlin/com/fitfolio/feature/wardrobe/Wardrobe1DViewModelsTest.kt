@@ -9,9 +9,11 @@ import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.MannequinAnchorOffset
@@ -245,7 +247,7 @@ class Wardrobe1DViewModelsTest {
         assertTrue(vm.uiState.value.lockedInLaundry)
         assertTrue(vm.uiState.value.ignoreLockedCooldown)
         assertTrue(vm.uiState.value.outfits.isNotEmpty())
-        assertTrue(vm.uiState.value.outfits.all { it.top.id == "t_laundry" })
+        assertTrue(vm.uiState.value.outfits.all { it.top?.id == "t_laundry" })
 
         vm.toggleIgnoreLockedCooldown()
         advanceUntilIdle()
@@ -258,9 +260,11 @@ class Wardrobe1DViewModelsTest {
         assertTrue(vm.uiState.value.outfits.isNotEmpty())
 
         val outfit = vm.uiState.value.outfits.first()
-        vm.confirmNeverPair(outfit, outfit.top.id, outfit.bottom.id)
+        val topId = outfit.top!!.id
+        val bottomId = outfit.bottom!!.id
+        vm.confirmNeverPair(outfit, topId, bottomId)
         advanceUntilIdle()
-        val (kA, kB) = PairEdge.canonicalKey(outfit.top.id, outfit.bottom.id)
+        val (kA, kB) = PairEdge.canonicalKey(topId, bottomId)
         assertTrue(repo.getPairEdge(kA, kB)?.vetoed == true)
         assertTrue(vm.uiState.value.outfits.isEmpty())
     }
@@ -488,10 +492,7 @@ class Wardrobe1DViewModelsTest {
             banditState = tasteFlow.value,
         )
         val feats = PersonalTasteBandit.extractFeatures(
-            top = firstOutfit.top,
-            bottom = firstOutfit.bottom,
-            footwear = firstOutfit.footwear,
-            layer = firstOutfit.layer,
+            outfit = firstOutfit,
             context = ctx,
         )
         var trained = UserTasteModelState.initial()
@@ -503,8 +504,9 @@ class Wardrobe1DViewModelsTest {
         advanceUntilIdle()
 
         val personalizedFirst = vm.uiState.value.outfits.first {
-            it.top.id == firstOutfit.top.id &&
-                it.bottom.id == firstOutfit.bottom.id &&
+            it.top?.id == firstOutfit.top?.id &&
+                it.bottom?.id == firstOutfit.bottom?.id &&
+                it.onePiece?.id == firstOutfit.onePiece?.id &&
                 it.footwear.id == firstOutfit.footwear.id &&
                 it.layer?.id == firstOutfit.layer?.id
         }
@@ -512,6 +514,124 @@ class Wardrobe1DViewModelsTest {
             "Expected LinUCB taste personalScore > 50, got ${personalizedFirst.personalScore}",
             personalizedFirst.personalScore > 50.0,
         )
+    }
+
+    @Test
+    fun wardrobeGridDraftReviewIsolationEditConfirmAndDiscard() = runTest {
+        val confirmed = Wardrobe1DFixtures.seedCloset()
+        val drafts = listOf(
+            Wardrobe1DFixtures.garment("d1", "Draft Dress", GarmentSlot.TOP, primaryColor = ColorBucket.MAROON_BURGUNDY, isDraft = true),
+            Wardrobe1DFixtures.garment("d2", "Draft Duplicate", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BLACK, isDraft = true),
+            Wardrobe1DFixtures.garment("d3", "Draft Bag", GarmentSlot.TOP, primaryColor = ColorBucket.BEIGE_KHAKI, isDraft = true),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = confirmed + drafts)
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { 2_000_000L })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Confirmed closet is strictly isolated from drafts
+        assertEquals(5, vm.uiState.value.allItems.size)
+        assertTrue(vm.uiState.value.allItems.none { it.garment.isDraft })
+        assertEquals(3, vm.uiState.value.draftGarments.size)
+
+        // Open review deck, edit draft 1 (slot -> ONE_PIECE, category -> Jumpsuit, custom name), confirm individual draft
+        vm.openDraftReview()
+        assertTrue(vm.uiState.value.isDraftReviewOpen)
+        vm.updateDraftSlot("d1", GarmentSlot.ONE_PIECE)
+        val jumpsuitPreset = CategoryDefaults.findBySubCategory("Jumpsuit")!!
+        vm.updateDraftCategoryPreset("d1", jumpsuitPreset)
+        vm.updateDraftName("d1", "Burgundy Evening Jumpsuit")
+        vm.confirmDraft("d1")
+        advanceUntilIdle()
+
+        assertEquals(6, vm.uiState.value.allItems.size)
+        assertEquals(2, vm.uiState.value.draftGarments.size)
+        val confirmedD1 = repo.getGarmentById("d1", 2_000_000L)!!
+        assertFalse(confirmedD1.isDraft)
+        assertEquals(GarmentSlot.ONE_PIECE, confirmedD1.slot)
+        assertEquals("Jumpsuit", confirmedD1.subCategory)
+        assertEquals("Burgundy Evening Jumpsuit", confirmedD1.name)
+
+        // Discard draft 2
+        vm.discardDraft("d2")
+        advanceUntilIdle()
+        assertEquals(listOf("d2"), repo.discardedDraftIds)
+        assertEquals(6, vm.uiState.value.allItems.size)
+        assertEquals(1, vm.uiState.value.draftGarments.size)
+
+        // Edit draft 3 to ACCESSORY and confirm all remaining drafts
+        vm.updateDraftSlot("d3", GarmentSlot.ACCESSORY)
+        vm.updateDraftCategoryPreset("d3", CategoryDefaults.findBySubCategory("Tote Bag")!!)
+        vm.confirmAllDrafts()
+        advanceUntilIdle()
+
+        assertEquals(7, vm.uiState.value.allItems.size)
+        assertTrue(vm.uiState.value.draftGarments.isEmpty())
+        assertFalse(vm.uiState.value.isDraftReviewOpen)
+        val confirmedD3 = repo.getGarmentById("d3", 2_000_000L)!!
+        assertFalse(confirmedD3.isDraft)
+        assertEquals(GarmentSlot.ACCESSORY, confirmedD3.slot)
+        assertEquals("Tote Bag", confirmedD3.subCategory)
+    }
+
+    @Test
+    fun lockBuilderSupportsOnePieceAndAccessorySlotsWithoutNpe() = runTest {
+        val closet = Wardrobe1DFixtures.seedCloset() + listOf(
+            Wardrobe1DFixtures.garment(
+                id = "op_dress",
+                name = "Maroon Midi Dress",
+                slot = GarmentSlot.ONE_PIECE,
+                subCategory = "Dress",
+                primaryColor = ColorBucket.MAROON_BURGUNDY,
+                formality = 3,
+                fabric = FabricClass.COTTON_KNIT,
+            ),
+            Wardrobe1DFixtures.garment(
+                id = "acc_tote",
+                name = "Cream Tote Bag",
+                slot = GarmentSlot.ACCESSORY,
+                subCategory = "Tote Bag",
+                primaryColor = ColorBucket.OFF_WHITE_CREAM,
+                formality = 3,
+                fabric = FabricClass.CANVAS,
+                isVersatileBridge = true,
+            ),
+            Wardrobe1DFixtures.garment(
+                id = "op_draft",
+                name = "Unconfirmed Dress",
+                slot = GarmentSlot.ONE_PIECE,
+                primaryColor = ColorBucket.OLIVE,
+                isDraft = true,
+            ),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = closet)
+        val vm = LockItemBuilderViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        // 1. Lock ONE_PIECE
+        vm.loadLockedGarment("op_dress")
+        advanceUntilIdle()
+        val onePieceOutfits = vm.uiState.value.outfits
+        assertTrue(onePieceOutfits.isNotEmpty())
+        assertTrue(onePieceOutfits.all { it.isOnePiece && it.onePiece?.id == "op_dress" && it.top == null && it.bottom == null })
+        assertTrue(onePieceOutfits.none { cand -> cand.garments().any { it.isDraft } })
+
+        // Verify swap & wear on ONE_PIECE outfit
+        val firstOp = onePieceOutfits.first()
+        vm.openSwapSheet(firstOp, GarmentSlot.FOOTWEAR)
+        assertNotNull(vm.uiState.value.activeSwapState)
+        vm.dismissSwapSheet()
+
+        // 2. Lock ACCESSORY
+        vm.loadLockedGarment("acc_tote")
+        advanceUntilIdle()
+        val accessoryOutfits = vm.uiState.value.outfits
+        assertTrue(accessoryOutfits.isNotEmpty())
+        assertTrue(accessoryOutfits.all { it.accessory?.id == "acc_tote" })
     }
 
     private class FakeWardrobeWeatherRepository(

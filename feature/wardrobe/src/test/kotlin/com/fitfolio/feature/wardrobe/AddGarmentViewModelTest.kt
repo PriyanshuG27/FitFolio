@@ -40,6 +40,10 @@ import com.fitfolio.feature.wardrobe.add.AddGarmentStage
 import com.fitfolio.feature.wardrobe.add.AddGarmentViewModel
 import com.fitfolio.feature.wardrobe.add.CameraPermissionState
 import com.fitfolio.feature.wardrobe.add.CaptureIngestionMode
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -520,6 +524,142 @@ class AddGarmentViewModelTest {
         advanceUntilIdle()
         assertEquals("Casual Solid Shirt", vm.uiState.value.currentDraft!!.customSubCategory)
         assertTrue(vm.uiState.value.edgeAiTagNotice?.contains("Collar & cuff visible") == true)
+    }
+
+    @Test
+    fun `onePieceAndAccessoryPresetsUpdateSlotDefaultsAndPersistCleanly`() = runTest {
+        val uriOnePiece = Uri.parse("content://picker/dress")
+        val uriAccessory = Uri.parse("content://picker/tote")
+        fakeGateway.resultsByUri[uriOnePiece] = Result.success(
+            IngestionResult(
+                garmentId = "g_dress",
+                imageCutoutPath = "g_dress.webp",
+                primaryColor = ColorBucket.MAROON_BURGUNDY,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.MAROON_BURGUNDY, ColorBucket.BLACK, ColorBucket.NAVY),
+                lightnessTier = LightnessTier.DARK,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Solid Crewneck Tee")!!,
+            ),
+        )
+        fakeGateway.resultsByUri[uriAccessory] = Result.success(
+            IngestionResult(
+                garmentId = "g_tote",
+                imageCutoutPath = "g_tote.webp",
+                primaryColor = ColorBucket.BEIGE_KHAKI,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.BEIGE_KHAKI, ColorBucket.OFF_WHITE_CREAM, ColorBucket.BROWN_TAN),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Solid Crewneck Tee")!!,
+            ),
+        )
+
+        viewModel.onImagesSelected(listOf(uriOnePiece, uriAccessory))
+        advanceUntilIdle()
+        assertEquals(AddGarmentStage.REVIEW, viewModel.uiState.value.stage)
+
+        // Switch item 1 to ONE_PIECE -> selects Dress, then switch to Kurta Set
+        viewModel.selectSlotFilter(GarmentSlot.ONE_PIECE)
+        val afterOnePieceSlot = viewModel.uiState.value.currentDraft!!
+        assertEquals(GarmentSlot.ONE_PIECE, afterOnePieceSlot.selectedSlot)
+        assertEquals("Dress", afterOnePieceSlot.customSubCategory)
+
+        val kurtaPreset = CategoryDefaults.findBySubCategory("Kurta Set")!!
+        viewModel.selectCategoryPreset(kurtaPreset)
+        assertEquals(GarmentSlot.ONE_PIECE, viewModel.uiState.value.currentDraft!!.selectedSlot)
+        assertEquals(FabricClass.OXFORD_POPLIN, viewModel.uiState.value.currentDraft!!.selectedFabric)
+        assertEquals(4, viewModel.uiState.value.currentDraft!!.selectedFormality)
+
+        var doneAll = false
+        viewModel.saveCurrentGarment { doneAll = true }
+        advanceUntilIdle()
+        assertFalse(doneAll)
+
+        // Switch item 2 to ACCESSORY -> selects Watch, then switch to Tote Bag
+        viewModel.selectSlotFilter(GarmentSlot.ACCESSORY)
+        assertEquals(GarmentSlot.ACCESSORY, viewModel.uiState.value.currentDraft!!.selectedSlot)
+        assertEquals("Watch", viewModel.uiState.value.currentDraft!!.customSubCategory)
+
+        val totePreset = CategoryDefaults.findBySubCategory("Tote Bag")!!
+        viewModel.selectCategoryPreset(totePreset)
+        assertTrue(viewModel.uiState.value.currentDraft!!.isVersatileBridge)
+
+        viewModel.saveCurrentGarment { doneAll = true }
+        advanceUntilIdle()
+        assertTrue(doneAll)
+
+        assertEquals(2, fakeRepository.savedGarments.size)
+        val savedOnePiece = fakeRepository.savedGarments[0]
+        val savedAccessory = fakeRepository.savedGarments[1]
+        assertEquals(GarmentSlot.ONE_PIECE, savedOnePiece.slot)
+        assertEquals("Kurta Set", savedOnePiece.subCategory)
+        assertFalse(savedOnePiece.isDraft)
+        assertEquals(GarmentSlot.ACCESSORY, savedAccessory.slot)
+        assertEquals("Tote Bag", savedAccessory.subCategory)
+        assertTrue(savedAccessory.isVersatileBridge)
+        assertEquals(0, savedAccessory.wearLimit)
+    }
+
+    @Test
+    fun `batchImportSelectedCapsAt30EnqueuesWorkAndObservesProgress`() = runTest {
+        val fakeBatch = FakeBatchIngestionGateway()
+        val vm = AddGarmentViewModel(
+            repository = fakeRepository,
+            ingestionGateway = fakeGateway,
+            clockMs = { 500_000L },
+            batchGateway = fakeBatch,
+        )
+        advanceUntilIdle()
+
+        val uris = (0 until 35).map { Uri.parse("content://picker/batch_$it") }
+        vm.onBatchImportSelected(uris)
+        advanceUntilIdle()
+
+        assertEquals(BatchIngestionWorker.MAX_BATCH_SIZE, fakeBatch.lastEnqueuedUris.size)
+        assertTrue(vm.uiState.value.batchNotice?.contains("30") == true)
+
+        fakeBatch.progressFlow.value = BatchIngestionProgress(
+            status = BatchIngestionStatus.RUNNING,
+            completedCount = 12,
+            totalCount = 30,
+            failedCount = 1,
+            succeededCount = 11,
+        )
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.batchProgress.isActive)
+        assertEquals(12, vm.uiState.value.batchProgress.completedCount)
+        assertEquals(1, vm.uiState.value.batchProgress.failedCount)
+
+        fakeBatch.progressFlow.value = BatchIngestionProgress(
+            status = BatchIngestionStatus.SUCCEEDED,
+            completedCount = 30,
+            totalCount = 30,
+            failedCount = 2,
+            succeededCount = 28,
+        )
+        advanceUntilIdle()
+        assertEquals(BatchIngestionStatus.SUCCEEDED, vm.uiState.value.batchProgress.status)
+        assertEquals(28, vm.uiState.value.batchProgress.succeededCount)
+
+        vm.cancelBatchImport()
+        assertEquals(1, fakeBatch.cancelCalls)
+        assertEquals(BatchIngestionStatus.CANCELLED, vm.uiState.value.batchProgress.status)
+    }
+
+    private class FakeBatchIngestionGateway : BatchIngestionGateway {
+        val progressFlow = MutableStateFlow(BatchIngestionProgress())
+        var lastEnqueuedUris: List<Uri> = emptyList()
+        var cancelCalls = 0
+
+        override fun observeBatchProgress(): Flow<BatchIngestionProgress> = progressFlow
+
+        override suspend fun enqueueBatch(sourceUris: List<Uri>): UUID {
+            lastEnqueuedUris = sourceUris
+            return UUID.randomUUID()
+        }
+
+        override fun cancelBatch() {
+            cancelCalls += 1
+        }
     }
 
     private class FakeModelManager : ModelManager {

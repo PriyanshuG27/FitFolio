@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.model.CategoryDefaults
@@ -27,6 +28,7 @@ import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import com.fitfolio.feature.wardrobe.add.AddGarmentScreen
 import com.fitfolio.feature.wardrobe.add.AddGarmentStage
@@ -35,6 +37,8 @@ import com.fitfolio.feature.wardrobe.add.CaptureIngestionMode
 import com.fitfolio.feature.wardrobe.add.DraftGarmentReview
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreScreen
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreViewModel
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailScreen
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailViewModel
 import com.fitfolio.feature.wardrobe.grid.WardrobeGridScreen
@@ -666,5 +670,318 @@ class Wardrobe1DScreensTest {
 
         composeRule.onNodeWithContentDescription("Settings").performClick()
         assertTrue(settingsClicked)
+    }
+
+    @Test
+    fun gridPendingReviewDeckEditsSlotNameCategoryConfirmsAndDiscards() {
+        val confirmed = Wardrobe1DFixtures.seedCloset()
+        val drafts = listOf(
+            Wardrobe1DFixtures.garment(
+                id = "draft_1",
+                name = "Draft Red Top",
+                slot = GarmentSlot.TOP,
+                primaryColor = ColorBucket.MAROON_BURGUNDY,
+                isDraft = true,
+            ),
+            Wardrobe1DFixtures.garment(
+                id = "draft_2",
+                name = "Draft Discard Item",
+                slot = GarmentSlot.BOTTOM,
+                primaryColor = ColorBucket.BLACK,
+                isDraft = true,
+            ),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = confirmed + drafts)
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { 1_000_000L })
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                WardrobeGridScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenGarmentDetail = {},
+                    onOpenLockBuilder = {},
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectLaneFilter = vm::selectLaneFilter,
+                    onToggleLaundryOnly = vm::toggleLaundryOnly,
+                    onClearFilters = vm::clearFilters,
+                    onDidLaundry = vm::markDidLaundry,
+                    onCleanNow = vm::markCleanNow,
+                    onDismissStatus = vm::dismissStatusMessage,
+                    onOpenDraftReview = vm::openDraftReview,
+                    onDismissDraftReview = vm::dismissDraftReview,
+                    onSelectDraftIndex = vm::selectDraftIndex,
+                    onPreviousDraft = vm::previousDraft,
+                    onNextDraft = vm::nextDraft,
+                    onUpdateDraftName = vm::updateDraftName,
+                    onUpdateDraftSlot = vm::updateDraftSlot,
+                    onUpdateDraftCategoryPreset = vm::updateDraftCategoryPreset,
+                    onUpdateDraftPrimaryColor = vm::updateDraftPrimaryColor,
+                    onConfirmDraft = vm::confirmDraft,
+                    onConfirmAllDrafts = vm::confirmAllDrafts,
+                    onDiscardDraft = vm::discardDraft,
+                    onCancelBatchImport = vm::cancelBatchImport,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Pending Review (2)").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Pending Review (2)").assertIsDisplayed()
+        // Draft item stays isolated out of confirmed closet grid
+        composeRule.onNodeWithText("Draft Discard Item").assertDoesNotExist()
+
+        // Open Review Deck modal sheet, edit name & slot -> ONE_PIECE -> Jumpsuit, then confirm
+        composeRule.onNodeWithText("Review Deck").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Draft 1 of 2").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Draft label").performScrollTo().performTextReplacement("Wine Jumpsuit")
+        composeRule.onNodeWithText(GarmentSlot.ONE_PIECE.displayName()).performScrollTo().performClick()
+        composeRule.onNodeWithText("Jumpsuit").performScrollTo().performClick()
+        composeRule.onNodeWithText("Confirm Draft").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Pending Review (1)").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(vm.uiState.value.allItems.any { it.garment.id == "draft_1" && it.garment.slot == GarmentSlot.ONE_PIECE })
+
+        // Sheet advances automatically to Draft 1 of 1 (draft_2); discard from deck
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Draft 1 of 1").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Discard").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Pending Review (1)").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(listOf("draft_2"), repo.discardedDraftIds)
+    }
+
+    @Test
+    fun addGarmentBatchImportTriggerAndOnePieceAccessoryPresetsRender() {
+        var batchImportClicked = false
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = AddGarmentStage.CAPTURE_OR_PICK,
+                        batchProgress = BatchIngestionProgress(
+                            status = BatchIngestionStatus.IDLE,
+                        ),
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                    onBatchImport = { batchImportClicked = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Batch Import").performClick()
+        assertTrue(batchImportClicked)
+    }
+
+    @Test
+    fun addGarmentReviewOnePieceAndAccessorySlotPresetsRender() {
+        val dressPreset = CategoryDefaults.findBySubCategory("Dress")!!
+        val onePieceDraft = DraftGarmentReview(
+            garmentId = "g_dress_ui",
+            imageCutoutPath = "",
+            detectedPrimaryColor = ColorBucket.MAROON_BURGUNDY,
+            detectedLightnessTier = LightnessTier.DARK,
+            top3ColorCandidates = listOf(ColorBucket.MAROON_BURGUNDY, ColorBucket.BLACK, ColorBucket.NAVY),
+            selectedPrimaryColor = ColorBucket.MAROON_BURGUNDY,
+            selectedSecondaryColor = null,
+            selectedLightnessTier = LightnessTier.DARK,
+            selectedPreset = dressPreset,
+            availablePresets = CategoryDefaults.all,
+            selectedSlot = GarmentSlot.ONE_PIECE,
+            name = "Maroon Dress",
+            hasCustomName = false,
+            stockCount = 1,
+            selectedFit = GarmentFit.REGULAR,
+            selectedPattern = GarmentPattern.SOLID,
+            selectedWarmth = WarmthTier.LIGHT,
+            selectedFabric = FabricClass.COTTON_KNIT,
+            selectedFormality = 3,
+            selectedOccasions = setOf(OccasionLane.DATE, OccasionLane.OUTING),
+            isVersatileBridge = false,
+            rainSensitive = false,
+        )
+        var pickedSlot: GarmentSlot? = null
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = AddGarmentStage.REVIEW,
+                        reviewQueue = listOf(onePieceDraft),
+                        currentReviewIndex = 0,
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = { pickedSlot = it },
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Dress").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Kurta Set").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(GarmentSlot.ACCESSORY.displayName()).performScrollTo().performClick()
+        assertEquals(GarmentSlot.ACCESSORY, pickedSlot)
+    }
+
+    @Test
+    fun detailAndLockScreenRenderOnePieceAndAccessorySafely() {
+        val closet = Wardrobe1DFixtures.seedCloset() + listOf(
+            Wardrobe1DFixtures.garment(
+                id = "op_dress_ui",
+                name = "Maroon Midi Dress",
+                slot = GarmentSlot.ONE_PIECE,
+                subCategory = "Dress",
+                primaryColor = ColorBucket.MAROON_BURGUNDY,
+            ),
+            Wardrobe1DFixtures.garment(
+                id = "acc_tote_ui",
+                name = "Cream Tote Bag",
+                slot = GarmentSlot.ACCESSORY,
+                subCategory = "Tote Bag",
+                primaryColor = ColorBucket.OFF_WHITE_CREAM,
+                isVersatileBridge = true,
+            ),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = closet)
+        val lockVm = LockItemBuilderViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+        )
+        lockVm.loadLockedGarment("op_dress_ui")
+
+        composeRule.setContent {
+            val state by lockVm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                LockItemBuilderScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = lockVm::selectLane,
+                    onToggleIgnoreCooldown = lockVm::toggleIgnoreLockedCooldown,
+                    onOpenWeatherSheet = lockVm::openWeatherSheet,
+                    onDismissWeatherSheet = lockVm::dismissWeatherSheet,
+                    onApplyWeather = lockVm::updateWeather,
+                    onWoreThis = lockVm::onWoreThis,
+                    onOpenSwapSheet = lockVm::openSwapSheet,
+                    onDismissSwapSheet = lockVm::dismissSwapSheet,
+                    onConfirmSwap = lockVm::confirmSwap,
+                    onOpenNeverPair = lockVm::openNeverPairDialog,
+                    onDismissNeverPair = lockVm::dismissNeverPairDialog,
+                    onConfirmNeverPair = lockVm::confirmNeverPair,
+                    onDismissBanner = lockVm::dismissBanner,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Wore This").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Maroon Midi Dress").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Wore This").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun detailScreenRendersAccessoryBridgeSwitchAndOnePieceSlotChip() {
+        val closet = Wardrobe1DFixtures.seedCloset() + Wardrobe1DFixtures.garment(
+            id = "acc_tote_detail",
+            name = "Cream Tote Bag",
+            slot = GarmentSlot.ACCESSORY,
+            subCategory = "Tote Bag",
+            primaryColor = ColorBucket.OFF_WHITE_CREAM,
+            isVersatileBridge = true,
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = closet)
+        val detailVm = GarmentDetailViewModel(repository = repo, clockMs = { 1_000_000L })
+        detailVm.loadGarment("acc_tote_detail")
+
+        composeRule.setContent {
+            val state by detailVm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                GarmentDetailScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onBuildOutfitWithThis = {},
+                    onCleanNow = detailVm::markCleanNow,
+                    onUpdateName = detailVm::updateName,
+                    onUpdateStockCount = detailVm::updateStockCount,
+                    onUpdatePrimaryColor = detailVm::updatePrimaryColor,
+                    onUpdateSecondaryColor = detailVm::updateSecondaryColor,
+                    onUpdateFit = detailVm::updateFit,
+                    onUpdatePattern = detailVm::updatePattern,
+                    onUpdateWarmth = detailVm::updateWarmth,
+                    onUpdateFormality = detailVm::updateFormality,
+                    onToggleOccasion = detailVm::toggleOccasion,
+                    onToggleVersatileBridge = detailVm::toggleVersatileBridge,
+                    onToggleRainSensitive = detailVm::toggleRainSensitive,
+                    onSaveChanges = detailVm::saveChanges,
+                    onRequestDelete = detailVm::requestDeleteConfirmation,
+                    onDismissDelete = detailVm::dismissDeleteConfirmation,
+                    onConfirmDelete = { detailVm.confirmDelete {} },
+                    onDismissStatus = detailVm::dismissStatusMessage,
+                    onUpdateSlot = detailVm::updateSlot,
+                    onUpdateFabric = detailVm::updateFabric,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Tote Bag").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Versatile bridge accessory (levels 2–4)")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(GarmentSlot.ONE_PIECE.displayName())
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

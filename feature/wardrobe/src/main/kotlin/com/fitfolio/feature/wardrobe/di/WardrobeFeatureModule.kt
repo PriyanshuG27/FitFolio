@@ -8,6 +8,8 @@ import com.fitfolio.core.database.backup.BackupRestoreResult
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
 import com.fitfolio.core.ml.ingestion.IngestionResult
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
+import com.fitfolio.feature.wardrobe.batch.HiltBatchIngestionGateway
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -115,5 +117,15 @@ object WardrobeFeatureModule {
     ): BackupStreamGateway = HiltBackupStreamGateway(
         context = context.applicationContext,
         backupRestoreManager = backupRestoreManager,
+    )
+
+    @Provides
+    @Singleton
+    fun provideBatchIngestionGateway(
+        @ApplicationContext context: Context,
+        cameraTempFileHelper: CameraTempFileHelper,
+    ): BatchIngestionGateway = HiltBatchIngestionGateway(
+        context = context.applicationContext,
+        cameraTempFileHelper = cameraTempFileHelper,
     )
 }

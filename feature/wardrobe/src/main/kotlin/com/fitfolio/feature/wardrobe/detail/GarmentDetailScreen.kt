@@ -75,6 +75,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitfolio.core.ml.ingestion.IngestionResult
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
@@ -150,6 +151,8 @@ fun GarmentDetailRoute(
         onDismissMannequinFitModal = viewModel::dismissMannequinFitModal,
         onSaveMannequinFit = { x, y, scale -> viewModel.saveMannequinFit(x, y, scale) },
         onSaveMannequinFitWithRotation = viewModel::saveMannequinFit,
+        onUpdateSlot = viewModel::updateSlot,
+        onUpdateFabric = viewModel::updateFabric,
     )
 }
 
@@ -181,6 +184,8 @@ fun GarmentDetailScreen(
     onDismissMannequinFitModal: () -> Unit = {},
     onSaveMannequinFit: (offsetX: Float, offsetY: Float, scale: Float) -> Unit = { _, _, _ -> },
     onSaveMannequinFitWithRotation: ((offsetX: Float, offsetY: Float, scale: Float, rotationDegrees: Float) -> Unit)? = null,
+    onUpdateSlot: ((GarmentSlot) -> Unit)? = null,
+    onUpdateFabric: ((FabricClass) -> Unit)? = null,
 ) {
     var paletteTarget by remember { mutableStateOf<DetailPaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
@@ -466,6 +471,22 @@ fun GarmentDetailScreen(
                                 color = semantic.bronzeAccent,
                             )
 
+                            if (onUpdateSlot != null) {
+                                Text("Slot", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    GarmentSlot.entries.forEach { slot ->
+                                        AtelierPillChip(
+                                            label = slot.displayName(),
+                                            selected = garment.slot == slot,
+                                            onClick = { onUpdateSlot(slot) },
+                                        )
+                                    }
+                                }
+                            }
+
                             Text("Fit", style = MaterialTheme.typography.labelLarge)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -477,6 +498,22 @@ fun GarmentDetailScreen(
                                         selected = garment.fit == fit,
                                         onClick = { onUpdateFit(fit) },
                                     )
+                                }
+                            }
+
+                            if (onUpdateFabric != null) {
+                                Text("Fabric", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FabricClass.entries.forEach { fabric ->
+                                        AtelierPillChip(
+                                            label = fabric.displayName(),
+                                            selected = garment.fabric == fabric,
+                                            onClick = { onUpdateFabric(fabric) },
+                                        )
+                                    }
                                 }
                             }
 
@@ -562,6 +599,22 @@ fun GarmentDetailScreen(
                                     Switch(
                                         checked = garment.rainSensitive,
                                         onCheckedChange = { onToggleRainSensitive() },
+                                    )
+                                }
+                            } else if (garment.slot == GarmentSlot.ACCESSORY) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Versatile bridge accessory (levels 2–4)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = garment.isVersatileBridge,
+                                        onCheckedChange = { onToggleVersatileBridge() },
                                     )
                                 }
                             }

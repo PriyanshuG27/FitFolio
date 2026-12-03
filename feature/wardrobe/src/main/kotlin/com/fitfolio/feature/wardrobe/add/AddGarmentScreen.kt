@@ -84,6 +84,7 @@ import com.fitfolio.core.ml.ingestion.IngestionResult
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.model.CategoryDefault
+import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentFit
@@ -92,6 +93,9 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.R as CoreUiR
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.core.ui.components.AtelierCameraPreview
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
 import com.fitfolio.core.ui.components.AtelierPillChip
@@ -144,6 +148,16 @@ fun AddGarmentRoute(
     ) { uri ->
         if (uri != null) {
             viewModel.onImagesSelected(listOf(uri))
+        }
+    }
+
+    val batchPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(
+            maxItems = BatchIngestionWorker.MAX_BATCH_SIZE,
+        ),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.onBatchImportSelected(uris)
         }
     }
 
@@ -271,6 +285,14 @@ fun AddGarmentRoute(
         onUpdateCustomSubCategory = viewModel::updateCustomSubCategory,
         onUpdateFabric = viewModel::updateFabric,
         onRequestEdgeAiTagFallback = viewModel::requestEdgeAiTagFallback,
+        onBatchImport = {
+            batchPhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onCancelBatchImport = viewModel::cancelBatchImport,
+        onOpenDraftReview = onSaved,
+        onDismissBatchNotice = viewModel::dismissBatchNotice,
     )
 }
 
@@ -305,6 +327,10 @@ fun AddGarmentScreen(
     onUpdateCustomSubCategory: (String) -> Unit = {},
     onUpdateFabric: (FabricClass) -> Unit = {},
     onRequestEdgeAiTagFallback: () -> Unit = {},
+    onBatchImport: () -> Unit = {},
+    onCancelBatchImport: () -> Unit = {},
+    onOpenDraftReview: () -> Unit = {},
+    onDismissBatchNotice: () -> Unit = {},
 ) {
     var activePaletteTarget by remember { mutableStateOf<PaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
@@ -435,6 +461,10 @@ fun AddGarmentScreen(
                 isError = true,
                 onDismiss = onDismissError,
             )
+            AtelierNoticeBanner(
+                text = uiState.batchNotice,
+                onDismiss = onDismissBatchNotice,
+            )
 
             when (uiState.stage) {
                 AddGarmentStage.CAPTURE_OR_PICK -> {
@@ -446,6 +476,15 @@ fun AddGarmentScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        BatchImportStatusCard(
+                            batchProgress = uiState.batchProgress,
+                            onBatchImport = onBatchImport,
+                            onCancelBatchImport = onCancelBatchImport,
+                            onOpenDraftReview = onOpenDraftReview,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                         if (!uiState.modelsStatus.allRequiredReady) {
                             ModelDownloadStatusBanner(
@@ -558,6 +597,126 @@ private fun CaptureModeToggleRow(
                 ),
             ) {
                 Text(label, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchImportStatusCard(
+    batchProgress: BatchIngestionProgress,
+    onBatchImport: () -> Unit,
+    onCancelBatchImport: () -> Unit,
+    onOpenDraftReview: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val title = when (batchProgress.status) {
+        BatchIngestionStatus.QUEUED ->
+            "Batch import queued (${batchProgress.totalCount} photos)"
+        BatchIngestionStatus.RUNNING ->
+            "Batch importing ${batchProgress.completedCount}/${batchProgress.totalCount}..."
+        BatchIngestionStatus.SUCCEEDED -> buildString {
+            append("Imported ${batchProgress.succeededCount} draft")
+            if (batchProgress.succeededCount != 1) append("s")
+            if (batchProgress.failedCount > 0) {
+                append(" • ${batchProgress.failedCount} failed")
+            }
+        }
+        BatchIngestionStatus.FAILED ->
+            batchProgress.errorMessage ?: "Batch import failed"
+        BatchIngestionStatus.CANCELLED ->
+            "Batch import cancelled (${batchProgress.succeededCount} drafts saved)"
+        BatchIngestionStatus.IDLE ->
+            "Batch Gallery Import (up to ${BatchIngestionWorker.MAX_BATCH_SIZE})"
+    }
+
+    val subtitle = when (batchProgress.status) {
+        BatchIngestionStatus.QUEUED,
+        BatchIngestionStatus.RUNNING ->
+            "Processing sequentially on-device; drafts stay isolated until you review."
+        BatchIngestionStatus.SUCCEEDED ->
+            "Ready to review & confirm in your Closet."
+        BatchIngestionStatus.FAILED,
+        BatchIngestionStatus.CANCELLED,
+        BatchIngestionStatus.IDLE ->
+            "Select up to ${BatchIngestionWorker.MAX_BATCH_SIZE} photos to queue in the background as drafts."
+    }
+
+    AtelierStudioCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        containerColor = semantic.studioCard,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                when {
+                    batchProgress.isActive -> {
+                        OutlinedButton(
+                            onClick = onCancelBatchImport,
+                            shape = CircleShape,
+                        ) {
+                            Text("Cancel", maxLines = 1)
+                        }
+                    }
+                    batchProgress.status == BatchIngestionStatus.SUCCEEDED && batchProgress.succeededCount > 0 -> {
+                        FilledTonalButton(
+                            onClick = onOpenDraftReview,
+                            shape = CircleShape,
+                        ) {
+                            Text("Review Drafts", maxLines = 1)
+                        }
+                    }
+                    else -> {
+                        FilledTonalButton(
+                            onClick = onBatchImport,
+                            shape = CircleShape,
+                        ) {
+                            Text("Batch Import", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            if (batchProgress.isActive) {
+                if (batchProgress.totalCount > 0 && batchProgress.status == BatchIngestionStatus.RUNNING) {
+                    LinearProgressIndicator(
+                        progress = { batchProgress.progressFraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            } else if (batchProgress.status == BatchIngestionStatus.SUCCEEDED) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onBatchImport) {
+                        Text("Import More Batch", maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -973,6 +1132,7 @@ private fun ReviewGarmentStage(
 ) {
     val slotPresets = remember(draft.availablePresets, draft.selectedSlot) {
         draft.availablePresets.filter { it.slot == draft.selectedSlot }
+            .ifEmpty { CategoryDefaults.forSlot(draft.selectedSlot) }
     }
     val semantic = FitFolioThemeTokens.semantic
 
@@ -1035,18 +1195,17 @@ private fun ReviewGarmentStage(
                     style = FitFolioEditorialText.eyebrow,
                     color = semantic.bronzeAccent,
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    GarmentSlot.entries.forEachIndexed { index, slot ->
-                        SegmentedButton(
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GarmentSlot.entries.forEach { slot ->
+                        AtelierPillChip(
+                            label = slot.displayName(),
                             selected = draft.selectedSlot == slot,
                             onClick = { onSelectSlotFilter(slot) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = GarmentSlot.entries.size,
-                            ),
-                        ) {
-                            Text(slot.displayName(), maxLines = 1)
-                        }
+                        )
                     }
                 }
                 Row(
@@ -1243,6 +1402,22 @@ private fun ReviewGarmentStage(
                                 Switch(
                                     checked = draft.rainSensitive,
                                     onCheckedChange = { onToggleRainSensitive() },
+                                )
+                            }
+                        } else if (draft.selectedSlot == GarmentSlot.ACCESSORY) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Versatile bridge accessory (levels 2–4)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = draft.isVersatileBridge,
+                                    onCheckedChange = { onToggleVersatileBridge() },
                                 )
                             }
                         }
