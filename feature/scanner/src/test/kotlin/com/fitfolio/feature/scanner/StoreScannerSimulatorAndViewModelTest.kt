@@ -237,7 +237,8 @@ class StoreScannerSimulatorAndViewModelTest {
             lane = OccasionLane.DATE,
             weather = WeatherContext(tempC = 22.0, precipProb = 0.0),
             nowEpochMs = 1_000L,
-            profiles = StoreScannerFixtures.defaultColorProfiles(),
+            profiles = StoreScannerFixtures.defaultColorProfiles() +
+                UserColorProfile(ColorBucket.OLIVE, faceModifier = 0.8),
         )
 
         val onePieceReport = simulator.simulate(
@@ -616,11 +617,13 @@ class StoreScannerSimulatorAndViewModelTest {
         )
 
         val simulator = StoreScannerSimulator()
+        val oliveProfiles = StoreScannerFixtures.defaultColorProfiles() +
+            UserColorProfile(ColorBucket.OLIVE, faceModifier = 0.8)
         val ctx = ScoringContext.fromProfiles(
             lane = OccasionLane.COLLEGE,
-            weather = WeatherContext(tempC = 20.0, precipProb = 0.0),
+            weather = WeatherContext(tempC = 17.0, precipProb = 0.0),
             nowEpochMs = 1_000L,
-            profiles = StoreScannerFixtures.defaultColorProfiles(),
+            profiles = oliveProfiles,
             embeddingsByGarmentId = closetEmbeddings.associateBy { it.garmentId },
         )
 
@@ -652,7 +655,8 @@ class StoreScannerSimulatorAndViewModelTest {
         val repo = FakeScannerRepository(
             initialGarments = closet,
             initialEmbeddings = closetEmbeddings,
-            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialColorProfiles = oliveProfiles,
+            initialWeather = WeatherContext(tempC = 17.0, precipProb = 0.0),
             initialWishlistItems = listOf(candidateA, candidateB),
             storagePaths = storagePaths,
         )
