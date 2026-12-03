@@ -171,9 +171,10 @@ internal class FakeScannerRepository(
         deleteWishlistCalls++
         val existing = wishlistFlow.value.firstOrNull { it.id == id }
         wishlistFlow.value = wishlistFlow.value.filterNot { it.id == id }
-        if (existing != null && existing.cutoutPath.isNotEmpty() && storagePaths != null) {
+        val paths = storagePaths
+        if (existing != null && existing.cutoutPath.isNotEmpty() && paths != null) {
             runCatching {
-                CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, existing.cutoutPath)
+                CutoutPathValidator.resolveWishlistFile(paths.wishlistDir, existing.cutoutPath)
             }.getOrNull()?.takeIf { it.exists() }?.delete()
         }
     }
@@ -182,14 +183,15 @@ internal class FakeScannerRepository(
         promoteWishlistCalls++
         val item = wishlistFlow.value.firstOrNull { it.id == wishlistId } ?: return null
         val newGarmentId = "g_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        val targetCutoutName = if (item.cutoutPath.isNotEmpty() && storagePaths != null) {
-            val src = CutoutPathValidator.resolveWishlistFile(storagePaths.wishlistDir, item.cutoutPath)
+        val paths = storagePaths
+        val targetCutoutName = if (item.cutoutPath.isNotEmpty() && paths != null) {
+            val src = CutoutPathValidator.resolveWishlistFile(paths.wishlistDir, item.cutoutPath)
             if (!src.exists() || !src.isFile) {
                 throw IllegalStateException("Missing wishlist cutout file: ${item.cutoutPath}")
             }
-            storagePaths.cutoutsDir.mkdirs()
+            paths.cutoutsDir.mkdirs()
             val fileName = CutoutPathValidator.extractWishlistFilename(item.cutoutPath)
-            val dst = CutoutPathValidator.resolveCutoutFile(storagePaths.cutoutsDir, fileName)
+            val dst = CutoutPathValidator.resolveCutoutFile(paths.cutoutsDir, fileName)
             if (dst.exists()) {
                 dst.delete()
             }
