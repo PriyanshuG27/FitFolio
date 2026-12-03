@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -43,7 +42,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -72,7 +70,7 @@ class OnboardingStyleQuizTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val testDispatcher = StandardTestDispatcher()
+    private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var context: Context
     private lateinit var onboardingPrefs: FitFolioOnboardingPreferences
 
@@ -97,7 +95,7 @@ class OnboardingStyleQuizTest {
     }
 
     @Test
-    fun welcomeSkipMarksOnboardingCompletedCleanlyWithoutTouchingWardrobe() = runTest {
+    fun welcomeSkipMarksOnboardingCompletedCleanlyWithoutTouchingWardrobe() = runTest(testDispatcher) {
         val repo = FakeStyleQuizRepository()
         val gateway = FakeQuizGateway()
         val modelManager = FakeQuizModelManager()
@@ -125,7 +123,7 @@ class OnboardingStyleQuizTest {
     }
 
     @Test
-    fun completingAll10StyleQuizCardsSeedsUserTasteModelWithoutTouchingGarmentsOrWoreCounts() = runTest {
+    fun completingAll10StyleQuizCardsSeedsUserTasteModelWithoutTouchingGarmentsOrWoreCounts() = runTest(testDispatcher) {
         val repo = FakeStyleQuizRepository()
         val gateway = FakeQuizGateway()
         val modelManager = FakeQuizModelManager()
@@ -181,7 +179,7 @@ class OnboardingStyleQuizTest {
     }
 
     @Test
-    fun partialSkippedAndUndoneQuizCardsSeedRatedSubsetOnTopOfExistingState() = runTest {
+    fun partialSkippedAndUndoneQuizCardsSeedRatedSubsetOnTopOfExistingState() = runTest(testDispatcher) {
         val existingResponses = listOf(
             StyleQuizResponse(StyleQuizSeeder.defaultDeck[0], OutfitRatingLevel.GOOD),
             StyleQuizResponse(StyleQuizSeeder.defaultDeck[1], OutfitRatingLevel.LOVE),
@@ -197,8 +195,10 @@ class OnboardingStyleQuizTest {
 
         // Rate card 0, undo it, skip card 0, skip card 1, rate remaining 8 cards -> 8 rated + 2 skipped
         vm.rateStyleQuizCard(OutfitRatingLevel.PASS)
+        advanceUntilIdle()
         assertEquals(1, vm.uiState.value.quizCurrentIndex)
         vm.undoLastQuizCard()
+        advanceUntilIdle()
         assertEquals(0, vm.uiState.value.quizCurrentIndex)
         assertEquals(0, vm.uiState.value.quizResponsesCount)
 
@@ -218,7 +218,7 @@ class OnboardingStyleQuizTest {
     }
 
     @Test
-    fun skippingAllQuizCardsOrSkippingQuizLeavesTasteModelAndWardrobeUntouched() = runTest {
+    fun skippingAllQuizCardsOrSkippingQuizLeavesTasteModelAndWardrobeUntouched() = runTest(testDispatcher) {
         val repo = FakeStyleQuizRepository()
         val vm = OnboardingViewModel(repo, FakeQuizGateway(), FakeQuizModelManager(), onboardingPrefs)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
@@ -239,6 +239,7 @@ class OnboardingStyleQuizTest {
 
         // Retake and skip the entire quiz to advance straight to FACE_SCAN
         vm.retakeStyleQuiz()
+        advanceUntilIdle()
         assertFalse(vm.uiState.value.isQuizCompleted)
         assertEquals(0, vm.uiState.value.quizCurrentIndex)
         vm.skipStyleQuiz()
@@ -290,6 +291,7 @@ class OnboardingStyleQuizTest {
             }
         }
 
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Private Wardrobe AI").assertIsDisplayed()
         composeRule.onNodeWithText("$0").assertIsDisplayed()
         composeRule.onNodeWithText("Offline").assertIsDisplayed()
@@ -349,6 +351,7 @@ class OnboardingStyleQuizTest {
             }
         }
 
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Get Started").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Card 1 of 10").fetchSemanticsNodes().isNotEmpty()
@@ -431,6 +434,7 @@ class OnboardingStyleQuizTest {
             }
         }
 
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Download All AI Models (Required)").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Style Quiz").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
