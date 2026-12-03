@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -741,10 +742,10 @@ class Wardrobe1DScreensTest {
         // Open Review Deck modal sheet, edit name & slot -> ONE_PIECE -> Jumpsuit, then confirm
         composeRule.onNodeWithText("Review Deck").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Draft 1 of 2").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Draft label").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Draft label").performScrollTo().performTextReplacement("Wine Jumpsuit")
-        composeRule.onNodeWithText(GarmentSlot.ONE_PIECE.displayName()).performScrollTo().performClick()
+        composeRule.onAllNodesWithText(GarmentSlot.ONE_PIECE.displayName()).onLast().performScrollTo().performClick()
         composeRule.onNodeWithText("Jumpsuit").performScrollTo().performClick()
         composeRule.onNodeWithText("Confirm Draft").performScrollTo().performClick()
 
@@ -871,7 +872,7 @@ class Wardrobe1DScreensTest {
             }
         }
 
-        composeRule.onNodeWithText("Dress").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Dress").onFirst().performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Kurta Set").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(GarmentSlot.ACCESSORY.displayName()).performScrollTo().performClick()
         assertEquals(GarmentSlot.ACCESSORY, pickedSlot)
