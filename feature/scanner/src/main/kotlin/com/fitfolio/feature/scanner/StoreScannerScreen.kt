@@ -76,6 +76,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -451,73 +453,79 @@ fun StoreScannerScreen(
                 onDismiss = onDismissStatusMessage,
             )
 
-            when (uiState.activeTab) {
-                StoreScannerTab.WISHLIST -> {
-                    WishlistStage(
-                        uiState = uiState,
-                        wishlistDir = resolvedWishlistDir,
-                        onSelectLane = onSelectLane,
-                        onSwitchToScanner = { onSelectTab(StoreScannerTab.SCAN) },
-                        onSelectCompareCandidateA = onSelectCompareCandidateA,
-                        onSelectCompareCandidateB = onSelectCompareCandidateB,
-                        onBoughtThis = onBoughtThis,
-                        onDeleteWishlistItem = onDeleteWishlistItem,
-                        onOpenGarmentDetail = onOpenGarmentDetail,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                StoreScannerTab.SCAN -> when (uiState.stage) {
-                    StoreScannerStage.CAPTURE -> {
-                        CaptureRackStage(
-                            cameraPermission = uiState.cameraPermission,
-                            isCapturingPhoto = uiState.isCapturingPhoto,
-                            modelsStatus = uiState.modelsStatus,
-                            onRequestCameraPermission = onRequestCameraPermission,
-                            onOpenAppSettings = onOpenAppSettings,
-                            onPickFromGallery = onPickFromGallery,
-                            onCapturePhoto = onCapturePhoto,
-                            onDownloadModelsOnWifi = onDownloadModelsOnWifi,
-                            onCancelDownloads = onCancelDownloads,
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                when (uiState.activeTab) {
+                    StoreScannerTab.WISHLIST -> {
+                        WishlistStage(
+                            uiState = uiState,
+                            wishlistDir = resolvedWishlistDir,
+                            onSelectLane = onSelectLane,
+                            onSwitchToScanner = { onSelectTab(StoreScannerTab.SCAN) },
+                            onSelectCompareCandidateA = onSelectCompareCandidateA,
+                            onSelectCompareCandidateB = onSelectCompareCandidateB,
+                            onBoughtThis = onBoughtThis,
+                            onDeleteWishlistItem = onDeleteWishlistItem,
+                            onOpenGarmentDetail = onOpenGarmentDetail,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
 
-                    StoreScannerStage.ANALYZING -> {
-                        AnalyzingStage(modifier = Modifier.fillMaxSize())
-                    }
-
-                    StoreScannerStage.REPORT -> {
-                        val draft = uiState.draft
-                        val report = uiState.report
-                        if (draft != null && report != null) {
-                            ScannerReportStage(
-                                uiState = uiState,
-                                draft = draft,
-                                report = report,
-                                onSelectLane = onSelectLane,
-                                onSelectPrimaryColor = onSelectPrimaryColor,
-                                onOpenPrimaryPalette = { activePaletteTarget = ScannerPaletteTarget.PRIMARY },
-                                onOpenSecondaryPalette = { activePaletteTarget = ScannerPaletteTarget.SECONDARY },
-                                onSelectSlotFilter = onSelectSlotFilter,
-                                onSelectCategoryPreset = onSelectCategoryPreset,
-                                onUpdateCustomSubCategory = onUpdateCustomSubCategory,
-                                onUpdateFit = onUpdateFit,
-                                onUpdatePattern = onUpdatePattern,
-                                onUpdateFabric = onUpdateFabric,
-                                onUpdateWarmth = onUpdateWarmth,
-                                onUpdateFormality = onUpdateFormality,
-                                onToggleOccasion = onToggleOccasion,
-                                onToggleMoreAttributes = onToggleMoreAttributes,
-                                onUpdateBrandNote = onUpdateBrandNote,
-                                onUpdatePriceNote = onUpdatePriceNote,
-                                onSaveToWishlist = onSaveToWishlist,
-                                onOpenWishlist = { onSelectTab(StoreScannerTab.WISHLIST) },
+                    StoreScannerTab.SCAN -> when (uiState.stage) {
+                        StoreScannerStage.CAPTURE -> {
+                            CaptureRackStage(
+                                cameraPermission = uiState.cameraPermission,
+                                isCapturingPhoto = uiState.isCapturingPhoto,
+                                modelsStatus = uiState.modelsStatus,
+                                onRequestCameraPermission = onRequestCameraPermission,
+                                onOpenAppSettings = onOpenAppSettings,
+                                onPickFromGallery = onPickFromGallery,
+                                onCapturePhoto = onCapturePhoto,
                                 onDownloadModelsOnWifi = onDownloadModelsOnWifi,
                                 onCancelDownloads = onCancelDownloads,
-                                onOpenGarmentDetail = onOpenGarmentDetail,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        }
+
+                        StoreScannerStage.ANALYZING -> {
+                            AnalyzingStage(modifier = Modifier.fillMaxSize())
+                        }
+
+                        StoreScannerStage.REPORT -> {
+                            val draft = uiState.draft
+                            val report = uiState.report
+                            if (draft != null && report != null) {
+                                ScannerReportStage(
+                                    uiState = uiState,
+                                    draft = draft,
+                                    report = report,
+                                    onSelectLane = onSelectLane,
+                                    onSelectPrimaryColor = onSelectPrimaryColor,
+                                    onOpenPrimaryPalette = { activePaletteTarget = ScannerPaletteTarget.PRIMARY },
+                                    onOpenSecondaryPalette = { activePaletteTarget = ScannerPaletteTarget.SECONDARY },
+                                    onSelectSlotFilter = onSelectSlotFilter,
+                                    onSelectCategoryPreset = onSelectCategoryPreset,
+                                    onUpdateCustomSubCategory = onUpdateCustomSubCategory,
+                                    onUpdateFit = onUpdateFit,
+                                    onUpdatePattern = onUpdatePattern,
+                                    onUpdateFabric = onUpdateFabric,
+                                    onUpdateWarmth = onUpdateWarmth,
+                                    onUpdateFormality = onUpdateFormality,
+                                    onToggleOccasion = onToggleOccasion,
+                                    onToggleMoreAttributes = onToggleMoreAttributes,
+                                    onUpdateBrandNote = onUpdateBrandNote,
+                                    onUpdatePriceNote = onUpdatePriceNote,
+                                    onSaveToWishlist = onSaveToWishlist,
+                                    onOpenWishlist = { onSelectTab(StoreScannerTab.WISHLIST) },
+                                    onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                                    onCancelDownloads = onCancelDownloads,
+                                    onOpenGarmentDetail = onOpenGarmentDetail,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }
@@ -572,7 +580,9 @@ private fun ScannerTabBar(
             selected = activeTab == StoreScannerTab.WISHLIST,
             enabled = wishlistEnabled,
             onClick = { onSelectTab(StoreScannerTab.WISHLIST) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("scanner_tab_wishlist"),
             selectedContainer = semantic.bronzeAccent,
             selectedContent = semantic.onBronzeAccent,
         )
@@ -1436,6 +1446,7 @@ private fun SaveToWishlistCard(
     onOpenWishlist: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val focusManager = LocalFocusManager.current
     AtelierStudioCard(
         shape = RoundedCornerShape(22.dp),
         containerColor = semantic.studioCard,
@@ -1462,7 +1473,9 @@ private fun SaveToWishlistCard(
                     label = { Text("Brand (optional)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("scanner_brand_note_input"),
                 )
                 OutlinedTextField(
                     value = priceNoteInput,
@@ -1470,7 +1483,9 @@ private fun SaveToWishlistCard(
                     label = { Text("Price (optional)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(0.75f),
+                    modifier = Modifier
+                        .weight(0.75f)
+                        .testTag("scanner_price_note_input"),
                 )
             }
             if (isSaved) {
@@ -1483,7 +1498,8 @@ private fun SaveToWishlistCard(
                         shape = CircleShape,
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 46.dp),
+                            .defaultMinSize(minHeight = 46.dp)
+                            .testTag("scanner_saved_view_wishlist_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
@@ -1496,12 +1512,16 @@ private fun SaveToWishlistCard(
                 }
             } else {
                 Button(
-                    onClick = onSaveToWishlist,
+                    onClick = {
+                        focusManager.clearFocus()
+                        onSaveToWishlist()
+                    },
                     enabled = !isSaving,
                     shape = CircleShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 46.dp)
+                        .testTag("scanner_save_to_wishlist_button")
                         .pressableScale(enabled = !isSaving),
                 ) {
                     if (isSaving) {

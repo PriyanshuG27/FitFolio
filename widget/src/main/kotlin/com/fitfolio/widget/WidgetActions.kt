@@ -101,7 +101,7 @@ class ShuffleOutfitActionCallback : ActionCallback {
 }
 
 /**
- * 1-tap `Wore It` ActionCallback executing wear logging (`recordWoreThis`), updating `item_pair_graph`
+ * 1-tap `Wore It` ActionCallback executing wear logging (`recordWoreOutfit`), updating `item_pair_graph`
  * & laundry cooldowns, and refreshing widget state without opening the app.
  */
 class WoreItActionCallback : ActionCallback {
@@ -123,8 +123,10 @@ class WoreItActionCallback : ActionCallback {
     internal companion object {
         val PARAM_TOP_ID: ActionParameters.Key<String> = ActionParameters.Key("top_id")
         val PARAM_BOTTOM_ID: ActionParameters.Key<String> = ActionParameters.Key("bottom_id")
+        val PARAM_ONE_PIECE_ID: ActionParameters.Key<String> = ActionParameters.Key("one_piece_id")
         val PARAM_FOOTWEAR_ID: ActionParameters.Key<String> = ActionParameters.Key("footwear_id")
         val PARAM_LAYER_ID: ActionParameters.Key<String> = ActionParameters.Key("layer_id")
+        val PARAM_ACCESSORY_ID: ActionParameters.Key<String> = ActionParameters.Key("accessory_id")
 
         private fun resolveAndVerifyRequiredId(
             provided: String?,
@@ -135,13 +137,13 @@ class WoreItActionCallback : ActionCallback {
             else -> null
         }
 
-        private fun resolveAndVerifyOptionalLayerId(
+        private fun resolveAndVerifyOptionalSlotId(
             provided: String?,
-            activeLayerId: String?,
+            activeSlotId: String?,
         ): Pair<Boolean, String?> = when {
-            provided == null -> true to activeLayerId
-            provided.isEmpty() -> (activeLayerId == null) to null
-            isValidWidgetGarmentId(provided) && provided == activeLayerId -> true to provided
+            provided == null -> true to activeSlotId
+            provided.isEmpty() -> (activeSlotId == null) to null
+            isValidWidgetGarmentId(provided) && provided == activeSlotId -> true to provided
             else -> false to null
         }
 
@@ -157,23 +159,37 @@ class WoreItActionCallback : ActionCallback {
             val payload = WidgetStateCodec.read(prefs)
             val active = payload.activeOutfit() ?: return false
 
-            val topId = resolveAndVerifyRequiredId(parameters[PARAM_TOP_ID], active.top.id) ?: return false
-            val bottomId = resolveAndVerifyRequiredId(parameters[PARAM_BOTTOM_ID], active.bottom.id) ?: return false
-            val footwearId = resolveAndVerifyRequiredId(parameters[PARAM_FOOTWEAR_ID], active.footwear.id) ?: return false
-            val (layerValid, layerId) = resolveAndVerifyOptionalLayerId(parameters[PARAM_LAYER_ID], active.layer?.id)
-            if (!layerValid) return false
+            val isOnePiece = active.onePiece != null && active.top == null && active.bottom == null
+            val isTwoPiece = active.onePiece == null && active.top != null && active.bottom != null
+            if (!isOnePiece && !isTwoPiece) return false
 
-            val distinctCheck = listOfNotNull(topId, bottomId, footwearId, layerId)
+            val (topValid, topId) = resolveAndVerifyOptionalSlotId(parameters[PARAM_TOP_ID], active.top?.id)
+            val (bottomValid, bottomId) = resolveAndVerifyOptionalSlotId(parameters[PARAM_BOTTOM_ID], active.bottom?.id)
+            val (onePieceValid, onePieceId) = resolveAndVerifyOptionalSlotId(parameters[PARAM_ONE_PIECE_ID], active.onePiece?.id)
+            val footwearId = resolveAndVerifyRequiredId(parameters[PARAM_FOOTWEAR_ID], active.footwear.id)
+            val (layerValid, layerId) = resolveAndVerifyOptionalSlotId(parameters[PARAM_LAYER_ID], active.layer?.id)
+            val (accessoryValid, accessoryId) = resolveAndVerifyOptionalSlotId(parameters[PARAM_ACCESSORY_ID], active.accessory?.id)
+            if (!topValid || !bottomValid || !onePieceValid || footwearId == null || !layerValid || !accessoryValid) {
+                return false
+            }
+
+            val hasStandard = onePieceId == null && topId != null && bottomId != null
+            val hasOnePiece = onePieceId != null && topId == null && bottomId == null
+            if (!hasStandard && !hasOnePiece) return false
+
+            val distinctCheck = listOfNotNull(topId, bottomId, onePieceId, footwearId, layerId, accessoryId)
             if (distinctCheck.any { !isValidWidgetGarmentId(it) } || distinctCheck.distinct().size != distinctCheck.size) {
                 return false
             }
 
             val (loggedOk, banner) = try {
-                repository.recordWoreThis(
+                repository.recordWoreOutfit(
                     topId = topId,
                     bottomId = bottomId,
+                    onePieceId = onePieceId,
                     footwearId = footwearId,
                     layerId = layerId,
+                    accessoryIds = listOfNotNull(accessoryId),
                     lane = active.lane,
                     tempC = active.tempCRounded.toDouble(),
                     ruleScore = active.scoreRounded.toDouble(),

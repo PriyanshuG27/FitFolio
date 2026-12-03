@@ -56,7 +56,7 @@ object WidgetRefreshHelper {
         scoringEngine: OutfitScoringEngine = OutfitScoringEngine.Default,
         statusBanner: String? = null,
     ): WidgetStatePayload {
-        val garments = repository.getAllGarments(nowEpochMs)
+        val garments = repository.getAllGarments(nowEpochMs).filterNot { it.isDraft }
         val weather = repository.getWeather() ?: WeatherContext()
         val preferredLane = defaultLaneForTime(nowEpochMs)
 
@@ -232,5 +232,7 @@ object WidgetRefreshHelper {
         GarmentSlot.LAYER -> "Layer"
         GarmentSlot.BOTTOM -> "Bottom"
         GarmentSlot.FOOTWEAR -> "Shoes"
+        GarmentSlot.ONE_PIECE -> "One-Piece"
+        GarmentSlot.ACCESSORY -> "Accessory"
     }
 }

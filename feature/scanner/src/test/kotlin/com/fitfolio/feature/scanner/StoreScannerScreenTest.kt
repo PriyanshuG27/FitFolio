@@ -3,13 +3,16 @@ package com.fitfolio.feature.scanner
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.storage.StoragePaths
@@ -358,42 +361,101 @@ class StoreScannerScreenTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Save to Wishlist").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Brand (optional)").performScrollTo().performTextReplacement("COS")
-        composeRule.onNodeWithText("Price (optional)").performScrollTo().performTextReplacement("$68")
-        composeRule.onNodeWithText("Save to Wishlist").performScrollTo().performClick()
-
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            vm.uiState.value.wishlistItems.size == 2 &&
-                vm.uiState.value.savedWishlistItemId != null &&
-                composeRule.onAllNodesWithText("Saved • View Wishlist").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onNodeWithTag("scanner_brand_note_input")
+            .performScrollTo()
+            .performTextReplacement("COS")
+        composeRule.onNodeWithTag("scanner_price_note_input")
+            .performScrollTo()
+            .performTextReplacement("$68")
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.brandNoteInput == "COS" &&
+                vm.uiState.value.priceNoteInput == "$68"
         }
+        assertNull(vm.uiState.value.errorMessage)
+
+        composeRule.onNodeWithTag("scanner_save_to_wishlist_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+
+        try {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                val state = vm.uiState.value
+                state.errorMessage != null || (
+                    state.wishlistItems.size == 2 &&
+                        state.savedWishlistItemId != null &&
+                        composeRule.onAllNodesWithText("Saved • View Wishlist").fetchSemanticsNodes().isNotEmpty()
+                    )
+            }
+        } catch (t: Throwable) {
+            val s = vm.uiState.value
+            throw AssertionError(
+                "Save to Wishlist timed out: stage=${s.stage}, tab=${s.activeTab}, " +
+                    "err=${s.errorMessage}, savedId=${s.savedWishlistItemId}, count=${s.wishlistItems.size}, " +
+                    "saving=${s.isSavingToWishlist}, brand='${s.brandNoteInput}', price='${s.priceNoteInput}', " +
+                    "status=${s.statusMessage}",
+                t,
+            )
+        }
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(2, vm.uiState.value.wishlistItems.size)
+        assertTrue(vm.uiState.value.savedWishlistItemId != null)
+        composeRule.onNodeWithTag("scanner_saved_view_wishlist_button").performScrollTo().assertIsDisplayed()
         assertEquals("COS", vm.uiState.value.wishlistItems.first().brandNote)
         assertEquals("$68", vm.uiState.value.wishlistItems.first().priceNote)
         assertTrue("cutoutsDir must still be empty", storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
 
         // Switch to Wishlist tab and verify 2-up Side-by-Side Comparison card
-        composeRule.onNodeWithText("Wishlist").performClick()
+        composeRule.onNodeWithText("Wishlist").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_tab_wishlist").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Compare A vs B").fetchSemanticsNodes().isNotEmpty()
+            vm.uiState.value.activeTab == StoreScannerTab.WISHLIST &&
+                composeRule.onAllNodesWithText("Compare A vs B").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("wishlist_comparison_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Compare A vs B").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Winner:", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        assertEquals(2, composeRule.onAllNodesWithText("Bought This").fetchSemanticsNodes().size)
 
         // Tap 1-tap "Bought This" on first wishlist card -> promotes to garments & moves cutout
         val firstWishlistId = vm.uiState.value.wishlistItems.first().id
-        composeRule.onAllNodesWithText("Bought This").onFirst().performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            vm.uiState.value.wishlistItems.size == 1 &&
-                vm.uiState.value.wishlistItems.none { it.id == firstWishlistId } &&
-                composeRule.onAllNodesWithText("Remove").fetchSemanticsNodes().size == 1
+        composeRule.onNodeWithTag("wishlist_bought_this_$firstWishlistId")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        try {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                val state = vm.uiState.value
+                state.errorMessage != null || (
+                    state.wishlistItems.size == 1 &&
+                        state.wishlistItems.none { it.id == firstWishlistId } &&
+                        composeRule.onAllNodesWithText("Remove").fetchSemanticsNodes().size == 1
+                    )
+            }
+        } catch (t: Throwable) {
+            val s = vm.uiState.value
+            throw AssertionError(
+                "Bought This timed out: err=${s.errorMessage}, promoting=${s.promotingWishlistId}, " +
+                    "count=${s.wishlistItems.size}, closet=${s.closetSize}, status=${s.statusMessage}",
+                t,
+            )
         }
+        assertNull(vm.uiState.value.errorMessage)
         assertEquals(closet.size + 1, repo.garmentsFlow.value.size)
 
         // Tap "Remove" on the remaining wishlist item -> deletes row and cleans up file
-        composeRule.onNodeWithText("Remove").performScrollTo().performClick()
+        val remainingWishlistId = vm.uiState.value.wishlistItems.single().id
+        composeRule.onNodeWithTag("wishlist_remove_$remainingWishlistId")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            vm.uiState.value.wishlistItems.isEmpty()
+            val state = vm.uiState.value
+            state.errorMessage != null || state.wishlistItems.isEmpty()
         }
+        assertNull(vm.uiState.value.errorMessage)
+        assertTrue(vm.uiState.value.wishlistItems.isEmpty())
         assertFalse(File(storagePaths.wishlistDir, "wish_dress.webp").exists())
     }
 }

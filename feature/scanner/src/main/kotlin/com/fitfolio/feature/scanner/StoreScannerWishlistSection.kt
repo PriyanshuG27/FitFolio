@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -210,6 +211,7 @@ private fun WishlistComparisonCard(
     val evalB = metricsB.evaluated
 
     AtelierStudioCard(
+        modifier = Modifier.testTag("wishlist_comparison_card"),
         shape = RoundedCornerShape(24.dp),
         containerColor = semantic.studioCard,
         borderColor = semantic.bronzeAccent.copy(alpha = 0.35f),
@@ -658,6 +660,7 @@ private fun WishlistCandidateCard(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 44.dp)
+                        .testTag("wishlist_remove_${item.id}")
                         .pressableScale(enabled = !anyPromoting),
                 ) {
                     Icon(
@@ -676,6 +679,7 @@ private fun WishlistCandidateCard(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 44.dp)
+                        .testTag("wishlist_bought_this_${item.id}")
                         .pressableScale(enabled = !anyPromoting),
                 ) {
                     if (isPromoting) {

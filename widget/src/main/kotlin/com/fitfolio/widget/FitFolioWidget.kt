@@ -273,10 +273,12 @@ internal fun FitFolioWidgetContent(
                     text = "Wore It",
                     onClick = actionRunCallback<WoreItActionCallback>(
                         parameters = actionParametersOf(
-                            WoreItActionCallback.PARAM_TOP_ID to active.top.id,
-                            WoreItActionCallback.PARAM_BOTTOM_ID to active.bottom.id,
+                            WoreItActionCallback.PARAM_TOP_ID to (active.top?.id ?: ""),
+                            WoreItActionCallback.PARAM_BOTTOM_ID to (active.bottom?.id ?: ""),
+                            WoreItActionCallback.PARAM_ONE_PIECE_ID to (active.onePiece?.id ?: ""),
                             WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
                             WoreItActionCallback.PARAM_LAYER_ID to (active.layer?.id ?: ""),
+                            WoreItActionCallback.PARAM_ACCESSORY_ID to (active.accessory?.id ?: ""),
                         ),
                     ),
                     colors = ButtonDefaults.buttonColors(
