@@ -532,6 +532,7 @@ class Wardrobe1DScreensTest {
     fun settingsScreenRendersPhase3Entries() {
         var faceClicked = false
         var packClicked = false
+        var backupClicked = false
 
         composeRule.setContent {
             FitFolioTheme(darkTheme = false) {
@@ -555,6 +556,7 @@ class Wardrobe1DScreensTest {
                     onCancelDownloads = {},
                     onDeleteModels = {},
                     onDismissStatus = {},
+                    onOpenBackupRestore = { backupClicked = true },
                 )
             }
         }
@@ -564,6 +566,9 @@ class Wardrobe1DScreensTest {
         assertTrue(faceClicked)
         composeRule.onNodeWithText("Open Trip Packing").performClick()
         assertTrue(packClicked)
+        composeRule.onNodeWithText("Encrypted Vault Backup & Restore").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Open Backup & Restore").performScrollTo().performClick()
+        assertTrue(backupClicked)
         composeRule.onNodeWithText("Lumen Cutout High-Res").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Edge-AI (AICore / SmolVLM2)").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Download Full AI Suite (Vision + Cutout + Face + Edge-VLM)")

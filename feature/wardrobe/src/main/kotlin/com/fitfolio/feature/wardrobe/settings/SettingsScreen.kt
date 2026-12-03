@@ -63,6 +63,7 @@ fun SettingsRoute(
     onOpenTripPacking: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
+    onOpenBackupRestore: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val themeMode by FitFolioThemePreferences.themeMode.collectAsStateWithLifecycle()
@@ -86,6 +87,7 @@ fun SettingsRoute(
         themeMode = themeMode,
         onSelectThemeMode = { mode -> FitFolioThemePreferences.setThemeMode(context, mode) },
         onDownloadAllModels = viewModel::downloadAllModelsOnWifi,
+        onOpenBackupRestore = onOpenBackupRestore,
         modifier = modifier,
     )
 }
@@ -111,6 +113,7 @@ fun SettingsScreen(
     onSelectThemeMode: ((FitFolioThemeMode) -> Unit)? = null,
     onPrepareEdgeAi: () -> Unit = {},
     onDownloadAllModels: () -> Unit = {},
+    onOpenBackupRestore: () -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
 
@@ -275,6 +278,51 @@ fun SettingsScreen(
                             .pressableScale(),
                     ) {
                         Text("Open Trip Packing")
+                    }
+                }
+            }
+
+            // 2b. Encrypted Vault Backup & Restore Entry
+            AtelierStudioCard(containerColor = semantic.studioCard) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = semantic.cutoutStage,
+                            border = BorderStroke(1.dp, semantic.cutoutBorder),
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_backup),
+                                    contentDescription = null,
+                                    tint = semantic.bronzeAccent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Encrypted Vault Backup & Restore",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    Text(
+                        text = "Export or restore your local SQLite wardrobe, cutout archive, and wishlist as an offline .zip bundle.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenBackupRestore,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 46.dp)
+                            .pressableScale(),
+                    ) {
+                        Text("Open Backup & Restore")
                     }
                 }
             }

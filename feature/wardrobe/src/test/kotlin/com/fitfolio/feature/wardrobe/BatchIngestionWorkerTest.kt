@@ -20,11 +20,16 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
-import com.fitfolio.core.ml.classifier.FashionPromptClassifier
+import com.fitfolio.core.ml.classifier.FashionClassification
+import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
-import com.fitfolio.core.ml.vision.DefaultGarmentVisionTagger
-import com.fitfolio.core.ml.vision.VisionEmbeddingExtractor
+import com.fitfolio.core.ml.vision.GarmentVisionTagger
+import com.fitfolio.core.ml.vision.VisionBatchOutcome
+import com.fitfolio.core.ml.vision.VisionTagPrediction
+import com.fitfolio.core.model.CategoryDefaults
+import com.fitfolio.core.model.GarmentPattern
+import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.feature.wardrobe.batch.HiltBatchIngestionGateway
@@ -58,7 +63,6 @@ class BatchIngestionWorkerTest {
     private lateinit var context: Context
     private lateinit var storagePaths: StoragePaths
     private lateinit var tempHelper: CameraTempFileHelper
-    private lateinit var classifier: FashionPromptClassifier
 
     @Before
     fun setUp() {
@@ -69,8 +73,6 @@ class BatchIngestionWorkerTest {
             ensureDirectories()
         }
         tempHelper = CameraTempFileHelper(storagePaths)
-        val assetsDir = resolveAssetsDir()
-        classifier = FashionPromptClassifier { name -> File(assetsDir, name).inputStream() }
     }
 
     @After
@@ -78,18 +80,6 @@ class BatchIngestionWorkerTest {
         runCatching { WorkManagerTestInitHelper.closeWorkDatabase() }
         storagePaths.cutoutsDir.deleteRecursively()
         storagePaths.cameraTempDir.deleteRecursively()
-    }
-
-    private fun resolveAssetsDir(): File {
-        var cursor: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
-        while (cursor != null) {
-            val candidate = File(cursor, "app/src/main/assets")
-            if (File(candidate, FashionPromptClassifier.BIN_ASSET_NAME).isFile) {
-                return candidate
-            }
-            cursor = cursor.parentFile
-        }
-        error("Could not locate app/src/main/assets")
     }
 
     private fun createExifJpeg(targetFile: File, width: Int, height: Int, color: Int): File {
@@ -134,11 +124,46 @@ class BatchIngestionWorkerTest {
             }
         }
 
-        val bank = classifier.ensureLoaded()
-        val dressCentroid = bank.subcategoryLabels.first { it.key == "Dress" }.centroidUnit.copyOf()
-        val fakeExtractor = object : VisionEmbeddingExtractor {
-            override suspend fun extractEmbeddings(cutoutBitmaps: List<Bitmap>): List<FloatArray> =
-                cutoutBitmaps.map { dressCentroid }
+        val dressPreset = CategoryDefaults.findBySubCategory("Dress")!!
+        val unitEmbedding = Float16Codec.l2Normalize(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx -> if (idx == 0) 1f else 0f },
+        )
+        val fp16Embedding = Float16Codec.encodeEmbedding(unitEmbedding)
+        val stubClassification = FashionClassification(
+            suggestedPreset = dressPreset,
+            predictedSubCategory = dressPreset.subCategory,
+            predictedSlot = GarmentSlot.ONE_PIECE,
+            predictedPattern = GarmentPattern.SOLID,
+            predictedFabric = dressPreset.fabric,
+            predictedFit = dressPreset.fit,
+            formality = dressPreset.formality,
+            warmth = dressPreset.warmth,
+            occasions = dressPreset.occasions,
+            isVersatileBridge = dressPreset.isVersatileBridge,
+            rainSensitive = dressPreset.rainSensitive,
+            wearLimit = dressPreset.wearLimit,
+            subcategoryConfidence = 0.92f,
+            subcategoryMargin = 0.45f,
+        )
+        val stubVisionTagger = object : GarmentVisionTagger {
+            override suspend fun tagCutouts(
+                cutoutBitmaps: List<Bitmap>,
+                allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+            ): VisionBatchOutcome = VisionBatchOutcome.Success(
+                cutoutBitmaps.map {
+                    VisionTagPrediction(
+                        embeddingFp16 = fp16Embedding,
+                        normalizedEmbedding = unitEmbedding,
+                        classification = stubClassification,
+                    )
+                },
+            )
+
+            override suspend fun tagCutoutsWithHints(
+                cutoutBitmaps: List<Bitmap>,
+                allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+                visualHintsPerCutout: List<VisualClassificationHints?>,
+            ): VisionBatchOutcome = tagCutouts(cutoutBitmaps, allowedSlotsPerCutout)
         }
 
         val processor = GarmentIngestionProcessor(
@@ -146,7 +171,7 @@ class BatchIngestionWorkerTest {
             storagePaths = storagePaths,
             foregroundSegmenter = trackingSegmenter,
             cameraTempFileHelper = tempHelper,
-            visionTagger = DefaultGarmentVisionTagger(fakeExtractor, classifier),
+            visionTagger = stubVisionTagger,
         )
         val repository = FakeWardrobe1DRepository()
 
