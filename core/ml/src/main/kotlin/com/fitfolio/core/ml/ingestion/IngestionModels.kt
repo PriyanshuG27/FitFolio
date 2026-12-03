@@ -62,6 +62,7 @@ data class IngestionResult(
         },
         stockCount: Int = 1,
         nowEpochMs: Long = System.currentTimeMillis(),
+        isDraft: Boolean = false,
     ): Garment {
         val useSuggestedOverrides = preset == suggestedPreset && autoTagged
         return Garment(
@@ -89,6 +90,7 @@ data class IngestionResult(
             inLaundry = false,
             totalWears = 0,
             createdAtEpochMs = nowEpochMs,
+            isDraft = isDraft,
         )
     }
 

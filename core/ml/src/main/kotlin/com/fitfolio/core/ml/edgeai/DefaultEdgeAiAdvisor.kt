@@ -361,12 +361,20 @@ class DefaultEdgeAiAdvisor private constructor(
             "formalityMax,maxWarmth,preferredFabrics,requestedDays,laneCounts,summary): " +
             request.prompt.take(300)
 
-    private fun buildStylingTipPrompt(outfit: OutfitCandidate, context: ScoringContext): String =
-        "Give 1 concise <=15-word styling tip for ${context.lane.displayName} at " +
-            "${context.weather.tempC.toInt()}C: ${outfit.top.subCategory} (${outfit.top.primaryColor}), " +
-            "${outfit.bottom.subCategory} (${outfit.bottom.primaryColor}), " +
-            "${outfit.footwear.subCategory} (${outfit.footwear.primaryColor})" +
-            (outfit.layer?.let { ", layer ${it.subCategory}" }.orEmpty())
+    internal fun buildStylingTipPrompt(outfit: OutfitCandidate, context: ScoringContext): String {
+        val corePieces = if (outfit.onePiece != null) {
+            listOfNotNull(outfit.onePiece, outfit.footwear)
+        } else {
+            listOfNotNull(outfit.top, outfit.bottom, outfit.footwear)
+        }
+        val piecesDescription = buildString {
+            append(corePieces.joinToString(", ") { "${it.subCategory} (${it.primaryColor})" })
+            outfit.layer?.let { append(", layer ${it.subCategory} (${it.primaryColor})") }
+            outfit.accessory?.let { append(", accessory ${it.subCategory} (${it.primaryColor})") }
+        }
+        return "Give 1 concise <=15-word styling tip for ${context.lane.displayName} at " +
+            "${context.weather.tempC.toInt()}C: $piecesDescription"
+    }
 
     private fun buildTagFallbackPrompt(request: GarmentTagFallbackRequest): String {
         val candidateSubCats = CategoryDefaults.all

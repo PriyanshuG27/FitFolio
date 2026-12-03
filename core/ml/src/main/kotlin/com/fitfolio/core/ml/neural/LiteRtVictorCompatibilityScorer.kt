@@ -36,12 +36,14 @@ class LiteRtVictorCompatibilityScorer @Inject constructor(
         val layerVec = outfit.layer?.let { layer ->
             decodeIfValid(embeddingsByGarmentId[layer.id], dim) ?: return null
         }
+        val isOnePiece = outfit.top.slot == GarmentSlot.ONE_PIECE || outfit.bottom.slot == GarmentSlot.ONE_PIECE
 
         return runInference(
             topVec = topVec,
             bottomVec = bottomVec,
             footwearVec = footwearVec,
             layerVec = layerVec,
+            isOnePiece = isOnePiece,
             dim = dim,
         )
     }
@@ -69,11 +71,13 @@ class LiteRtVictorCompatibilityScorer @Inject constructor(
             val layerVec = tuple.layer?.let { layer ->
                 resolve(layer.id) ?: return@map null
             }
+            val isOnePiece = tuple.top.slot == GarmentSlot.ONE_PIECE || tuple.bottom.slot == GarmentSlot.ONE_PIECE
             runInference(
                 topVec = topVec,
                 bottomVec = bottomVec,
                 footwearVec = footwearVec,
                 layerVec = layerVec,
+                isOnePiece = isOnePiece,
                 dim = dim,
             )
         }
@@ -84,6 +88,7 @@ class LiteRtVictorCompatibilityScorer @Inject constructor(
         bottomVec: FloatArray,
         footwearVec: FloatArray,
         layerVec: FloatArray?,
+        isOnePiece: Boolean,
         dim: Int,
     ): NeuralOutfitPrediction? {
         val slotEmbeddings = FloatArray(NUM_SLOTS * dim)
@@ -104,11 +109,22 @@ class LiteRtVictorCompatibilityScorer @Inject constructor(
         if (!raw.compatScore.isFinite() || raw.mismatchProbs.size < NUM_SLOTS) return null
 
         val score = raw.compatScore.toDouble().coerceIn(0.0, 100.0)
-        val mismatchMap = linkedMapOf(
-            GarmentSlot.TOP to sanitizeProb(raw.mismatchProbs[0]),
-            GarmentSlot.BOTTOM to sanitizeProb(raw.mismatchProbs[1]),
-            GarmentSlot.FOOTWEAR to sanitizeProb(raw.mismatchProbs[2]),
-        )
+        val mismatchMap = if (isOnePiece) {
+            val onePieceProb = maxOf(
+                sanitizeProb(raw.mismatchProbs[0]),
+                sanitizeProb(raw.mismatchProbs[1]),
+            )
+            linkedMapOf(
+                GarmentSlot.ONE_PIECE to onePieceProb,
+                GarmentSlot.FOOTWEAR to sanitizeProb(raw.mismatchProbs[2]),
+            )
+        } else {
+            linkedMapOf(
+                GarmentSlot.TOP to sanitizeProb(raw.mismatchProbs[0]),
+                GarmentSlot.BOTTOM to sanitizeProb(raw.mismatchProbs[1]),
+                GarmentSlot.FOOTWEAR to sanitizeProb(raw.mismatchProbs[2]),
+            )
+        }
         if (layerVec != null) {
             mismatchMap[GarmentSlot.LAYER] = sanitizeProb(raw.mismatchProbs[3])
         }

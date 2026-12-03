@@ -110,6 +110,7 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
         sourceBitmap: Bitmap,
         modelFile: File,
         foregroundMask: Bitmap?,
+        includeAccessories: Boolean = false,
     ): List<SegmentedOutfitPart> {
         val (nchwInput, letterbox) = YoloSegPostProcessor.toLetterboxedRgbNchw(sourceBitmap)
         val inputShape = longArrayOf(
@@ -158,6 +159,7 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
             protos = protos,
             foregroundMask = foregroundMask,
             letterbox = letterbox,
+            includeAccessories = includeAccessories,
         )
     }
 
@@ -170,18 +172,25 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
     }
 
     override suspend fun segmentOutfitParts(sourceBitmap: Bitmap): List<SegmentedOutfitPart>? =
-        segmentOutfitPartsWithForeground(sourceBitmap, foregroundMask = null)
+        segmentOutfitPartsWithForeground(sourceBitmap, foregroundMask = null, includeAccessories = false)
 
     override suspend fun segmentOutfitPartsWithForeground(
         sourceBitmap: Bitmap,
         foregroundMask: Bitmap?,
+    ): List<SegmentedOutfitPart>? =
+        segmentOutfitPartsWithForeground(sourceBitmap, foregroundMask, includeAccessories = false)
+
+    override suspend fun segmentOutfitPartsWithForeground(
+        sourceBitmap: Bitmap,
+        foregroundMask: Bitmap?,
+        includeAccessories: Boolean,
     ): List<SegmentedOutfitPart>? = withContext(Dispatchers.Default) {
         val yoloFile = modelManager.resolveVerifiedModelFile(
             kind = ModelKind.YOLO_FASHION_SEG,
             verifyChecksum = true,
         )
         val yoloParts = if (yoloFile != null) {
-            runCatching { runYoloSegModel(sourceBitmap, yoloFile, foregroundMask) }
+            runCatching { runYoloSegModel(sourceBitmap, yoloFile, foregroundMask, includeAccessories) }
                 .onFailure { Log.w(TAG, "YOLOv8s-seg failed cleanly, falling back to SegFormer: ${it.message}") }
                 .getOrNull()
         } else {
@@ -203,6 +212,7 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
             logitsNchw = inference.logitsNchw,
             foregroundMask = foregroundMask,
             letterbox = inference.letterbox,
+            includeAccessories = includeAccessories,
         )
 
         if (yoloParts.isNullOrEmpty()) {
