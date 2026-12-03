@@ -10,7 +10,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
@@ -26,8 +26,11 @@ import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -248,6 +251,7 @@ class StoreScannerScreenTest {
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun wishlistSaveCompareAndBoughtThisFlowWorksEndToEnd() {
         val uniqueVec = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS).apply { this[4] = 1f }
@@ -274,7 +278,8 @@ class StoreScannerScreenTest {
         val closet = StoreScannerFixtures.mixedClosetWithOnePieceAndAccessory()
         val repo = FakeScannerRepository(
             initialGarments = closet,
-            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles() +
+                UserColorProfile(ColorBucket.OLIVE, faceModifier = 0.8),
             initialWishlistItems = listOf(existingDressWish),
             storagePaths = storagePaths,
         )
@@ -300,6 +305,7 @@ class StoreScannerScreenTest {
             scannerGateway = gateway,
             modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
             storagePaths = storagePaths,
+            ioDispatcher = Dispatchers.Unconfined,
             clockMs = { 20_000L },
             initialLane = OccasionLane.COLLEGE,
         )
@@ -352,13 +358,17 @@ class StoreScannerScreenTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Save to Wishlist").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Brand (optional)").performScrollTo().performTextInput("COS")
-        composeRule.onNodeWithText("Price (optional)").performScrollTo().performTextInput("$68")
+        composeRule.onNodeWithText("Brand (optional)").performScrollTo().performTextReplacement("COS")
+        composeRule.onNodeWithText("Price (optional)").performScrollTo().performTextReplacement("$68")
         composeRule.onNodeWithText("Save to Wishlist").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            vm.uiState.value.wishlistItems.size == 2 && vm.uiState.value.savedWishlistItemId != null
+            vm.uiState.value.wishlistItems.size == 2 &&
+                vm.uiState.value.savedWishlistItemId != null &&
+                composeRule.onAllNodesWithText("Saved • View Wishlist").fetchSemanticsNodes().isNotEmpty()
         }
+        assertEquals("COS", vm.uiState.value.wishlistItems.first().brandNote)
+        assertEquals("$68", vm.uiState.value.wishlistItems.first().priceNote)
         assertTrue("cutoutsDir must still be empty", storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
 
         // Switch to Wishlist tab and verify 2-up Side-by-Side Comparison card
@@ -374,7 +384,8 @@ class StoreScannerScreenTest {
         composeRule.onAllNodesWithText("Bought This").onFirst().performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             vm.uiState.value.wishlistItems.size == 1 &&
-                vm.uiState.value.wishlistItems.none { it.id == firstWishlistId }
+                vm.uiState.value.wishlistItems.none { it.id == firstWishlistId } &&
+                composeRule.onAllNodesWithText("Remove").fetchSemanticsNodes().size == 1
         }
         assertEquals(closet.size + 1, repo.garmentsFlow.value.size)
 
