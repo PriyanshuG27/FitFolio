@@ -93,6 +93,7 @@ fun MorningFeedRoute(
     onOpenStoreScanner: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenMannequinStudio: (OutfitCandidate) -> Unit = {},
+    onOpenCalendar: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val displayStageMode by FitFolioThemePreferences.displayStageMode.collectAsStateWithLifecycle()
@@ -138,6 +139,8 @@ fun MorningFeedRoute(
             FitFolioThemePreferences.setDisplayStageMode(context, mode)
         },
         onOpenStudio = onOpenMannequinStudio,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onOpenCalendar = onOpenCalendar,
     )
 }
 
@@ -176,6 +179,8 @@ fun MorningFeedScreen(
     displayStageMode: DisplayStageMode = DisplayStageMode.FLAT_LAY,
     onSelectDisplayStageMode: ((DisplayStageMode) -> Unit)? = null,
     onOpenStudio: ((OutfitCandidate) -> Unit)? = null,
+    onToggleFavorite: ((OutfitCandidate) -> Unit)? = null,
+    onOpenCalendar: (() -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val showWildcardToggle = uiState.edgeAiAvailable &&
@@ -206,6 +211,27 @@ fun MorningFeedScreen(
                         weather = uiState.weather,
                         onClick = onOpenWeatherSheet,
                     )
+                    if (onOpenCalendar != null) {
+                        Surface(
+                            onClick = onOpenCalendar,
+                            shape = CircleShape,
+                            color = semantic.studioCard,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("morning_feed_calendar_button")
+                                .pressableScale(pressedScale = 0.92f),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_calendar),
+                                    contentDescription = "Outfit Calendar",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         onClick = onOpenSettings,
                         shape = CircleShape,
@@ -382,6 +408,7 @@ fun MorningFeedScreen(
                         onRequestStylingTip = onRequestStylingTip,
                         onRateSwap = onRateSwap,
                         onRateOutfit = onRateOutfit,
+                        onToggleFavorite = onToggleFavorite,
                     )
                 }
             }
@@ -442,6 +469,7 @@ private fun LookbookFeedContent(
     onRequestStylingTip: ((OutfitCandidate) -> Unit)?,
     onRateSwap: ((OutfitCandidate, Boolean) -> Unit)?,
     onRateOutfit: ((OutfitCandidate, OutfitRatingLevel) -> Unit)?,
+    onToggleFavorite: ((OutfitCandidate) -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val semantic = FitFolioThemeTokens.semantic
@@ -548,6 +576,9 @@ private fun LookbookFeedContent(
                         onRateOutfit = onRateOutfit?.let { rate -> { level -> rate(outfit, level) } },
                         displayStageMode = displayStageMode,
                         onOpenStudio = onOpenStudio?.let { open -> { open(outfit) } },
+                        isFavorite = key in uiState.favoriteOutfitKeys,
+                        onToggleFavorite = onToggleFavorite,
+                        isPlannedForToday = key == uiState.plannedForTodayKey,
                         modifier = Modifier.graphicsLayer {
                             val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                                 .absoluteValue

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.fitfolio.core.model.ColorBucket
@@ -23,6 +24,7 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeakestPieceDiagnosis
+import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapPreference
@@ -347,6 +349,122 @@ class OutfitCandidateCardTest {
         composeRule.onNodeWithText("Swap 1").performClick()
         composeRule.onNodeWithText("Swap One Piece").assertIsDisplayed()
         composeRule.onNodeWithText("Open Mix & Match Studio").assertDoesNotExist()
+    }
+
+    @Test
+    fun onePieceAndAccessoryCardSupportsFavoriteBadgeSwapPickerAndNeverPair() {
+        val onePiece = Garment(
+            id = "op1",
+            name = "Emerald Silk Dress",
+            slot = GarmentSlot.ONE_PIECE,
+            subCategory = "Midi Dress",
+            primaryColor = ColorBucket.FOREST_GREEN,
+            lightnessTier = ColorBucket.FOREST_GREEN.defaultLightness,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.OXFORD_POPLIN,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING),
+        )
+        val footwear = Garment(
+            id = "f1",
+            name = "White Court Sneaker",
+            slot = GarmentSlot.FOOTWEAR,
+            subCategory = "Minimalist Sneaker",
+            primaryColor = ColorBucket.WHITE,
+            lightnessTier = ColorBucket.WHITE.defaultLightness,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.LEATHER_SUEDE,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING),
+        )
+        val accessory = Garment(
+            id = "a1",
+            name = "Silver Watch",
+            slot = GarmentSlot.ACCESSORY,
+            subCategory = "Watch",
+            primaryColor = ColorBucket.LIGHT_GRAY,
+            lightnessTier = ColorBucket.LIGHT_GRAY.defaultLightness,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.DENIM,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.COLLEGE, OccasionLane.OUTING),
+        )
+        val candidate = OutfitCandidate(
+            top = null,
+            bottom = null,
+            onePiece = onePiece,
+            footwear = footwear,
+            layer = null,
+            accessory = accessory,
+            score = 91.0,
+            ruleScore = 90.0,
+            colorScore = 92.0,
+            silhouetteScore = 90.0,
+            footwearScore = 90.0,
+            faceScore = 82.0,
+            untriedMatch = UntriedMatchMetadata(isUntried = false),
+        )
+        val swappedSlots = mutableListOf<GarmentSlot>()
+        val vetoedPairs = mutableListOf<Pair<String, String>>()
+
+        composeRule.setContent {
+            var favorited by remember { mutableStateOf(false) }
+            var showNeverPair by remember { mutableStateOf(false) }
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = { swappedSlots.add(it) },
+                    onNeverPair = { showNeverPair = true },
+                    displayStageMode = DisplayStageMode.FLAT_LAY,
+                    isFavorite = favorited,
+                    onToggleFavorite = { favorited = !favorited },
+                    isPlannedForToday = true,
+                )
+                if (showNeverPair) {
+                    NeverPairDialog(
+                        outfit = candidate,
+                        onConfirmNeverPair = { a, b ->
+                            vetoedPairs.add(a to b)
+                            showNeverPair = false
+                        },
+                        onDismiss = { showNeverPair = false },
+                    )
+                }
+            }
+        }
+
+        // Badge + dynamic piece count + flat-lay cutouts
+        composeRule.onNodeWithTag("planned_for_today_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("Planned for Today").assertIsDisplayed()
+        composeRule.onNodeWithText("3 pieces").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Emerald Silk Dress").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Silver Watch").assertIsDisplayed()
+
+        // Favorite toggle
+        composeRule.onNodeWithTag("favorite_toggle_button").assertIsDisplayed().assertIsNotSelected().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("favorite_toggle_button").assertIsSelected()
+
+        // Swap 1 lists One-Piece & Accessory slots cleanly
+        composeRule.onNodeWithText("Swap 1").performClick()
+        composeRule.onNodeWithText("One-Piece: Emerald Silk Dress").assertIsDisplayed()
+        composeRule.onNodeWithText("Accessory: Silver Watch").assertIsDisplayed().performClick()
+        assertEquals(listOf(GarmentSlot.ACCESSORY), swappedSlots)
+
+        // Never-Pair dialog works with nullable top/bottom (pre-selects One-Piece + Footwear)
+        composeRule.onNodeWithContentDescription("Never Pair").performClick()
+        composeRule.onNodeWithText("Never Pair Together").assertIsDisplayed()
+        composeRule.onNodeWithText("One-Piece: Emerald Silk Dress").assertIsSelected()
+        composeRule.onNodeWithText("Footwear: White Court Sneaker").assertIsSelected()
+        composeRule.onNodeWithText("Never Pair").performClick()
+        assertEquals(listOf("op1" to "f1"), vetoedPairs)
     }
 
     private fun sampleOutfit(

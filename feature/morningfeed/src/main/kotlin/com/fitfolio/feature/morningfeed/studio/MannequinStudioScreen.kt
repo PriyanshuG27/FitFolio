@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,8 +44,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -90,17 +94,29 @@ fun MannequinStudioRoute(
     seedFootwearId: String? = null,
     seedLayerId: String? = null,
     lockedSlot: GarmentSlot? = null,
+    seedOnePieceId: String? = null,
+    seedAccessoryId: String? = null,
     viewModel: MannequinStudioViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(seedTopId, seedBottomId, seedFootwearId, seedLayerId, lockedSlot) {
+    LaunchedEffect(
+        seedTopId,
+        seedBottomId,
+        seedFootwearId,
+        seedLayerId,
+        lockedSlot,
+        seedOnePieceId,
+        seedAccessoryId,
+    ) {
         viewModel.initialize(
             seedTopId = seedTopId,
             seedBottomId = seedBottomId,
             seedFootwearId = seedFootwearId,
             seedLayerId = seedLayerId,
             lockedSlot = lockedSlot,
+            seedOnePieceId = seedOnePieceId,
+            seedAccessoryId = seedAccessoryId,
         )
     }
 
@@ -126,6 +142,7 @@ fun MannequinStudioRoute(
         onSelectPresetCity = viewModel::selectPresetCity,
         onCitySearchQueryChange = viewModel::updateCitySearchQuery,
         onSelectSearchedCity = viewModel::selectSearchedCity,
+        onToggleOnePieceMode = viewModel::toggleOnePieceMode,
         modifier = modifier,
     )
 }
@@ -154,6 +171,7 @@ fun MannequinStudioScreen(
     onSelectPresetCity: ((String) -> Unit)? = null,
     onCitySearchQueryChange: ((String) -> Unit)? = null,
     onSelectSearchedCity: ((Int) -> Unit)? = null,
+    onToggleOnePieceMode: ((Boolean) -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
@@ -202,6 +220,20 @@ fun MannequinStudioScreen(
                     onSelectLane = onSelectLane,
                     modifier = Modifier.weight(1f),
                 )
+                if (uiState.onePieceItems.isNotEmpty() &&
+                    uiState.topItems.isNotEmpty() &&
+                    uiState.bottomItems.isNotEmpty() &&
+                    onToggleOnePieceMode != null
+                ) {
+                    AtelierPillChip(
+                        label = "One-Piece",
+                        selected = uiState.isOnePieceMode,
+                        onClick = { onToggleOnePieceMode(!uiState.isOnePieceMode) },
+                        modifier = Modifier
+                            .testTag("studio_one_piece_toggle")
+                            .semantics { selected = uiState.isOnePieceMode },
+                    )
+                }
                 if (uiState.selectedLayer != null) {
                     AtelierPillChip(
                         label = "Open Layer",
@@ -219,6 +251,10 @@ fun MannequinStudioScreen(
                 onDismiss = onDismissBanner,
             )
 
+            val hasTwoPieceReady = uiState.topItems.isNotEmpty() && uiState.bottomItems.isNotEmpty()
+            val hasOnePieceReady = uiState.onePieceItems.isNotEmpty()
+            val hasRequiredItems = (hasTwoPieceReady || hasOnePieceReady) && uiState.footwearItems.isNotEmpty()
+
             when {
                 uiState.isLoading -> {
                     Box(
@@ -229,7 +265,7 @@ fun MannequinStudioScreen(
                     }
                 }
 
-                uiState.topItems.isEmpty() || uiState.bottomItems.isEmpty() || uiState.footwearItems.isEmpty() -> {
+                !hasRequiredItems -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
@@ -237,7 +273,7 @@ fun MannequinStudioScreen(
                         AtelierEmptyState(
                             eyebrow = "MANNEQUIN STUDIO",
                             title = "Add pieces to dress the mannequin",
-                            body = "Mannequin Studio needs at least one Top, Bottom, and Footwear in your closet.",
+                            body = "Mannequin Studio needs at least one Top + Bottom (or One-Piece) and Footwear in your closet.",
                             primaryLabel = "Back",
                             onPrimaryClick = onBackClick,
                             iconRes = CoreUiR.drawable.ic_fitfolio_layers,
@@ -246,6 +282,7 @@ fun MannequinStudioScreen(
                 }
 
                 else -> {
+                    val scope = rememberCoroutineScope()
                     val layerPagerState = rememberPagerState(
                         initialPage = uiState.layerPageIndex.coerceIn(0, (uiState.layerItems.size - 1).coerceAtLeast(0)),
                         pageCount = { uiState.layerItems.size },
@@ -258,9 +295,17 @@ fun MannequinStudioScreen(
                         initialPage = uiState.bottomPageIndex.coerceIn(0, (uiState.bottomItems.size - 1).coerceAtLeast(0)),
                         pageCount = { uiState.bottomItems.size },
                     )
+                    val onePiecePagerState = rememberPagerState(
+                        initialPage = uiState.onePiecePageIndex.coerceIn(0, (uiState.onePieceItems.size - 1).coerceAtLeast(0)),
+                        pageCount = { uiState.onePieceItems.size },
+                    )
                     val footwearPagerState = rememberPagerState(
                         initialPage = uiState.footwearPageIndex.coerceIn(0, (uiState.footwearItems.size - 1).coerceAtLeast(0)),
                         pageCount = { uiState.footwearItems.size },
+                    )
+                    val accessoryPagerState = rememberPagerState(
+                        initialPage = uiState.accessoryPageIndex.coerceIn(0, (uiState.accessoryItems.size - 1).coerceAtLeast(0)),
+                        pageCount = { uiState.accessoryItems.size },
                     )
 
                     SyncSlotPagerEffect(
@@ -285,10 +330,24 @@ fun MannequinStudioScreen(
                         onSlotPageSettled = onSlotPageSettled,
                     )
                     SyncSlotPagerEffect(
+                        slot = GarmentSlot.ONE_PIECE,
+                        pagerState = onePiecePagerState,
+                        vmPageIndex = uiState.onePiecePageIndex,
+                        itemCount = uiState.onePieceItems.size,
+                        onSlotPageSettled = onSlotPageSettled,
+                    )
+                    SyncSlotPagerEffect(
                         slot = GarmentSlot.FOOTWEAR,
                         pagerState = footwearPagerState,
                         vmPageIndex = uiState.footwearPageIndex,
                         itemCount = uiState.footwearItems.size,
+                        onSlotPageSettled = onSlotPageSettled,
+                    )
+                    SyncSlotPagerEffect(
+                        slot = GarmentSlot.ACCESSORY,
+                        pagerState = accessoryPagerState,
+                        vmPageIndex = uiState.accessoryPageIndex,
+                        itemCount = uiState.accessoryItems.size,
                         onSlotPageSettled = onSlotPageSettled,
                     )
 
@@ -333,10 +392,112 @@ fun MannequinStudioScreen(
                                     skinToneTint = skinToneTint,
                                     nowEpochMs = uiState.nowEpochMs,
                                     onGarmentTap = { garment -> onOpenGarmentDetail(garment.id) },
+                                    isOnePieceMode = uiState.isOnePieceMode,
+                                    onePieceItems = uiState.onePieceItems,
+                                    onePiecePagerState = onePiecePagerState,
+                                    onePieceLocked = GarmentSlot.ONE_PIECE in uiState.lockedSlots,
+                                    onToggleOnePieceLock = { onToggleSlotLock(GarmentSlot.ONE_PIECE) },
+                                    accessoryItems = uiState.accessoryItems,
+                                    accessoryPagerState = accessoryPagerState,
                                     modifier = Modifier
                                         .widthIn(max = 300.dp)
                                         .fillMaxWidth(),
                                 )
+                            }
+                        }
+
+                        // Compact Accessory selector bar when accessories exist in closet
+                        if (uiState.accessoryItems.size > 1) {
+                            val accLocked = GarmentSlot.ACCESSORY in uiState.lockedSlots
+                            val accIndex = uiState.accessoryPageIndex.coerceIn(0, uiState.accessoryItems.lastIndex)
+                            val canPrevAcc = !accLocked && accIndex > 0
+                            val canNextAcc = !accLocked && accIndex < uiState.accessoryItems.lastIndex
+                            Surface(
+                                shape = CircleShape,
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_accessory_bar"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Surface(
+                                        onClick = { onToggleSlotLock(GarmentSlot.ACCESSORY) },
+                                        shape = CircleShape,
+                                        color = if (accLocked) MaterialTheme.colorScheme.primary else semantic.cutoutStage,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .testTag("studio_lock_ACCESSORY"),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                painter = painterResource(
+                                                    if (accLocked) CoreUiR.drawable.ic_fitfolio_lock else CoreUiR.drawable.ic_fitfolio_lock_open,
+                                                ),
+                                                contentDescription = if (accLocked) "Unlock Accessory" else "Lock Accessory",
+                                                tint = if (accLocked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            if (canPrevAcc) {
+                                                val target = accIndex - 1
+                                                scope.launch { accessoryPagerState.animateScrollToPage(target) }
+                                                onSlotPageSettled(GarmentSlot.ACCESSORY, target)
+                                            }
+                                        },
+                                        enabled = canPrevAcc,
+                                        shape = CircleShape,
+                                        color = semantic.cutoutStage,
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                                contentDescription = "Previous Accessory",
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Accessory: ${uiState.selectedAccessory?.name ?: "None"}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            if (canNextAcc) {
+                                                val target = accIndex + 1
+                                                scope.launch { accessoryPagerState.animateScrollToPage(target) }
+                                                onSlotPageSettled(GarmentSlot.ACCESSORY, target)
+                                            }
+                                        },
+                                        enabled = canNextAcc,
+                                        shape = CircleShape,
+                                        color = semantic.cutoutStage,
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = "Next Accessory",
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -382,15 +543,19 @@ fun MannequinStudioScreen(
                         // Concise 1-line "Active: ..." piece bar
                         val activeSummary = remember(
                             uiState.selectedLayer,
+                            uiState.selectedOnePiece,
                             uiState.selectedTop,
                             uiState.selectedBottom,
                             uiState.selectedFootwear,
+                            uiState.selectedAccessory,
                         ) {
                             val parts = buildList {
                                 uiState.selectedLayer?.let { add(it.name) }
+                                uiState.selectedOnePiece?.let { add(it.name) }
                                 uiState.selectedTop?.let { add(it.name) }
                                 uiState.selectedBottom?.let { add(it.name) }
                                 uiState.selectedFootwear?.let { add(it.name) }
+                                uiState.selectedAccessory?.let { add(it.name) }
                             }
                             if (parts.isEmpty()) "Active: Select pieces" else "Active: ${parts.joinToString(" + ")}"
                         }

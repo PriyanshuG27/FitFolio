@@ -5,6 +5,7 @@ import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.NeuralCompatibilityScorer
@@ -16,6 +17,7 @@ import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StylingTipResult
 import com.fitfolio.core.model.UserTasteModelState
@@ -28,7 +30,9 @@ import com.fitfolio.core.weather.WeatherLocation
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.core.weather.WeatherSyncResult
 import com.fitfolio.core.weather.WeatherSyncSource
+import com.fitfolio.feature.morningfeed.calendar.CalendarDateUtil
 import kotlinx.coroutines.Dispatchers
+import java.util.TimeZone
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,14 +89,14 @@ class MorningFeedViewModelTest {
 
         val collegeOutfits = vm.uiState.value.outfits
         assertTrue(collegeOutfits.isNotEmpty())
-        assertTrue(collegeOutfits.none { it.top.id == "t_gym" || it.bottom.id == "b_gym" || it.footwear.id == "s_gym" })
+        assertTrue(collegeOutfits.none { it.top?.id == "t_gym" || it.bottom?.id == "b_gym" || it.footwear.id == "s_gym" })
 
         for (lane in listOf(OccasionLane.REGULAR, OccasionLane.DATE, OccasionLane.OUTING)) {
             vm.selectLane(lane)
             advanceUntilIdle()
             assertEquals(lane, vm.uiState.value.selectedLane)
             assertTrue(vm.uiState.value.outfits.isNotEmpty())
-            assertTrue(vm.uiState.value.outfits.none { it.top.id == "t_gym" })
+            assertTrue(vm.uiState.value.outfits.none { it.top?.id == "t_gym" })
         }
 
         vm.selectLane(OccasionLane.GYM)
@@ -100,7 +104,7 @@ class MorningFeedViewModelTest {
         val gymOutfits = vm.uiState.value.outfits
         assertEquals(OccasionLane.GYM, vm.uiState.value.selectedLane)
         assertTrue(gymOutfits.isNotEmpty())
-        assertTrue(gymOutfits.all { it.top.id == "t_gym" && it.bottom.id == "b_gym" && it.footwear.id == "s_gym" })
+        assertTrue(gymOutfits.all { it.top?.id == "t_gym" && it.bottom?.id == "b_gym" && it.footwear.id == "s_gym" })
         assertNotNull(MorningFeedViewModel.defaultLaneForTime(1_000_000L))
     }
 
@@ -156,7 +160,7 @@ class MorningFeedViewModelTest {
         assertEquals(1, repo.swapCalls)
         // Swapped combination must immediately appear in-place on card 0 with a comparison rating bar
         val displayedAfterSwap = vm.uiState.value.outfits.first()
-        assertEquals(replacement.top.id, displayedAfterSwap.top.id)
+        assertEquals(requireNotNull(replacement.top).id, requireNotNull(displayedAfterSwap.top).id)
         val swappedKey = MorningFeedViewModel.outfitKey(displayedAfterSwap)
         assertNotNull(vm.uiState.value.swapComparisonsByOutfitKey[swappedKey])
 
@@ -164,7 +168,7 @@ class MorningFeedViewModelTest {
         vm.rateSwap(displayedAfterSwap, preferSwapped = true)
         advanceUntilIdle()
         assertEquals(1, repo.swapPreferenceCalls)
-        val (sA, sB) = PairEdge.canonicalKey(replacement.top.id, replacement.bottom.id)
+        val (sA, sB) = PairEdge.canonicalKey(requireNotNull(replacement.top).id, requireNotNull(replacement.bottom).id)
         assertTrue((repo.getPairEdge(sA, sB)?.affinityScore ?: 0.0) > 0.0)
         assertEquals(
             com.fitfolio.core.ui.components.SwapPreference.BETTER,
@@ -175,13 +179,15 @@ class MorningFeedViewModelTest {
         vm.openNeverPairDialog(neverTarget)
         advanceUntilIdle()
         assertEquals(neverTarget, vm.uiState.value.neverPairTarget)
-        vm.confirmNeverPair(neverTarget, neverTarget.top.id, neverTarget.bottom.id)
+        val neverTopId = requireNotNull(neverTarget.top).id
+        val neverBottomId = requireNotNull(neverTarget.bottom).id
+        vm.confirmNeverPair(neverTarget, neverTopId, neverBottomId)
         advanceUntilIdle()
         assertNull(vm.uiState.value.neverPairTarget)
         assertEquals(1, repo.neverPairCalls)
-        val (kA, kB) = PairEdge.canonicalKey(neverTarget.top.id, neverTarget.bottom.id)
+        val (kA, kB) = PairEdge.canonicalKey(neverTopId, neverBottomId)
         assertTrue(repo.getPairEdge(kA, kB)?.vetoed == true)
-        assertTrue(vm.uiState.value.outfits.none { it.top.id == neverTarget.top.id && it.bottom.id == neverTarget.bottom.id })
+        assertTrue(vm.uiState.value.outfits.none { it.top?.id == neverTopId && it.bottom?.id == neverBottomId })
 
         val nextOutfit = vm.uiState.value.outfits.first()
         vm.onWoreThis(nextOutfit)
@@ -390,7 +396,7 @@ class MorningFeedViewModelTest {
         assertEquals(1, repo.ratingCalls)
         assertEquals(0, repo.getTotalWoreCount())
         assertEquals(1, repo.getUserTasteModel()?.updateCount)
-        val (abA, abB) = PairEdge.canonicalKey(outfit.top.id, outfit.bottom.id)
+        val (abA, abB) = PairEdge.canonicalKey(requireNotNull(outfit.top).id, requireNotNull(outfit.bottom).id)
         assertEquals(
             TasteGraphEngine.RATING_PAIR_SCALE * OutfitRatingLevel.LOVE.reward,
             repo.getPairEdge(abA, abB)!!.affinityScore,
@@ -506,12 +512,12 @@ class MorningFeedViewModelTest {
         advanceUntilIdle()
 
         listOf("t_a1", "t_a2", "t_a3").forEach { topId ->
-            val outfit = trainVm.uiState.value.outfits.first { it.top.id == topId }
+            val outfit = trainVm.uiState.value.outfits.first { it.top?.id == topId }
             trainVm.onRateOutfit(outfit, OutfitRatingLevel.LOVE)
             advanceUntilIdle()
         }
         listOf("t_b1", "t_b2", "t_b3").forEach { topId ->
-            val outfit = trainVm.uiState.value.outfits.first { it.top.id == topId }
+            val outfit = trainVm.uiState.value.outfits.first { it.top?.id == topId }
             trainVm.onRateOutfit(outfit, OutfitRatingLevel.PASS)
             advanceUntilIdle()
         }
@@ -545,12 +551,12 @@ class MorningFeedViewModelTest {
         advanceUntilIdle()
 
         val ranked = evalVm.uiState.value.outfits
-        val scoredA = ranked.first { it.top.id == "t_a_eval" }
-        val scoredB = ranked.first { it.top.id == "t_b_eval" }
+        val scoredA = ranked.first { it.top?.id == "t_a_eval" }
+        val scoredB = ranked.first { it.top?.id == "t_b_eval" }
         assertTrue("Expected scoredA.personalScore > 50, got ${scoredA.personalScore}", scoredA.personalScore > 50.0)
         assertTrue("Expected scoredB.personalScore < 50, got ${scoredB.personalScore}", scoredB.personalScore < 50.0)
         assertTrue("Expected scoredA.score (${scoredA.score}) > scoredB.score (${scoredB.score})", scoredA.score > scoredB.score)
-        assertEquals("t_a_eval", ranked.first().top.id)
+        assertEquals("t_a_eval", ranked.first().top?.id)
     }
 
     @Test
@@ -654,6 +660,207 @@ class MorningFeedViewModelTest {
         val survivingKey = MorningFeedViewModel.outfitKey("t_nvy", "b_bge", "s_wht", null)
         assertNull(vm.uiState.value.ratedOutfitsByKey[toggledKey])
         assertEquals(OutfitRatingLevel.LOVE, vm.uiState.value.ratedOutfitsByKey[survivingKey])
+    }
+
+    @Test
+    fun plannedForTodayPromotedToCardZeroWhenCleanAndSkippedWhenDirtyOrDraft() = runTest {
+        val now = 1_796_256_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val todayIso = CalendarDateUtil.epochMsToIsoDate(now, utc)
+        val closet = MorningFeedFixtures.seedCloset() + listOf(
+            MorningFeedFixtures.garment(
+                id = "op_dress",
+                name = "Olive Linen Jumpsuit",
+                slot = GarmentSlot.ONE_PIECE,
+                subCategory = "Jumpsuit",
+                primaryColor = ColorBucket.OLIVE,
+                formality = 3,
+            ),
+            MorningFeedFixtures.garment(
+                id = "acc_watch",
+                name = "Silver Dress Watch",
+                slot = GarmentSlot.ACCESSORY,
+                subCategory = "Watch",
+                primaryColor = ColorBucket.LIGHT_GRAY,
+                formality = 3,
+            ),
+        )
+        val plannedToday = PlannedOutfit(
+            dateIso = todayIso,
+            lane = OccasionLane.OUTING,
+            onePieceId = "op_dress",
+            footwearId = "s_wht",
+            accessoryIds = listOf("acc_watch"),
+            createdAtEpochMs = now,
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialPlannedOutfits = listOf(plannedToday),
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { now },
+            initialLane = OccasionLane.COLLEGE,
+            timeZone = utc,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val card0 = vm.uiState.value.outfits.first()
+        val card0Key = MorningFeedViewModel.outfitKey(card0)
+        assertEquals("op_dress", card0.onePiece?.id)
+        assertEquals("s_wht", card0.footwear.id)
+        assertEquals("acc_watch", card0.accessory?.id)
+        assertEquals(card0Key, vm.uiState.value.plannedForTodayKey)
+        assertEquals(OccasionLane.OUTING, vm.uiState.value.plannedForTodayLane)
+        // Promoted outfit should not appear twice in the feed
+        assertEquals(1, vm.uiState.value.outfits.count { MorningFeedViewModel.outfitKey(it) == card0Key })
+
+        // Mark one constituent piece in laundry -> Card #0 promotion drops cleanly
+        repo.garmentsFlow.value = repo.garmentsFlow.value.map {
+            if (it.id == "op_dress") it.copy(inLaundry = true) else it
+        }
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.plannedForTodayKey)
+        assertTrue(vm.uiState.value.outfits.none { it.onePiece?.id == "op_dress" })
+
+        // Restore clean state, then mark piece as draft -> still excluded from feed & Card #0
+        repo.garmentsFlow.value = repo.garmentsFlow.value.map {
+            if (it.id == "op_dress") it.copy(inLaundry = false, isDraft = true) else it
+        }
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.plannedForTodayKey)
+        assertTrue(vm.uiState.value.outfits.none { it.onePiece?.id == "op_dress" })
+    }
+
+    @Test
+    fun favoriteToggleSavesAndDeletesTwoPieceAndOnePieceOutfits() = runTest {
+        val now = 1_796_256_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val closet = MorningFeedFixtures.seedCloset() + listOf(
+            MorningFeedFixtures.garment(
+                id = "op_slip",
+                name = "Navy Midi Dress",
+                slot = GarmentSlot.ONE_PIECE,
+                subCategory = "Midi Dress",
+                primaryColor = ColorBucket.NAVY,
+                formality = 3,
+            ),
+            MorningFeedFixtures.garment(
+                id = "acc_belt",
+                name = "Leather Belt",
+                slot = GarmentSlot.ACCESSORY,
+                subCategory = "Belt",
+                primaryColor = ColorBucket.BROWN_TAN,
+                formality = 3,
+            ),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = closet)
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { now },
+            initialLane = OccasionLane.COLLEGE,
+            timeZone = utc,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val twoPiece = vm.uiState.value.outfits.first { it.top != null && it.bottom != null }
+        val twoPieceKey = MorningFeedViewModel.outfitKey(twoPiece)
+        vm.toggleFavorite(twoPiece)
+        advanceUntilIdle()
+
+        assertTrue(twoPieceKey in vm.uiState.value.favoriteOutfitKeys)
+        assertEquals(1, repo.getFavoriteOutfits().size)
+
+        val onePieceCandidate = vm.uiState.value.outfits.firstOrNull { it.onePiece?.id == "op_slip" }
+            ?: OutfitCandidate(
+                onePiece = closet.first { it.id == "op_slip" },
+                footwear = closet.first { it.id == "s_wht" },
+                accessory = closet.first { it.id == "acc_belt" },
+                score = 88.0,
+                ruleScore = 88.0,
+                colorScore = 88.0,
+                silhouetteScore = 88.0,
+                footwearScore = 88.0,
+                faceScore = 50.0,
+                untriedMatch = com.fitfolio.core.model.UntriedMatchMetadata(isUntried = false),
+            )
+        val onePieceKey = MorningFeedViewModel.outfitKey(onePieceCandidate)
+        vm.toggleFavorite(onePieceCandidate)
+        advanceUntilIdle()
+
+        assertTrue(onePieceKey in vm.uiState.value.favoriteOutfitKeys)
+        val savedOnePiece = repo.getFavoriteOutfits().first { it.onePieceId == "op_slip" }
+        assertNull(savedOnePiece.topId)
+        assertNull(savedOnePiece.bottomId)
+        assertEquals(listOf("acc_belt"), savedOnePiece.accessoryIds)
+
+        // Toggle off both favorites
+        vm.toggleFavorite(twoPiece)
+        advanceUntilIdle()
+        vm.toggleFavorite(onePieceCandidate)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.favoriteOutfitKeys.isEmpty())
+        assertTrue(repo.getFavoriteOutfits().isEmpty())
+    }
+
+    @Test
+    fun onePieceAndAccessoryOutfitsSupportFeedActionsAndDraftsStayExcluded() = runTest {
+        val closet = listOf(
+            MorningFeedFixtures.garment("op_1", "Black Jumpsuit", GarmentSlot.ONE_PIECE, subCategory = "Jumpsuit", primaryColor = ColorBucket.BLACK, formality = 3, stockCount = 2),
+            MorningFeedFixtures.garment("op_2", "Navy Shirt Dress", GarmentSlot.ONE_PIECE, subCategory = "Shirt Dress", primaryColor = ColorBucket.NAVY, formality = 3, stockCount = 2),
+            MorningFeedFixtures.garment("op_draft", "Draft Gown", GarmentSlot.ONE_PIECE, subCategory = "Dress", primaryColor = ColorBucket.WHITE, formality = 3, isDraft = true),
+            MorningFeedFixtures.garment("acc_watch", "Silver Watch", GarmentSlot.ACCESSORY, subCategory = "Watch", primaryColor = ColorBucket.LIGHT_GRAY, formality = 3, stockCount = 2),
+            MorningFeedFixtures.garment("s_wht", "White Court Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3, isVersatileBridge = true, stockCount = 3),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = closet)
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val outfits = vm.uiState.value.outfits
+        assertTrue(outfits.isNotEmpty())
+        assertTrue(outfits.none { it.onePiece?.id == "op_draft" })
+        val onePieceLook = outfits.first { it.onePiece != null }
+
+        // Swap ONE_PIECE slot
+        vm.openSwapSheet(onePieceLook, GarmentSlot.ONE_PIECE)
+        advanceUntilIdle()
+        val swapState = vm.uiState.value.activeSwapState
+        assertNotNull(swapState)
+        assertTrue(swapState!!.candidates.isNotEmpty())
+        val replacement = swapState.candidates.first()
+        vm.confirmSwap(onePieceLook, GarmentSlot.ONE_PIECE, replacement)
+        advanceUntilIdle()
+        assertEquals(1, repo.swapCalls)
+
+        val swappedFirst = vm.uiState.value.outfits.first()
+        vm.rateSwap(swappedFirst, preferSwapped = true)
+        advanceUntilIdle()
+
+        // Rate & Wore This & Never-Pair on One-Piece look
+        vm.onRateOutfit(swappedFirst, OutfitRatingLevel.LOVE)
+        advanceUntilIdle()
+        assertEquals(1, repo.ratingCalls)
+
+        vm.onWoreThis(swappedFirst)
+        advanceUntilIdle()
+        assertEquals(1, repo.woreCalls)
+
+        val neverTarget = vm.uiState.value.outfits.first()
+        val onePieceId = requireNotNull(neverTarget.onePiece).id
+        vm.confirmNeverPair(neverTarget, onePieceId, neverTarget.footwear.id)
+        advanceUntilIdle()
+        assertEquals(1, repo.neverPairCalls)
+        assertTrue(vm.uiState.value.outfits.none { it.onePiece?.id == onePieceId && it.footwear.id == neverTarget.footwear.id })
     }
 
     private class FakeWeatherRepository(

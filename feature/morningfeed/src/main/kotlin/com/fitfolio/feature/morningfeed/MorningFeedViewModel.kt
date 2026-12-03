@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
@@ -16,6 +17,7 @@ import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -29,11 +31,14 @@ import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.SwapPreference
 import com.fitfolio.core.ui.components.SwapSheetState
 import com.fitfolio.core.ui.components.SwappedLookPin
+import com.fitfolio.core.ui.theme.LookArchetypeNamer
 import com.fitfolio.core.weather.OpenMeteoClient
 import com.fitfolio.core.weather.WeatherLocation
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.core.weather.WeatherSyncResult
 import com.fitfolio.core.weather.WeatherSyncSource
+import com.fitfolio.feature.morningfeed.calendar.CalendarDateUtil
+import com.fitfolio.feature.morningfeed.calendar.OutfitSlotResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -48,6 +53,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.TimeZone
+import java.util.UUID
 import javax.inject.Inject
 
 data class MorningFeedUiState(
@@ -80,6 +87,9 @@ data class MorningFeedUiState(
     val isApplyingWildcard: Boolean = false,
     val swapComparisonsByOutfitKey: Map<String, SwappedLookPin> = emptyMap(),
     val ratedOutfitsByKey: Map<String, OutfitRatingLevel> = emptyMap(),
+    val plannedForTodayKey: String? = null,
+    val plannedForTodayLane: OccasionLane? = null,
+    val favoriteOutfitKeys: Set<String> = emptySet(),
 )
 
 private data class FeedControlsState(
@@ -111,6 +121,11 @@ private data class FeedTasteSnapshot(
     val recentLogs: List<OutfitLog>,
 )
 
+private data class FeedPlanAndFavoritesSnapshot(
+    val plannedOutfits: List<PlannedOutfit>,
+    val favorites: List<FavoriteOutfit>,
+)
+
 private data class FeedClosetSnapshot(
     val garments: List<Garment>,
     val edges: List<PairEdge>,
@@ -120,6 +135,8 @@ private data class FeedClosetSnapshot(
     val embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
     val tasteModel: UserTasteModelState? = null,
     val persistedRatingsByKey: Map<String, OutfitRatingLevel> = emptyMap(),
+    val plannedOutfits: List<PlannedOutfit> = emptyList(),
+    val favorites: List<FavoriteOutfit> = emptyList(),
 )
 
 @HiltViewModel
@@ -131,6 +148,7 @@ class MorningFeedViewModel internal constructor(
     private val weatherRepository: WeatherRepository? = null,
     private val neuralScorer: NeuralCompatibilityScorer? = null,
     private val edgeAiAdvisor: EdgeAiAdvisor? = null,
+    private val timeZone: TimeZone = TimeZone.getDefault(),
 ) : ViewModel() {
 
     @Inject
@@ -147,12 +165,14 @@ class MorningFeedViewModel internal constructor(
         weatherRepository = weatherRepository,
         neuralScorer = neuralScorer,
         edgeAiAdvisor = edgeAiAdvisor,
+        timeZone = TimeZone.getDefault(),
     )
 
     private val controls = MutableStateFlow(FeedControlsState(selectedLane = initialLane))
     private var latestSnapshot: FeedClosetSnapshot? = null
     private var latestContext: ScoringContext? = null
     private var latestPersistedRatings: Map<String, OutfitRatingLevel> = emptyMap()
+    private var latestFavorites: List<FavoriteOutfit> = emptyList()
     private var citySearchJob: Job? = null
 
     init {
@@ -188,12 +208,23 @@ class MorningFeedViewModel internal constructor(
         )
     }
 
+    private val planAndFavFlow = combine(
+        repository.observePlannedOutfits(),
+        repository.observeFavoriteOutfits(),
+    ) { plannedOutfits, favorites ->
+        FeedPlanAndFavoritesSnapshot(
+            plannedOutfits = plannedOutfits,
+            favorites = favorites,
+        )
+    }
+
     private val closetSnapshotFlow = combine(
         repository.observeGarments(),
         tasteSnapshotFlow,
         repository.observeWeather(),
         repository.observeTotalWoreCount(),
-    ) { garments, taste, weather, totalWore ->
+        planAndFavFlow,
+    ) { garments, taste, weather, totalWore, planAndFav ->
         val embeddings = if (garments.isNotEmpty()) {
             try {
                 repository.getAllEmbeddings().associateBy { it.garmentId }
@@ -214,6 +245,8 @@ class MorningFeedViewModel internal constructor(
             embeddingsByGarmentId = embeddings,
             tasteModel = taste.tasteModel,
             persistedRatingsByKey = reconstructPersistedRatings(taste.recentLogs),
+            plannedOutfits = planAndFav.plannedOutfits,
+            favorites = planAndFav.favorites,
         )
     }
 
@@ -230,6 +263,7 @@ class MorningFeedViewModel internal constructor(
     ) { snapshot, ctrl, location ->
         latestSnapshot = snapshot
         latestPersistedRatings = snapshot.persistedRatingsByKey
+        latestFavorites = snapshot.favorites
         val now = clockMs()
         val wildcard = ctrl.activeWildcardFilter
         val effectiveWeather = applyWildcardWeather(snapshot.weather, wildcard)
@@ -249,7 +283,9 @@ class MorningFeedViewModel internal constructor(
         )
         latestContext = scoringContext
 
-        val candidateCloset = applyWildcardGarmentFilter(snapshot.garments, wildcard)
+        val confirmedGarments = snapshot.garments.filterNot { it.isDraft }
+        val confirmedById = confirmedGarments.associateBy { it.id }
+        val candidateCloset = applyWildcardGarmentFilter(confirmedGarments, wildcard)
         val result = scoringEngine.generateOutfits(
             garments = candidateCloset,
             context = scoringContext,
@@ -258,21 +294,53 @@ class MorningFeedViewModel internal constructor(
             neuralScorer = neuralScorer,
         )
 
+        val todayIso = CalendarDateUtil.epochMsToIsoDate(now, timeZone)
+        val todayPlan = if (wildcard == null) {
+            snapshot.plannedOutfits.firstOrNull { it.dateIso == todayIso }
+        } else {
+            null
+        }
+        val promotedToday = todayPlan?.let { plan ->
+            OutfitSlotResolver.resolveCandidateIfCleanAndPresent(
+                topId = plan.topId,
+                bottomId = plan.bottomId,
+                onePieceId = plan.onePieceId,
+                footwearId = plan.footwearId,
+                layerId = plan.layerId,
+                accessoryIds = plan.accessoryIds,
+                lane = plan.lane,
+                confirmedCloset = confirmedGarments,
+                confirmedById = confirmedById,
+                scoringEngine = scoringEngine,
+                scoringContext = scoringContext,
+                neuralScorer = neuralScorer,
+                nowEpochMs = now,
+            )
+        }
+        val promotedTodayKey = promotedToday?.let(::outfitKey)
+        val baseOutfits = if (promotedToday != null && promotedTodayKey != null) {
+            listOf(promotedToday) + result.outfits.filterNot { outfitKey(it) == promotedTodayKey }
+        } else {
+            result.outfits
+        }
+
         val (displayedOutfits, swapComparisons) = OutfitActionHelper.applyPinnedSwaps(
-            generated = result.outfits,
+            generated = baseOutfits,
             pins = ctrl.pinnedSwaps,
         ) { cand ->
+            val rescoreCtx = if (todayPlan != null && promotedTodayKey != null && outfitKey(cand) == promotedTodayKey) {
+                scoringContext.copy(lane = todayPlan.lane)
+            } else {
+                scoringContext
+            }
             scoringEngine.scoreOutfit(
-                top = cand.top,
-                bottom = cand.bottom,
-                footwear = cand.footwear,
-                layer = cand.layer,
-                context = scoringContext,
+                outfit = cand,
+                context = rescoreCtx,
                 neuralScorer = neuralScorer,
                 closetForDiagnosis = candidateCloset,
             )
         }
-        val emptyReason = if (snapshot.garments.isNotEmpty() && displayedOutfits.isEmpty()) {
+        val emptyReason = if (confirmedGarments.isNotEmpty() && displayedOutfits.isEmpty()) {
             if (wildcard != null) {
                 "No outfits matched \"${ctrl.wildcardQuery.trim()}\". Clear the AI context filter or switch lanes."
             } else {
@@ -285,13 +353,16 @@ class MorningFeedViewModel internal constructor(
             persisted = snapshot.persistedRatingsByKey,
             optimistic = ctrl.optimisticRatingsByKey,
         )
+        val favoriteKeys = snapshot.favorites.mapTo(LinkedHashSet()) { fav ->
+            outfitKey(fav)
+        }
 
         MorningFeedUiState(
             selectedLane = ctrl.selectedLane,
             weather = snapshot.weather,
             outfits = displayedOutfits,
             stats = result.stats,
-            totalGarments = snapshot.garments.size,
+            totalGarments = confirmedGarments.size,
             totalWoreCount = snapshot.totalWoreCount,
             emptyReason = emptyReason,
             isLoading = false,
@@ -307,7 +378,7 @@ class MorningFeedViewModel internal constructor(
             isRefreshingWeather = ctrl.isRefreshingWeather,
             isSearchingCity = ctrl.isSearchingCity,
             weatherStatusMessage = ctrl.weatherStatusMessage,
-            garmentNamesById = snapshot.garments.associate { it.id to it.name },
+            garmentNamesById = confirmedGarments.associate { it.id to it.name },
             edgeAiAvailable = ctrl.edgeAiAvailable,
             stylingTipsByOutfitKey = ctrl.stylingTipsByOutfitKey,
             loadingTipOutfitKey = ctrl.loadingTipOutfitKey,
@@ -316,6 +387,9 @@ class MorningFeedViewModel internal constructor(
             isApplyingWildcard = ctrl.isApplyingWildcard,
             swapComparisonsByOutfitKey = swapComparisons,
             ratedOutfitsByKey = mergedRatings,
+            plannedForTodayKey = promotedTodayKey,
+            plannedForTodayLane = if (promotedToday != null) todayPlan.lane else null,
+            favoriteOutfitKeys = favoriteKeys,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -498,13 +572,18 @@ class MorningFeedViewModel internal constructor(
     fun onWoreThis(outfit: OutfitCandidate) {
         val state = uiState.value
         if (controls.value.isSubmittingFeedback) return
+        val effectiveLane = if (outfitKey(outfit) == state.plannedForTodayKey && state.plannedForTodayLane != null) {
+            state.plannedForTodayLane
+        } else {
+            state.selectedLane
+        }
         controls.update { it.copy(isSubmittingFeedback = true, feedbackBanner = null) }
         viewModelScope.launch {
             try {
                 OutfitActionHelper.recordWoreThis(
                     repository = repository,
                     outfit = outfit,
-                    lane = state.selectedLane,
+                    lane = effectiveLane,
                     weather = state.weather,
                     nowEpochMs = clockMs(),
                 )
@@ -515,11 +594,69 @@ class MorningFeedViewModel internal constructor(
                         feedbackBanner = "Logged outfit! Laundry rotation & taste graph updated.",
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
                 controls.update {
                     it.copy(
                         isSubmittingFeedback = false,
                         feedbackBanner = "Could not log wear event.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleFavorite(outfit: OutfitCandidate) {
+        val state = uiState.value
+        if (controls.value.isSubmittingFeedback) return
+        val key = outfitKey(outfit)
+        val existing = latestFavorites.firstOrNull { outfitKey(it) == key }
+        val lane = if (key == state.plannedForTodayKey && state.plannedForTodayLane != null) {
+            state.plannedForTodayLane
+        } else {
+            state.selectedLane
+        }
+        controls.update { it.copy(isSubmittingFeedback = true, feedbackBanner = null) }
+        viewModelScope.launch {
+            try {
+                if (existing != null) {
+                    repository.deleteFavoriteOutfit(existing.id)
+                    controls.update {
+                        it.copy(
+                            isSubmittingFeedback = false,
+                            feedbackBanner = "Removed from Favorites.",
+                        )
+                    }
+                } else {
+                    val title = LookArchetypeNamer.describe(outfit, lane).title
+                    val favorite = FavoriteOutfit(
+                        id = UUID.randomUUID().toString(),
+                        title = title,
+                        lane = lane,
+                        topId = outfit.top?.id,
+                        bottomId = outfit.bottom?.id,
+                        onePieceId = outfit.onePiece?.id,
+                        footwearId = outfit.footwear.id,
+                        layerId = outfit.layer?.id,
+                        accessoryIds = listOfNotNull(outfit.accessory?.id),
+                        createdAtEpochMs = clockMs(),
+                    )
+                    repository.upsertFavoriteOutfit(favorite)
+                    controls.update {
+                        it.copy(
+                            isSubmittingFeedback = false,
+                            feedbackBanner = "Saved \"$title\" to Favorites.",
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        feedbackBanner = "Could not update Favorites.",
                     )
                 }
             }
@@ -564,13 +701,7 @@ class MorningFeedViewModel internal constructor(
             neuralScorer = neuralScorer,
         )
         val match = candidates.firstOrNull { cand ->
-            val slotId = when (swappedSlot) {
-                GarmentSlot.TOP -> cand.top.id
-                GarmentSlot.BOTTOM -> cand.bottom.id
-                GarmentSlot.FOOTWEAR -> cand.footwear.id
-                GarmentSlot.LAYER -> cand.layer?.id
-            }
-            slotId == suggestedGarmentId
+            cand.slotGarment(swappedSlot)?.id == suggestedGarmentId
         }
         if (match == null) {
             controls.update {
@@ -985,6 +1116,7 @@ class MorningFeedViewModel internal constructor(
             val warmthOk = wildcard.maxWarmth == null || garment.warmth.rank <= wildcard.maxWarmth!!.rank
             val fabricOk = wildcard.preferredFabrics.isEmpty() ||
                 garment.slot == GarmentSlot.FOOTWEAR ||
+                garment.slot == GarmentSlot.ACCESSORY ||
                 garment.fabric in wildcard.preferredFabrics
             formalityMinOk && formalityMaxOk && warmthOk && fabricOk
         }
@@ -997,12 +1129,27 @@ class MorningFeedViewModel internal constructor(
 
         fun outfitKey(outfit: OutfitCandidate): String = OutfitActionHelper.outfitKey(outfit)
 
+        fun outfitKey(favorite: FavoriteOutfit): String = OutfitActionHelper.outfitKey(
+            topId = favorite.topId,
+            bottomId = favorite.bottomId,
+            onePieceId = favorite.onePieceId,
+            footwearId = favorite.footwearId,
+            layerId = favorite.layerId,
+            accessoryIds = favorite.accessoryIds,
+        )
+
         fun outfitKey(
             topId: String,
             bottomId: String,
             footwearId: String,
             layerId: String?,
-        ): String = "${topId}_${bottomId}_${footwearId}_${layerId.orEmpty()}"
+        ): String = OutfitActionHelper.outfitKey(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+        )
 
         internal fun reconstructPersistedRatings(
             recentLogs: List<OutfitLog>,
@@ -1013,7 +1160,14 @@ class MorningFeedViewModel internal constructor(
             val reconstructed = LinkedHashMap<String, OutfitRatingLevel>()
             // Reverse before stable timestamp sort so Room's DESC order resolves tied timestamps oldest -> newest.
             for (log in ratedLogs.asReversed().sortedBy { it.loggedAtEpochMs }) {
-                val key = outfitKey(log.topId, log.bottomId, log.footwearId, log.layerId)
+                val key = OutfitActionHelper.outfitKey(
+                    topId = log.topId,
+                    bottomId = log.bottomId,
+                    onePieceId = log.onePieceId,
+                    footwearId = log.footwearId,
+                    layerId = log.layerId,
+                    accessoryIds = log.accessoryIds,
+                )
                 val level = OutfitRatingLevel.fromReward(log.ratingValue)
                 if (level != null) {
                     reconstructed[key] = level

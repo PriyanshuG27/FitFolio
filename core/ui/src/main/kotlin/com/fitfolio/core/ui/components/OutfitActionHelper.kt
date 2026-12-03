@@ -37,14 +37,38 @@ data class SwappedLookPin(
  */
 object OutfitActionHelper {
 
-    fun outfitKey(outfit: OutfitCandidate): String =
-        "${outfit.top.id}_${outfit.bottom.id}_${outfit.footwear.id}_${outfit.layer?.id.orEmpty()}"
+    fun outfitKey(outfit: OutfitCandidate): String = outfitKey(
+        topId = outfit.top?.id,
+        bottomId = outfit.bottom?.id,
+        onePieceId = outfit.onePiece?.id,
+        footwearId = outfit.footwear.id,
+        layerId = outfit.layer?.id,
+        accessoryIds = listOfNotNull(outfit.accessory?.id),
+    )
+
+    fun outfitKey(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String> = emptyList(),
+    ): String {
+        val base = if (onePieceId != null) {
+            "op_${onePieceId}_${footwearId}_${layerId.orEmpty()}"
+        } else {
+            "${topId.orEmpty()}_${bottomId.orEmpty()}_${footwearId}_${layerId.orEmpty()}"
+        }
+        return if (accessoryIds.isEmpty()) base else "${base}_${accessoryIds.joinToString(",")}"
+    }
 
     fun slotPieceName(outfit: OutfitCandidate, slot: GarmentSlot): String = when (slot) {
-        GarmentSlot.TOP -> outfit.top.name
-        GarmentSlot.BOTTOM -> outfit.bottom.name
+        GarmentSlot.TOP -> outfit.top?.name ?: "No top"
+        GarmentSlot.BOTTOM -> outfit.bottom?.name ?: "No bottom"
+        GarmentSlot.ONE_PIECE -> outfit.onePiece?.name ?: "No one-piece"
         GarmentSlot.FOOTWEAR -> outfit.footwear.name
         GarmentSlot.LAYER -> outfit.layer?.name ?: "No layer"
+        GarmentSlot.ACCESSORY -> outfit.accessory?.name ?: "No accessory"
     }
 
     fun upsertPinnedSwap(
@@ -160,11 +184,13 @@ object OutfitActionHelper {
         weather: WeatherContext,
         nowEpochMs: Long,
     ) {
-        repository.recordWoreThis(
-            topId = outfit.top.id,
-            bottomId = outfit.bottom.id,
+        repository.recordWoreOutfit(
+            topId = outfit.top?.id,
+            bottomId = outfit.bottom?.id,
+            onePieceId = outfit.onePiece?.id,
             footwearId = outfit.footwear.id,
             layerId = outfit.layer?.id,
+            accessoryIds = listOfNotNull(outfit.accessory?.id),
             lane = lane,
             tempC = weather.tempC,
             ruleScore = outfit.ruleScore,
@@ -185,11 +211,13 @@ object OutfitActionHelper {
         nowEpochMs: Long,
     ) {
         val pairRewardDelta = (rating?.reward ?: 0.0) - (previousRating?.reward ?: 0.0)
-        repository.recordOutfitRating(
-            topId = outfit.top.id,
-            bottomId = outfit.bottom.id,
+        repository.recordOutfitRatingFull(
+            topId = outfit.top?.id,
+            bottomId = outfit.bottom?.id,
+            onePieceId = outfit.onePiece?.id,
             footwearId = outfit.footwear.id,
             layerId = outfit.layer?.id,
+            accessoryIds = listOfNotNull(outfit.accessory?.id),
             lane = lane,
             tempC = weather.tempC,
             ratingValue = rating?.reward,
@@ -210,15 +238,19 @@ object OutfitActionHelper {
         weather: WeatherContext,
         nowEpochMs: Long,
     ) {
-        // Adding a layer when none was present has no rejected layer piece to penalize.
-        if (swappedSlot == GarmentSlot.LAYER && originalOutfit.layer == null) {
+        // Adding a layer or accessory when none was present has no rejected piece to penalize.
+        if ((swappedSlot == GarmentSlot.LAYER && originalOutfit.layer == null) ||
+            (swappedSlot == GarmentSlot.ACCESSORY && originalOutfit.accessory == null)
+        ) {
             return
         }
-        repository.recordSwapOnePiece(
-            topId = originalOutfit.top.id,
-            bottomId = originalOutfit.bottom.id,
+        repository.recordSwapOutfitPiece(
+            topId = originalOutfit.top?.id,
+            bottomId = originalOutfit.bottom?.id,
+            onePieceId = originalOutfit.onePiece?.id,
             footwearId = originalOutfit.footwear.id,
             layerId = originalOutfit.layer?.id,
+            accessoryIds = listOfNotNull(originalOutfit.accessory?.id),
             swappedSlot = swappedSlot,
             lane = lane,
             tempC = weather.tempC,
@@ -238,24 +270,51 @@ object OutfitActionHelper {
         nowEpochMs: Long,
     ) {
         val preferred = if (preferSwapped) pin.replacementOutfit else pin.originalOutfit
-        repository.recordSwapPreference(
-            originalTopId = pin.originalOutfit.top.id,
-            originalBottomId = pin.originalOutfit.bottom.id,
-            originalFootwearId = pin.originalOutfit.footwear.id,
-            originalLayerId = pin.originalOutfit.layer?.id,
-            swappedTopId = pin.replacementOutfit.top.id,
-            swappedBottomId = pin.replacementOutfit.bottom.id,
-            swappedFootwearId = pin.replacementOutfit.footwear.id,
-            swappedLayerId = pin.replacementOutfit.layer?.id,
-            swappedSlot = pin.swappedSlot,
-            preferSwapped = preferSwapped,
-            lane = lane,
-            tempC = weather.tempC,
-            ruleScore = preferred.ruleScore,
-            neuralScore = preferred.neuralScore,
-            personalScore = preferred.personalScore,
-            nowEpochMs = nowEpochMs,
-        )
+        val origTop = pin.originalOutfit.top?.id
+        val origBottom = pin.originalOutfit.bottom?.id
+        val swapTop = pin.replacementOutfit.top?.id
+        val swapBottom = pin.replacementOutfit.bottom?.id
+
+        if (origTop != null && origBottom != null && swapTop != null && swapBottom != null) {
+            repository.recordSwapPreference(
+                originalTopId = origTop,
+                originalBottomId = origBottom,
+                originalFootwearId = pin.originalOutfit.footwear.id,
+                originalLayerId = pin.originalOutfit.layer?.id,
+                swappedTopId = swapTop,
+                swappedBottomId = swapBottom,
+                swappedFootwearId = pin.replacementOutfit.footwear.id,
+                swappedLayerId = pin.replacementOutfit.layer?.id,
+                swappedSlot = pin.swappedSlot,
+                preferSwapped = preferSwapped,
+                lane = lane,
+                tempC = weather.tempC,
+                ruleScore = preferred.ruleScore,
+                neuralScore = preferred.neuralScore,
+                personalScore = preferred.personalScore,
+                nowEpochMs = nowEpochMs,
+            )
+        } else {
+            val rejected = if (preferSwapped) pin.originalOutfit else pin.replacementOutfit
+            if (rejected.slotGarment(pin.swappedSlot) != null) {
+                repository.recordSwapOutfitPiece(
+                    topId = rejected.top?.id,
+                    bottomId = rejected.bottom?.id,
+                    onePieceId = rejected.onePiece?.id,
+                    footwearId = rejected.footwear.id,
+                    layerId = rejected.layer?.id,
+                    accessoryIds = listOfNotNull(rejected.accessory?.id),
+                    swappedSlot = pin.swappedSlot,
+                    lane = lane,
+                    tempC = weather.tempC,
+                    ruleScore = preferred.ruleScore,
+                    neuralScore = preferred.neuralScore,
+                    personalScore = preferred.personalScore,
+                    keptPairBonus = if (preferSwapped) 0.15 else 0.35,
+                    nowEpochMs = nowEpochMs,
+                )
+            }
+        }
     }
 
     suspend fun recordNeverPair(
@@ -267,13 +326,15 @@ object OutfitActionHelper {
         weather: WeatherContext,
         nowEpochMs: Long,
     ) {
-        repository.recordNeverPair(
+        repository.recordNeverPairOutfit(
             itemId1 = itemId1,
             itemId2 = itemId2,
-            topId = outfit.top.id,
-            bottomId = outfit.bottom.id,
+            topId = outfit.top?.id,
+            bottomId = outfit.bottom?.id,
+            onePieceId = outfit.onePiece?.id,
             footwearId = outfit.footwear.id,
             layerId = outfit.layer?.id,
+            accessoryIds = listOfNotNull(outfit.accessory?.id),
             lane = lane,
             tempC = weather.tempC,
             ruleScore = outfit.ruleScore,
@@ -304,10 +365,10 @@ object OutfitActionHelper {
 
     fun explainDominantVeto(vetoCounts: Map<VetoReason, Int>): String {
         val topReason = vetoCounts.maxByOrNull { it.value }?.key
-            ?: return "Need at least one clean Top, Bottom, and Footwear eligible for this lane."
+            ?: return "Need at least one clean Top + Bottom (or One-Piece) and Footwear eligible for this lane."
         return when (topReason) {
             VetoReason.COOLDOWN -> "Eligible items are currently in laundry cooldown. Tap Did Laundry or Clean Now in Closet."
-            VetoReason.LANE_LOCK -> "No complete Top + Bottom + Footwear set matches this occasion lane yet."
+            VetoReason.LANE_LOCK -> "No complete outfit (Top + Bottom or One-Piece, plus Footwear) matches this occasion lane yet."
             VetoReason.PERMANENT_PAIR_VETO -> "Remaining combinations were blocked by your Never Pair choices."
             VetoReason.FORMALITY_BAND -> "Available items differ too widely in formality (spread > 1)."
             VetoReason.PATTERN_CLASH -> "Available pieces have too many busy/graphic patterns paired together."

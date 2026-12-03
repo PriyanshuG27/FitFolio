@@ -30,8 +30,10 @@ import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.components.MannequinStage
 import com.fitfolio.core.ui.components.MannequinStudioStage
+import com.fitfolio.core.ui.components.mannequinSlotAnchorFor
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -194,6 +196,115 @@ class MannequinStageTest {
         composeRule.onNodeWithContentDescription("Lock Top").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Unlock Top").assertIsDisplayed()
+    }
+
+    @Test
+    fun onePieceAndAccessoryAnchorsAndStaticMannequinStageWorkCleanly() {
+        val onePieceAnchor = mannequinSlotAnchorFor(GarmentSlot.ONE_PIECE)
+        assertEquals(0.170f, onePieceAnchor.yTop, 0.001f)
+        assertEquals(0.850f, onePieceAnchor.yBottom, 0.001f)
+
+        val watchAnchor = mannequinSlotAnchorFor(GarmentSlot.ACCESSORY, subCategory = "Watch")
+        val necklaceAnchor = mannequinSlotAnchorFor(GarmentSlot.ACCESSORY, subCategory = "Gold Necklace")
+        val beltAnchor = mannequinSlotAnchorFor(GarmentSlot.ACCESSORY, subCategory = "Leather Belt")
+        assertTrue(watchAnchor.zIndex > onePieceAnchor.zIndex)
+        assertTrue(watchAnchor.xCenterFraction > 0.6f)
+        assertTrue(necklaceAnchor.yTop < beltAnchor.yTop)
+
+        val onePiece = garment("op1", "Emerald Slip Dress", GarmentSlot.ONE_PIECE)
+        val footwear = garment("f1", "White Sneakers", GarmentSlot.FOOTWEAR)
+        val accessory = garment("a1", "Silver Watch", GarmentSlot.ACCESSORY).copy(subCategory = "Watch")
+        val outfit = OutfitCandidate(
+            top = null,
+            bottom = null,
+            onePiece = onePiece,
+            footwear = footwear,
+            layer = null,
+            accessory = accessory,
+            score = 88.0,
+            ruleScore = 88.0,
+            colorScore = 88.0,
+            silhouetteScore = 88.0,
+            footwearScore = 85.0,
+            faceScore = 80.0,
+            untriedMatch = UntriedMatchMetadata(isUntried = false),
+        )
+        val clicked = mutableListOf<String>()
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                MannequinStage(
+                    outfit = outfit,
+                    modifier = Modifier.width(240.dp),
+                    onGarmentClick = { clicked.add(it.id) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Emerald Slip Dress").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("White Sneakers").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Silver Watch").assertIsDisplayed().performClick()
+        assertEquals(listOf("op1", "f1", "a1"), clicked)
+    }
+
+    @Test
+    fun interactiveStudioStageSupportsOnePieceModeAndAccessoryPager() {
+        val onePiece = garment("op1", "Navy Jumpsuit", GarmentSlot.ONE_PIECE)
+        val footwear = garment("f1", "White Sneakers", GarmentSlot.FOOTWEAR)
+        val accessory = garment("a1", "Leather Belt", GarmentSlot.ACCESSORY).copy(subCategory = "Belt")
+        val tappedIds = mutableListOf<String>()
+        var onePieceLocked by mutableStateOf(false)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                val layerPager = rememberPagerState(initialPage = 0) { 1 }
+                val topPager = rememberPagerState(initialPage = 0) { 0 }
+                val bottomPager = rememberPagerState(initialPage = 0) { 0 }
+                val onePiecePager = rememberPagerState(initialPage = 0) { 1 }
+                val footwearPager = rememberPagerState(initialPage = 0) { 1 }
+                val accessoryPager = rememberPagerState(initialPage = 1) { 2 }
+
+                MannequinStudioStage(
+                    layerItems = listOf(null),
+                    layerPagerState = layerPager,
+                    layerLocked = false,
+                    onToggleLayerLock = {},
+                    topItems = emptyList(),
+                    topPagerState = topPager,
+                    topLocked = false,
+                    onToggleTopLock = {},
+                    bottomItems = emptyList(),
+                    bottomPagerState = bottomPager,
+                    bottomLocked = false,
+                    onToggleBottomLock = {},
+                    footwearItems = listOf(footwear),
+                    footwearPagerState = footwearPager,
+                    footwearLocked = false,
+                    onToggleFootwearLock = {},
+                    openLayerOverlay = false,
+                    onGarmentTap = { tappedIds.add(it.id) },
+                    isOnePieceMode = true,
+                    onePieceItems = listOf(onePiece),
+                    onePiecePagerState = onePiecePager,
+                    onePieceLocked = onePieceLocked,
+                    onToggleOnePieceLock = { onePieceLocked = !onePieceLocked },
+                    accessoryItems = listOf(null, accessory),
+                    accessoryPagerState = accessoryPager,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("studio_pager_ONE_PIECE").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_layer_ACCESSORY").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Navy Jumpsuit").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Leather Belt").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("White Sneakers").assertIsDisplayed().performClick()
+        assertEquals(listOf("op1", "a1", "f1"), tappedIds)
+
+        composeRule.onNodeWithContentDescription("Lock One-Piece").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Unlock One-Piece").assertIsDisplayed()
     }
 
     private fun sampleOutfit(withLayer: Boolean): OutfitCandidate {

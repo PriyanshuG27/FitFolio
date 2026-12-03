@@ -126,4 +126,33 @@ class CutoutMannequinFitterTest {
         )
         assertTrue(zeroCheck.spineCenterX in 0f..1f)
     }
+
+    @Test
+    fun `one piece and accessory slots evaluate cleanly with bounded fit adjustments`() {
+        val w = 48
+        val h = 64
+        val dressAlphas = IntArray(w * h)
+        // Symmetrical full-length A-line dress silhouette
+        for (y in 4..58) {
+            val halfW = if (y < 24) 8 else 12
+            for (x in (24 - halfW)..(23 + halfW)) {
+                dressAlphas[y * w + x] = 255
+            }
+        }
+        val dressFit = analyzeCutoutFitFromAlpha(dressAlphas, w, h, GarmentSlot.ONE_PIECE, boxAspect = 0.72f)
+        assertEquals(0f, dressFit.bestRotationDegrees, 0.01f)
+        assertTrue(dressFit.bestVariant.autoScale in 0.75f..1.45f)
+        assertTrue(abs(dressFit.bestVariant.autoOffsetX) <= 0.25f)
+
+        val accAlphas = IntArray(32 * 32)
+        for (y in 8..23) {
+            for (x in 10..21) {
+                accAlphas[y * 32 + x] = 255
+            }
+        }
+        val accFit = analyzeCutoutFitFromAlpha(accAlphas, 32, 32, GarmentSlot.ACCESSORY, boxAspect = 1.0f)
+        assertEquals(0f, accFit.bestRotationDegrees, 0.01f)
+        assertTrue(accFit.bestVariant.spineCenterX in 0f..1f)
+        assertTrue(accFit.bestVariant.autoScale in 0.75f..1.45f)
+    }
 }

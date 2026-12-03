@@ -226,9 +226,15 @@ data class MannequinSlotAnchor(
     val yBottom: Float,
     val widthFraction: Float,
     val zIndex: Float,
+    val xCenterFraction: Float = 0.5f,
 )
 
-fun mannequinSlotAnchorFor(slot: GarmentSlot, fit: GarmentFit? = null): MannequinSlotAnchor = when (slot) {
+@JvmOverloads
+fun mannequinSlotAnchorFor(
+    slot: GarmentSlot,
+    fit: GarmentFit? = null,
+    subCategory: String? = null,
+): MannequinSlotAnchor = when (slot) {
     GarmentSlot.FOOTWEAR -> MannequinSlotAnchor(yTop = 0.848f, yBottom = 0.972f, widthFraction = 0.34f, zIndex = 1f)
     GarmentSlot.BOTTOM -> MannequinSlotAnchor(
         yTop = 0.415f,
@@ -242,7 +248,55 @@ fun mannequinSlotAnchorFor(slot: GarmentSlot, fit: GarmentFit? = null): Mannequi
         widthFraction = if (fit == GarmentFit.RELAXED_OVERSIZED) 0.53f else 0.47f,
         zIndex = 3f,
     )
+    GarmentSlot.ONE_PIECE -> MannequinSlotAnchor(
+        yTop = 0.170f,
+        yBottom = 0.850f,
+        widthFraction = if (fit == GarmentFit.RELAXED_OVERSIZED) 0.52f else 0.46f,
+        zIndex = 3f,
+    )
     GarmentSlot.LAYER -> MannequinSlotAnchor(yTop = 0.165f, yBottom = 0.560f, widthFraction = 0.55f, zIndex = 4f)
+    GarmentSlot.ACCESSORY -> accessoryAnchorFor(subCategory)
+}
+
+private fun accessoryAnchorFor(subCategory: String?): MannequinSlotAnchor {
+    val normalized = subCategory?.trim()?.lowercase().orEmpty()
+    return when {
+        "watch" in normalized -> MannequinSlotAnchor(
+            yTop = 0.460f,
+            yBottom = 0.550f,
+            widthFraction = 0.16f,
+            zIndex = 5f,
+            xCenterFraction = 0.76f,
+        )
+        "necklace" in normalized || "scarf" in normalized -> MannequinSlotAnchor(
+            yTop = 0.135f,
+            yBottom = 0.255f,
+            widthFraction = 0.24f,
+            zIndex = 5f,
+            xCenterFraction = 0.50f,
+        )
+        "cap" in normalized || "hat" in normalized || "sunglass" in normalized -> MannequinSlotAnchor(
+            yTop = 0.025f,
+            yBottom = 0.135f,
+            widthFraction = 0.24f,
+            zIndex = 5f,
+            xCenterFraction = 0.50f,
+        )
+        "belt" in normalized -> MannequinSlotAnchor(
+            yTop = 0.400f,
+            yBottom = 0.465f,
+            widthFraction = 0.34f,
+            zIndex = 5f,
+            xCenterFraction = 0.50f,
+        )
+        else -> MannequinSlotAnchor(
+            yTop = 0.430f,
+            yBottom = 0.610f,
+            widthFraction = 0.25f,
+            zIndex = 5f,
+            xCenterFraction = 0.75f,
+        )
+    }
 }
 
 /**
@@ -472,29 +526,48 @@ fun MannequinStage(
             onClick = onGarmentClick?.let { cb -> { cb(outfit.footwear) } },
         )
 
-        // z = 2: BOTTOM
-        MannequinGarmentLayer(
-            garment = outfit.bottom,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-            exposeContentDescription = true,
-            onClick = onGarmentClick?.let { cb -> { cb(outfit.bottom) } },
-        )
+        val onePiece = outfit.onePiece
+        if (onePiece != null) {
+            // z = 3: ONE_PIECE (spans torso + legs 0.17H..0.85H)
+            MannequinGarmentLayer(
+                garment = onePiece,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+                exposeContentDescription = true,
+                onClick = onGarmentClick?.let { cb -> { cb(onePiece) } },
+            )
+        } else {
+            // z = 2: BOTTOM
+            outfit.bottom?.let { bottom ->
+                MannequinGarmentLayer(
+                    garment = bottom,
+                    stageW = stageW,
+                    stageH = stageH,
+                    stageWPx = stageWPx,
+                    stageHPx = stageHPx,
+                    openLayerOverlay = false,
+                    exposeContentDescription = true,
+                    onClick = onGarmentClick?.let { cb -> { cb(bottom) } },
+                )
+            }
 
-        // z = 3: TOP
-        MannequinGarmentLayer(
-            garment = outfit.top,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-            exposeContentDescription = true,
-            onClick = onGarmentClick?.let { cb -> { cb(outfit.top) } },
-        )
+            // z = 3: TOP
+            outfit.top?.let { top ->
+                MannequinGarmentLayer(
+                    garment = top,
+                    stageW = stageW,
+                    stageH = stageH,
+                    stageWPx = stageWPx,
+                    stageHPx = stageHPx,
+                    openLayerOverlay = false,
+                    exposeContentDescription = true,
+                    onClick = onGarmentClick?.let { cb -> { cb(top) } },
+                )
+            }
+        }
 
         // z = 4: LAYER (optional)
         outfit.layer?.let { layer ->
@@ -509,12 +582,27 @@ fun MannequinStage(
                 onClick = onGarmentClick?.let { cb -> { cb(layer) } },
             )
         }
+
+        // z = 5: ACCESSORY (optional neck/hip/wrist accent overlay)
+        outfit.accessory?.let { accessory ->
+            MannequinGarmentLayer(
+                garment = accessory,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+                exposeContentDescription = true,
+                onClick = onGarmentClick?.let { cb -> { cb(accessory) } },
+            )
+        }
     }
 }
 
 /**
  * Interactive 2:3 Mix-and-Match mannequin stage combining unclipped anatomical z-ordered cutouts
- * synced to the 4 [PagerState]s with 4 stacked, non-overlapping [HorizontalPager] swipe bands.
+ * synced to slot [PagerState]s with stacked, non-overlapping [HorizontalPager] swipe bands
+ * across either `(Layer, Top, Bottom, Footwear)` or `(Layer, OnePiece, Footwear)` plus optional `Accessory`.
  */
 @Composable
 fun MannequinStudioStage(
@@ -539,6 +627,13 @@ fun MannequinStudioStage(
     skinToneTint: Color? = null,
     nowEpochMs: Long = System.currentTimeMillis(),
     onGarmentTap: ((Garment) -> Unit)? = null,
+    isOnePieceMode: Boolean = false,
+    onePieceItems: List<Garment> = emptyList(),
+    onePiecePagerState: PagerState? = null,
+    onePieceLocked: Boolean = false,
+    onToggleOnePieceLock: (() -> Unit)? = null,
+    accessoryItems: List<Garment?> = emptyList(),
+    accessoryPagerState: PagerState? = null,
 ) {
     BoxWithConstraints(
         modifier = modifier
@@ -551,7 +646,7 @@ fun MannequinStudioStage(
         val stageWPx = with(density) { stageW.toPx() }
         val stageHPx = with(density) { stageH.toPx() }
 
-        // Layer A: Unclipped z-ordered mannequin + cutouts synced to the 4 PagerStates
+        // Layer A: Unclipped z-ordered mannequin + cutouts synced to PagerStates
         MannequinSilhouetteCanvas(
             skinToneTint = skinToneTint,
             fadeFootTipsForFootwear = true,
@@ -569,24 +664,36 @@ fun MannequinStudioStage(
             stageHPx = stageHPx,
             openLayerOverlay = false,
         )
-        StudioSyncedCutoutsForSlot(
-            items = bottomItems,
-            pagerState = bottomPagerState,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-        )
-        StudioSyncedCutoutsForSlot(
-            items = topItems,
-            pagerState = topPagerState,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-        )
+        if (isOnePieceMode && onePiecePagerState != null) {
+            StudioSyncedCutoutsForSlot(
+                items = onePieceItems,
+                pagerState = onePiecePagerState,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+            )
+        } else {
+            StudioSyncedCutoutsForSlot(
+                items = bottomItems,
+                pagerState = bottomPagerState,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+            )
+            StudioSyncedCutoutsForSlot(
+                items = topItems,
+                pagerState = topPagerState,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+            )
+        }
         StudioSyncedCutoutsForSlot(
             items = layerItems,
             pagerState = layerPagerState,
@@ -596,8 +703,23 @@ fun MannequinStudioStage(
             stageHPx = stageHPx,
             openLayerOverlay = openLayerOverlay,
         )
+        if (accessoryPagerState != null && accessoryItems.isNotEmpty()) {
+            StudioSyncedCutoutsForSlot(
+                items = accessoryItems,
+                pagerState = accessoryPagerState,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+                exposeContentDescription = true,
+                layerTestTag = "studio_layer_ACCESSORY",
+                zIndexOverride = 12f,
+                onGarmentTap = onGarmentTap,
+            )
+        }
 
-        // Layer B: 4 stacked, non-overlapping interactive HorizontalPager bands
+        // Layer B: Stacked, non-overlapping interactive HorizontalPager bands
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -616,31 +738,46 @@ fun MannequinStudioStage(
                     .weight(0.22f),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            StudioPagerBand(
-                slot = GarmentSlot.TOP,
-                items = topItems,
-                pagerState = topPagerState,
-                locked = topLocked,
-                onToggleLock = onToggleTopLock,
-                nowEpochMs = nowEpochMs,
-                onGarmentTap = onGarmentTap,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.26f),
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            StudioPagerBand(
-                slot = GarmentSlot.BOTTOM,
-                items = bottomItems,
-                pagerState = bottomPagerState,
-                locked = bottomLocked,
-                onToggleLock = onToggleBottomLock,
-                nowEpochMs = nowEpochMs,
-                onGarmentTap = onGarmentTap,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.32f),
-            )
+            if (isOnePieceMode && onePiecePagerState != null && onToggleOnePieceLock != null) {
+                StudioPagerBand(
+                    slot = GarmentSlot.ONE_PIECE,
+                    items = onePieceItems,
+                    pagerState = onePiecePagerState,
+                    locked = onePieceLocked,
+                    onToggleLock = onToggleOnePieceLock,
+                    nowEpochMs = nowEpochMs,
+                    onGarmentTap = onGarmentTap,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.58f),
+                )
+            } else {
+                StudioPagerBand(
+                    slot = GarmentSlot.TOP,
+                    items = topItems,
+                    pagerState = topPagerState,
+                    locked = topLocked,
+                    onToggleLock = onToggleTopLock,
+                    nowEpochMs = nowEpochMs,
+                    onGarmentTap = onGarmentTap,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.26f),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                StudioPagerBand(
+                    slot = GarmentSlot.BOTTOM,
+                    items = bottomItems,
+                    pagerState = bottomPagerState,
+                    locked = bottomLocked,
+                    onToggleLock = onToggleBottomLock,
+                    nowEpochMs = nowEpochMs,
+                    onGarmentTap = onGarmentTap,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.32f),
+                )
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             StudioPagerBand(
                 slot = GarmentSlot.FOOTWEAR,
@@ -667,6 +804,10 @@ private fun StudioSyncedCutoutsForSlot(
     stageWPx: Float,
     stageHPx: Float,
     openLayerOverlay: Boolean,
+    exposeContentDescription: Boolean = false,
+    layerTestTag: String? = null,
+    zIndexOverride: Float? = null,
+    onGarmentTap: ((Garment) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
     val currentPage = pagerState.currentPage.coerceIn(0, items.lastIndex)
@@ -693,8 +834,10 @@ private fun StudioSyncedCutoutsForSlot(
             openLayerOverlay = openLayerOverlay,
             dragTranslationXProvider = { -pagerState.currentPageOffsetFraction * stageWPx },
             dragAlphaProvider = { (1f - abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
-            exposeContentDescription = false,
-            onClick = null,
+            exposeContentDescription = exposeContentDescription,
+            layerTestTag = layerTestTag,
+            zIndexOverride = zIndexOverride,
+            onClick = onGarmentTap?.let { tap -> { tap(current) } },
         )
     }
 
@@ -751,12 +894,14 @@ fun MannequinGarmentLayer(
     manualOverrideOffset: MannequinAnchorOffset? = null,
     preferAutoBestWhenIdentity: Boolean = manualOverrideOffset == null,
     layerTestTag: String? = null,
+    zIndexOverride: Float? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val anchor = mannequinSlotAnchorFor(garment.slot, garment.fit)
+    val anchor = mannequinSlotAnchorFor(garment.slot, garment.fit, garment.subCategory)
     val slotWidth = stageW * anchor.widthFraction
     val slotHeight = stageH * (anchor.yBottom - anchor.yTop)
-    val xStart = (stageW - slotWidth) * 0.5f
+    val xStart = (stageW * anchor.xCenterFraction - slotWidth * 0.5f)
+        .coerceIn(0.dp, (stageW - slotWidth).coerceAtLeast(0.dp))
     val yTop = stageH * anchor.yTop
     val density = LocalDensity.current
     val slotWidthPx = with(density) { slotWidth.toPx() }
@@ -785,7 +930,7 @@ fun MannequinGarmentLayer(
 
     Box(
         modifier = Modifier
-            .zIndex(anchor.zIndex)
+            .zIndex(zIndexOverride ?: anchor.zIndex)
             .offset(x = xStart, y = yTop)
             .size(width = slotWidth, height = slotHeight)
             .then(if (layerTestTag != null) Modifier.testTag(layerTestTag) else Modifier)
@@ -842,7 +987,11 @@ fun MannequinGarmentLayer(
                     Modifier
                 },
             ),
-        contentAlignment = if (garment.slot == GarmentSlot.FOOTWEAR) Alignment.BottomCenter else Alignment.TopCenter,
+        contentAlignment = when (garment.slot) {
+            GarmentSlot.FOOTWEAR -> Alignment.BottomCenter
+            GarmentSlot.ACCESSORY -> Alignment.Center
+            else -> Alignment.TopCenter
+        },
     ) {
         CutoutImage(
             imageCutoutPath = garment.imageCutoutPath,
@@ -851,7 +1000,11 @@ fun MannequinGarmentLayer(
             cornerRadius = 10.dp,
             contentScale = ContentScale.Fit,
             showFrame = false,
-            alignment = if (garment.slot == GarmentSlot.FOOTWEAR) Alignment.BottomCenter else Alignment.TopCenter,
+            alignment = when (garment.slot) {
+                GarmentSlot.FOOTWEAR -> Alignment.BottomCenter
+                GarmentSlot.ACCESSORY -> Alignment.Center
+                else -> Alignment.TopCenter
+            },
             innerPadding = 0.dp,
             modifier = Modifier.fillMaxSize(),
         )
@@ -906,7 +1059,7 @@ private fun StudioPagerBand(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (slot == GarmentSlot.LAYER && pageItem == null) {
+                if ((slot == GarmentSlot.LAYER || slot == GarmentSlot.ACCESSORY) && pageItem == null) {
                     Surface(
                         shape = CircleShape,
                         color = semantic.studioCard.copy(alpha = 0.90f),
@@ -916,7 +1069,7 @@ private fun StudioPagerBand(
                             .padding(end = 44.dp),
                     ) {
                         Text(
-                            text = "No Layer",
+                            text = if (slot == GarmentSlot.ACCESSORY) "No Accessory" else "No Layer",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

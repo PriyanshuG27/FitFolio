@@ -227,10 +227,18 @@ object LookArchetypeNamer {
                 title = "Clean Minimal",
                 subtitle = "Airy neutral contrast built for effortless daily rotation.",
             )
-            else -> LookArchetype(
-                title = "Focal Accent",
-                subtitle = "Grounded base framing expressive ${outfit.top.primaryColor.name.lowercase().replace('_', ' ')} tone.",
-            )
+            else -> {
+                val focalPiece = outfit.onePiece ?: outfit.top ?: outfit.layer ?: outfit.footwear
+                val toneName = focalPiece.primaryColor.name.lowercase().replace('_', ' ')
+                LookArchetype(
+                    title = "Focal Accent",
+                    subtitle = if (outfit.isOnePiece) {
+                        "Single-piece silhouette framing expressive $toneName tone."
+                    } else {
+                        "Grounded base framing expressive $toneName tone."
+                    },
+                )
+            }
         }
     }
 

@@ -239,4 +239,71 @@ class MannequinStudioScreenTest {
         }
         assertEquals(1, repo.woreCalls)
     }
+
+    @Test
+    fun onePieceModeToggleAndAccessoryBarWorkInUi() {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_1", "Black Crew Tee", GarmentSlot.TOP, primaryColor = ColorBucket.BLACK, formality = 3),
+            MorningFeedFixtures.garment("b_1", "Beige Chinos", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BEIGE_KHAKI, formality = 3),
+            MorningFeedFixtures.garment("op_1", "Emerald Slip Dress", GarmentSlot.ONE_PIECE, subCategory = "Slip Dress", primaryColor = ColorBucket.FOREST_GREEN, formality = 3),
+            MorningFeedFixtures.garment("acc_1", "Silver Watch", GarmentSlot.ACCESSORY, subCategory = "Watch", primaryColor = ColorBucket.LIGHT_GRAY, formality = 3),
+            MorningFeedFixtures.garment("s_1", "White Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = closet)
+        val vm = MannequinStudioViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MannequinStudioScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onToggleOpenLayerOverlay = vm::toggleOpenLayerOverlay,
+                    onSlotPageSettled = vm::onSlotPageSettled,
+                    onToggleSlotLock = vm::toggleSlotLock,
+                    onRandomizeClean = vm::randomizeClean,
+                    onRateOutfit = vm::onRateOutfit,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onDismissBanner = vm::dismissBanner,
+                    onToggleOnePieceMode = vm::toggleOnePieceMode,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Active: ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("studio_one_piece_toggle").assertIsDisplayed().assertIsNotSelected().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.isOnePieceMode && vm.uiState.value.activeOutfit?.onePiece?.id == "op_1"
+        }
+        composeRule.onNodeWithTag("studio_one_piece_toggle").assertIsSelected()
+        composeRule.onNodeWithTag("studio_pager_ONE_PIECE").assertIsDisplayed()
+        composeRule.onNodeWithText("Active: Emerald Slip Dress + White Sneaker").assertIsDisplayed()
+
+        // Step accessory and lock it
+        composeRule.onNodeWithTag("studio_accessory_bar").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Next Accessory").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.selectedAccessory?.id == "acc_1"
+        }
+        composeRule.onNodeWithText("Active: Emerald Slip Dress + White Sneaker + Silver Watch").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_lock_ACCESSORY").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Unlock Accessory").assertIsDisplayed()
+    }
 }

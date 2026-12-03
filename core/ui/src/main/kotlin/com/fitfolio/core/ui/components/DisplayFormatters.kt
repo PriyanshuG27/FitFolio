@@ -46,6 +46,8 @@ fun GarmentSlot.displayName(): String = when (this) {
     GarmentSlot.BOTTOM -> "Bottom"
     GarmentSlot.LAYER -> "Layer"
     GarmentSlot.FOOTWEAR -> "Footwear"
+    GarmentSlot.ONE_PIECE -> "One-Piece"
+    GarmentSlot.ACCESSORY -> "Accessory"
 }
 
 fun GarmentFit.displayName(): String = when (this) {

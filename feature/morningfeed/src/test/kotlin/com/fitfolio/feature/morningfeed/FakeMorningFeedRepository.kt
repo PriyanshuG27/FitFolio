@@ -2,7 +2,9 @@ package com.fitfolio.feature.morningfeed
 
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
@@ -13,6 +15,7 @@ import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.UserColorProfile
@@ -20,8 +23,15 @@ import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.TasteGraphEngine
+import com.fitfolio.core.weather.WeatherLocation
+import com.fitfolio.core.weather.WeatherRepository
+import com.fitfolio.core.weather.WeatherSyncResult
+import com.fitfolio.core.weather.WeatherSyncSource
+import com.fitfolio.core.weather.WeeklyWeatherSyncResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 
 internal class FakeMorningFeedRepository(
@@ -37,12 +47,18 @@ internal class FakeMorningFeedRepository(
     initialTasteModel: UserTasteModelState? = null,
     initialRecentLogs: List<OutfitLog> = emptyList(),
     initialEmbeddings: List<GarmentEmbedding> = emptyList(),
+    initialPlannedOutfits: List<PlannedOutfit> = emptyList(),
+    initialFavoriteOutfits: List<FavoriteOutfit> = emptyList(),
+    initialWeeklyForecasts: List<DailyWeatherForecast> = emptyList(),
 ) : WardrobeRepository {
 
     val garmentsFlow = MutableStateFlow(initialGarments)
     val pairEdgesFlow = MutableStateFlow(initialEdges)
     val woreCountFlow = MutableStateFlow(initialWoreCount)
     val weatherFlow = MutableStateFlow(initialWeather)
+    val weeklyForecastFlow = MutableStateFlow(initialWeeklyForecasts)
+    val plannedOutfitsFlow = MutableStateFlow(initialPlannedOutfits)
+    val favoriteOutfitsFlow = MutableStateFlow(initialFavoriteOutfits)
     val colorProfilesFlow = MutableStateFlow<List<UserColorProfile>>(emptyList())
     val recentLogsFlow = MutableStateFlow<List<OutfitLog>>(initialRecentLogs)
     val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
@@ -58,12 +74,40 @@ internal class FakeMorningFeedRepository(
     override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
 
     override fun observeAvailableGarments(nowEpochMs: Long): Flow<List<Garment>> =
-        garmentsFlow.map { list -> list.filter { it.isAvailable && !it.isOnCooldown(nowEpochMs) } }
+        garmentsFlow.map { list -> list.filter { !it.isDraft && it.isAvailable && !it.isOnCooldown(nowEpochMs) } }
 
     override suspend fun getAllGarments(nowEpochMs: Long): List<Garment> = garmentsFlow.value
 
     override suspend fun getAvailableGarments(nowEpochMs: Long): List<Garment> =
-        garmentsFlow.value.filter { it.isAvailable && !it.isOnCooldown(nowEpochMs) }
+        garmentsFlow.value.filter { !it.isDraft && it.isAvailable && !it.isOnCooldown(nowEpochMs) }
+
+    override fun observeActiveGarmentCount(): Flow<Int> =
+        garmentsFlow.map { list -> list.count { !it.isDraft } }
+
+    override suspend fun getActiveGarmentCount(): Int =
+        garmentsFlow.value.count { !it.isDraft }
+
+    override fun observeDraftGarments(): Flow<List<Garment>> =
+        garmentsFlow.map { list -> list.filter { it.isDraft } }
+
+    override suspend fun getDraftGarments(nowEpochMs: Long): List<Garment> =
+        garmentsFlow.value.filter { it.isDraft }
+
+    override suspend fun confirmDraftGarments(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        garmentsFlow.value = garmentsFlow.value.map { g ->
+            if (g.id in idSet) g.copy(isDraft = false) else g
+        }
+    }
+
+    override suspend fun confirmDraftGarment(garment: Garment) {
+        upsertGarment(garment.copy(isDraft = false), embeddingFp16 = null)
+    }
+
+    override suspend fun discardDraftGarment(id: String) {
+        garmentsFlow.value = garmentsFlow.value.filterNot { it.id == id && it.isDraft }
+    }
 
     override suspend fun getGarmentById(id: String, nowEpochMs: Long): Garment? =
         garmentsFlow.value.firstOrNull { it.id == id }
@@ -128,13 +172,45 @@ internal class FakeMorningFeedRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
+        recordWoreOutfit(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordWoreOutfit(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
         woreCalls += 1
         val byId = garmentsFlow.value.associateBy { it.id }
         val outfit = OutfitCandidate(
-            top = byId.getValue(topId),
-            bottom = byId.getValue(bottomId),
+            top = topId?.let { byId.getValue(it) },
+            bottom = bottomId?.let { byId.getValue(it) },
+            onePiece = onePieceId?.let { byId.getValue(it) },
             footwear = byId.getValue(footwearId),
             layer = layerId?.let { byId[it] },
+            accessory = accessoryIds.firstOrNull()?.let { byId[it] },
             score = ruleScore ?: 80.0,
             ruleScore = ruleScore ?: 80.0,
             colorScore = 80.0,
@@ -143,9 +219,36 @@ internal class FakeMorningFeedRepository(
             faceScore = 50.0,
             untriedMatch = UntriedMatchMetadata(isUntried = false),
         )
-        pairEdgesFlow.value = TasteGraphEngine.recordWoreThis(pairEdgesFlow.value, outfit, nowEpochMs)
+        pairEdgesFlow.value = TasteGraphEngine.recordWoreOutfit(
+            edges = pairEdgesFlow.value,
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = accessoryIds,
+            nowEpochMs = nowEpochMs,
+        )
         garmentsFlow.value = TasteGraphEngine.applyWoreThisToGarments(garmentsFlow.value, outfit, nowEpochMs)
         woreCountFlow.value = woreCountFlow.value + 1
+        val log = OutfitLog(
+            id = "wore_${woreCalls}_$nowEpochMs",
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = accessoryIds,
+            lane = lane,
+            tempC = tempC,
+            action = OutfitAction.WORE,
+            swappedSlot = null,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            loggedAtEpochMs = nowEpochMs,
+        )
+        recentLogsFlow.value = listOf(log) + recentLogsFlow.value
     }
 
     override suspend fun recordSwapOnePiece(
@@ -162,24 +265,49 @@ internal class FakeMorningFeedRepository(
         keptPairBonus: Double,
         nowEpochMs: Long,
     ) {
-        swapCalls += 1
-        val byId = garmentsFlow.value.associateBy { it.id }
-        val outfit = OutfitCandidate(
-            top = byId.getValue(topId),
-            bottom = byId.getValue(bottomId),
-            footwear = byId.getValue(footwearId),
-            layer = layerId?.let { byId[it] },
-            score = ruleScore ?: 80.0,
-            ruleScore = ruleScore ?: 80.0,
-            colorScore = 80.0,
-            silhouetteScore = 80.0,
-            footwearScore = 80.0,
-            faceScore = 50.0,
-            untriedMatch = UntriedMatchMetadata(isUntried = false),
+        recordSwapOutfitPiece(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            swappedSlot = swappedSlot,
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            keptPairBonus = keptPairBonus,
+            nowEpochMs = nowEpochMs,
         )
-        pairEdgesFlow.value = TasteGraphEngine.recordSwapOnePiece(
+    }
+
+    override suspend fun recordSwapOutfitPiece(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
+        swappedSlot: GarmentSlot,
+        lane: OccasionLane,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        keptPairBonus: Double,
+        nowEpochMs: Long,
+    ) {
+        swapCalls += 1
+        pairEdgesFlow.value = TasteGraphEngine.recordSwapOutfitPiece(
             edges = pairEdgesFlow.value,
-            outfit = outfit,
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = accessoryIds,
             swappedSlot = swappedSlot,
             nowEpochMs = nowEpochMs,
             keptPairBonus = keptPairBonus,
@@ -237,6 +365,40 @@ internal class FakeMorningFeedRepository(
         personalScore: Double?,
         nowEpochMs: Long,
     ) {
+        recordNeverPairOutfit(
+            itemId1 = itemId1,
+            itemId2 = itemId2,
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordNeverPairOutfit(
+        itemId1: String,
+        itemId2: String,
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String?,
+        layerId: String?,
+        accessoryIds: List<String>,
+        lane: OccasionLane?,
+        tempC: Double?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
         neverPairCalls += 1
         pairEdgesFlow.value = TasteGraphEngine.recordNeverPair(
             edges = pairEdgesFlow.value,
@@ -276,11 +438,77 @@ internal class FakeMorningFeedRepository(
         tasteModelFlow.value = state
     }
 
+    override fun observeWeeklyForecastCache(): Flow<List<DailyWeatherForecast>> = weeklyForecastFlow
+    override suspend fun getWeeklyForecastCache(): List<DailyWeatherForecast> = weeklyForecastFlow.value
+    override suspend fun saveWeeklyForecastCache(forecasts: List<DailyWeatherForecast>) {
+        weeklyForecastFlow.value = forecasts
+    }
+
+    override fun observePlannedOutfits(): Flow<List<PlannedOutfit>> = plannedOutfitsFlow
+    override suspend fun getPlannedOutfits(): List<PlannedOutfit> = plannedOutfitsFlow.value
+    override suspend fun getPlannedOutfit(dateIso: String): PlannedOutfit? =
+        plannedOutfitsFlow.value.firstOrNull { it.dateIso == dateIso }
+    override suspend fun upsertPlannedOutfit(plannedOutfit: PlannedOutfit) {
+        plannedOutfitsFlow.value = (plannedOutfitsFlow.value.filterNot { it.dateIso == plannedOutfit.dateIso } + plannedOutfit)
+            .sortedBy { it.dateIso }
+    }
+    override suspend fun deletePlannedOutfit(dateIso: String) {
+        plannedOutfitsFlow.value = plannedOutfitsFlow.value.filterNot { it.dateIso == dateIso }
+    }
+
+    override fun observeFavoriteOutfits(): Flow<List<FavoriteOutfit>> = favoriteOutfitsFlow
+    override suspend fun getFavoriteOutfits(): List<FavoriteOutfit> = favoriteOutfitsFlow.value
+    override suspend fun getFavoriteOutfit(id: String): FavoriteOutfit? =
+        favoriteOutfitsFlow.value.firstOrNull { it.id == id }
+    override suspend fun upsertFavoriteOutfit(favoriteOutfit: FavoriteOutfit) {
+        favoriteOutfitsFlow.value = (favoriteOutfitsFlow.value.filterNot { it.id == favoriteOutfit.id } + favoriteOutfit)
+            .sortedByDescending { it.createdAtEpochMs }
+    }
+    override suspend fun deleteFavoriteOutfit(id: String) {
+        favoriteOutfitsFlow.value = favoriteOutfitsFlow.value.filterNot { it.id == id }
+    }
+
     override suspend fun recordOutfitRating(
         topId: String,
         bottomId: String,
         footwearId: String,
         layerId: String?,
+        lane: OccasionLane,
+        tempC: Double?,
+        ratingValue: Double?,
+        pairRewardDelta: Double,
+        updatedTasteModel: UserTasteModelState?,
+        ruleScore: Double?,
+        neuralScore: Double?,
+        personalScore: Double?,
+        nowEpochMs: Long,
+    ) {
+        recordOutfitRatingFull(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = null,
+            footwearId = footwearId,
+            layerId = layerId,
+            accessoryIds = emptyList(),
+            lane = lane,
+            tempC = tempC,
+            ratingValue = ratingValue,
+            pairRewardDelta = pairRewardDelta,
+            updatedTasteModel = updatedTasteModel,
+            ruleScore = ruleScore,
+            neuralScore = neuralScore,
+            personalScore = personalScore,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    override suspend fun recordOutfitRatingFull(
+        topId: String?,
+        bottomId: String?,
+        onePieceId: String?,
+        footwearId: String,
+        layerId: String?,
+        accessoryIds: List<String>,
         lane: OccasionLane,
         tempC: Double?,
         ratingValue: Double?,
@@ -305,12 +533,14 @@ internal class FakeMorningFeedRepository(
         }
         ratingCalls += 1
         if (pairRewardDelta != 0.0) {
-            pairEdgesFlow.value = TasteGraphEngine.recordOutfitRating(
+            pairEdgesFlow.value = TasteGraphEngine.recordOutfitRatingFull(
                 edges = pairEdgesFlow.value,
                 topId = topId,
                 bottomId = bottomId,
+                onePieceId = onePieceId,
                 footwearId = footwearId,
                 layerId = layerId,
+                accessoryIds = accessoryIds,
                 reward = pairRewardDelta,
                 nowEpochMs = nowEpochMs,
             )
@@ -319,8 +549,10 @@ internal class FakeMorningFeedRepository(
             id = "rate_${ratingCalls}_$nowEpochMs",
             topId = topId,
             bottomId = bottomId,
+            onePieceId = onePieceId,
             footwearId = footwearId,
             layerId = layerId,
+            accessoryIds = accessoryIds,
             lane = lane,
             tempC = tempC,
             action = OutfitAction.RATED,
@@ -338,6 +570,97 @@ internal class FakeMorningFeedRepository(
     }
 }
 
+internal class FakeMorningFeedWeatherRepository(
+    private val repo: FakeMorningFeedRepository,
+    initialLocation: WeatherLocation = WeatherLocation.DEFAULT,
+) : WeatherRepository {
+    private val _selectedLocation = MutableStateFlow(initialLocation)
+    override val selectedLocation: StateFlow<WeatherLocation> = _selectedLocation.asStateFlow()
+
+    var syncCalls = 0
+    var weeklySyncCalls = 0
+    val weeklyForceRefreshHistory = mutableListOf<Boolean>()
+    var nextTempC = 24.0
+    var nextPrecipProb = 10.0
+    var simulateOffline = false
+    var nextWeeklyForecasts: List<DailyWeatherForecast>? = null
+
+    override fun observeWeather(): Flow<WeatherContext?> = repo.observeWeather()
+
+    override fun observeWeeklyForecast(): Flow<List<DailyWeatherForecast>> = repo.observeWeeklyForecastCache()
+
+    override fun presetCities(): List<WeatherLocation> = WeatherLocation.CURATED_PRESETS
+
+    override fun isCacheStale(weather: WeatherContext?, nowEpochMs: Long): Boolean = true
+
+    override fun isWeeklyCacheStale(forecasts: List<DailyWeatherForecast>, nowEpochMs: Long): Boolean = true
+
+    override suspend fun syncIfStale(forceRefresh: Boolean): WeatherSyncResult {
+        syncCalls += 1
+        val loc = _selectedLocation.value
+        if (simulateOffline) {
+            val cached = repo.getWeather() ?: WeatherContext(fetchedAtEpochMs = 0L)
+            return WeatherSyncResult(
+                weather = cached,
+                location = loc,
+                source = WeatherSyncSource.OFFLINE_CACHE_FALLBACK,
+                isStale = true,
+                errorMessage = "Offline",
+            )
+        }
+        val fresh = WeatherContext(
+            tempC = nextTempC,
+            apparentTempC = nextTempC,
+            precipProb = nextPrecipProb,
+            humidity = 55.0,
+            fetchedAtEpochMs = 1_000_000L,
+        )
+        repo.saveWeather(fresh)
+        return WeatherSyncResult(
+            weather = fresh,
+            location = loc,
+            source = WeatherSyncSource.NETWORK_REFRESHED,
+            isStale = false,
+        )
+    }
+
+    override suspend fun syncWeeklyForecastIfStale(forceRefresh: Boolean): WeeklyWeatherSyncResult {
+        weeklySyncCalls += 1
+        weeklyForceRefreshHistory.add(forceRefresh)
+        val loc = _selectedLocation.value
+        if (simulateOffline) {
+            val cached = repo.getWeeklyForecastCache()
+            return WeeklyWeatherSyncResult(
+                forecasts = cached,
+                location = loc,
+                source = if (cached.isNotEmpty()) {
+                    WeatherSyncSource.OFFLINE_CACHE_FALLBACK
+                } else {
+                    WeatherSyncSource.OFFLINE_DEFAULT_FALLBACK
+                },
+                isStale = true,
+                errorMessage = "Offline",
+            )
+        }
+        val updated = nextWeeklyForecasts ?: repo.getWeeklyForecastCache()
+        repo.saveWeeklyForecastCache(updated)
+        return WeeklyWeatherSyncResult(
+            forecasts = updated,
+            location = loc,
+            source = WeatherSyncSource.NETWORK_REFRESHED,
+            isStale = false,
+        )
+    }
+
+    override suspend fun selectLocationAndRefresh(location: WeatherLocation): WeatherSyncResult {
+        _selectedLocation.value = location
+        return syncIfStale(forceRefresh = true)
+    }
+
+    override suspend fun searchCities(query: String): Result<List<WeatherLocation>> =
+        Result.success(emptyList())
+}
+
 internal object MorningFeedFixtures {
 
     fun garment(
@@ -349,6 +672,8 @@ internal object MorningFeedFixtures {
             GarmentSlot.BOTTOM -> "Straight Trousers"
             GarmentSlot.FOOTWEAR -> "Minimalist Sneaker"
             GarmentSlot.LAYER -> "Overshirt / Shacket"
+            GarmentSlot.ONE_PIECE -> "Midi Slip Dress"
+            GarmentSlot.ACCESSORY -> "Minimalist Watch"
         },
         primaryColor: ColorBucket = ColorBucket.BLACK,
         secondaryColor: ColorBucket? = null,
@@ -368,6 +693,7 @@ internal object MorningFeedFixtures {
         stockCount: Int = 1,
         inLaundry: Boolean = false,
         cooldownUntilEpochMs: Long = 0L,
+        isDraft: Boolean = false,
     ): Garment = Garment(
         id = id,
         name = name,
@@ -387,6 +713,7 @@ internal object MorningFeedFixtures {
         stockCount = stockCount,
         inLaundry = inLaundry,
         cooldownUntilEpochMs = cooldownUntilEpochMs,
+        isDraft = isDraft,
     )
 
     fun seedCloset(): List<Garment> = listOf(

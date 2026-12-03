@@ -133,7 +133,9 @@ fun candidateRotationsForSlot(slot: GarmentSlot): List<Float> = when (slot) {
     GarmentSlot.BOTTOM -> listOf(-10f, -5f, -2.5f, 0f, 2.5f, 5f, 10f)
     GarmentSlot.TOP,
     GarmentSlot.LAYER,
+    GarmentSlot.ONE_PIECE,
     -> listOf(-12f, -6f, -3f, 0f, 3f, 6f, 12f)
+    GarmentSlot.ACCESSORY -> listOf(-12f, -6f, 0f, 6f, 12f)
 }
 
 /**
@@ -242,7 +244,11 @@ fun evaluateRotationVariantFromAlpha(
         drawW = bitmapAspect / safeBoxAspect
     }
     val drawLeft = (1f - drawW) * 0.5f
-    val drawTop = if (slot == GarmentSlot.FOOTWEAR) 1f - drawH else 0f
+    val drawTop = when (slot) {
+        GarmentSlot.FOOTWEAR -> 1f - drawH
+        GarmentSlot.ACCESSORY -> (1f - drawH) * 0.5f
+        else -> 0f
+    }
 
     val rad = rotationDegrees.toDouble() * (PI / 180.0)
     val cosA = cos(rad).toFloat()
@@ -299,9 +305,9 @@ fun evaluateRotationVariantFromAlpha(
     val spanY = (maxY - minY).coerceAtLeast(0.05f)
 
     val anchorCutoff = when (slot) {
-        GarmentSlot.TOP, GarmentSlot.LAYER -> 0.40f
+        GarmentSlot.TOP, GarmentSlot.LAYER, GarmentSlot.ONE_PIECE -> 0.40f
         GarmentSlot.BOTTOM -> 0.35f
-        GarmentSlot.FOOTWEAR -> 1.0f
+        GarmentSlot.FOOTWEAR, GarmentSlot.ACCESSORY -> 1.0f
     }
     var weightedX = 0.0
     var totalW = 0.0
@@ -363,8 +369,9 @@ fun evaluateRotationVariantFromAlpha(
     // Evaluate bilateral symmetry inside the anchor zone
     val maxRow = when (slot) {
         GarmentSlot.TOP, GarmentSlot.LAYER -> (SYMMETRY_GRID_SIZE * 0.60f).toInt()
+        GarmentSlot.ONE_PIECE -> (SYMMETRY_GRID_SIZE * 0.65f).toInt()
         GarmentSlot.BOTTOM -> (SYMMETRY_GRID_SIZE * 0.50f).toInt()
-        GarmentSlot.FOOTWEAR -> SYMMETRY_GRID_SIZE
+        GarmentSlot.FOOTWEAR, GarmentSlot.ACCESSORY -> SYMMETRY_GRID_SIZE
     }
     var intersection = 0
     var union = 0
@@ -393,6 +400,8 @@ fun evaluateRotationVariantFromAlpha(
         }
         GarmentSlot.TOP,
         GarmentSlot.LAYER,
+        GarmentSlot.ONE_PIECE,
+        GarmentSlot.ACCESSORY,
         -> {
             val topDiff = if (hasLeftCollar && hasRightCollar) abs(leftCollarTop - rightCollarTop) else 0.4f
             val hemDiff = if (hasLeftHem && hasRightHem) abs(leftHemBottom - rightHemBottom) else 0.4f
@@ -414,6 +423,10 @@ fun evaluateRotationVariantFromAlpha(
             val raw = min(0.92f / spanX.coerceAtLeast(0.25f), 0.96f / spanY.coerceAtLeast(0.25f))
             raw.coerceIn(0.96f, 1.18f)
         }
+        GarmentSlot.ONE_PIECE -> {
+            val raw = min(0.92f / spanX.coerceAtLeast(0.25f), 0.97f / spanY.coerceAtLeast(0.30f))
+            raw.coerceIn(0.96f, 1.18f)
+        }
         GarmentSlot.BOTTOM -> {
             val raw = min(0.90f / spanX.coerceAtLeast(0.25f), 0.97f / spanY.coerceAtLeast(0.30f))
             raw.coerceIn(0.96f, 1.16f)
@@ -422,16 +435,20 @@ fun evaluateRotationVariantFromAlpha(
             val raw = min(0.92f / spanX.coerceAtLeast(0.20f), 0.90f / spanY.coerceAtLeast(0.20f))
             raw.coerceIn(0.96f, 1.22f)
         }
+        GarmentSlot.ACCESSORY -> {
+            val raw = min(0.88f / spanX.coerceAtLeast(0.20f), 0.88f / spanY.coerceAtLeast(0.20f))
+            raw.coerceIn(0.92f, 1.16f)
+        }
     }
 
     val scaledTop = 0.5f + (minY - 0.5f) * trimScale
     val scaledBottom = 0.5f + (maxY - 0.5f) * trimScale
     val scaledAnchorX = 0.5f + (anchorSlotX - 0.5f) * trimScale
     val autoOffsetX = (0.5f - scaledAnchorX).coerceIn(-0.22f, 0.22f)
-    val autoOffsetY = if (slot == GarmentSlot.FOOTWEAR) {
-        (0.97f - scaledBottom).coerceIn(-0.22f, 0.22f)
-    } else {
-        (0.02f - scaledTop).coerceIn(-0.22f, 0.22f)
+    val autoOffsetY = when (slot) {
+        GarmentSlot.FOOTWEAR -> (0.97f - scaledBottom).coerceIn(-0.22f, 0.22f)
+        GarmentSlot.ACCESSORY -> (0.5f - (scaledTop + scaledBottom) * 0.5f).coerceIn(-0.22f, 0.22f)
+        else -> (0.02f - scaledTop).coerceIn(-0.22f, 0.22f)
     }
 
     return CutoutRotationVariant(

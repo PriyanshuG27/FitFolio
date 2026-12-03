@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
@@ -63,7 +65,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,6 +113,9 @@ fun OutfitCandidateCard(
     onRateOutfit: ((OutfitRatingLevel) -> Unit)? = null,
     displayStageMode: DisplayStageMode = DisplayStageMode.FLAT_LAY,
     onOpenStudio: (() -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: ((OutfitCandidate) -> Unit)? = null,
+    isPlannedForToday: Boolean = false,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
@@ -127,7 +135,35 @@ fun OutfitCandidateCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 1. Score (tappable to toggle breakdown) + Untried badge header
+            if (isPlannedForToday) {
+                Surface(
+                    shape = CircleShape,
+                    color = semantic.bronzeSoft,
+                    border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.testTag("planned_for_today_badge"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fitfolio_calendar),
+                            contentDescription = null,
+                            tint = semantic.bronzeAccent,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Planned for Today",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = semantic.bronzeAccent,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // 1. Score (tappable to toggle breakdown) + Untried badge + piece count + optional Favorite toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,11 +215,63 @@ fun OutfitCandidateCard(
                         }
                     }
                 }
-                Text(
-                    text = if (outfit.layer != null) "4 pieces" else "3 pieces",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val pieceCount = outfit.garments().size
+                    Text(
+                        text = "$pieceCount ${if (pieceCount == 1) "piece" else "pieces"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onToggleFavorite != null) {
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleFavorite(outfit)
+                            },
+                            enabled = !isFeedbackBusy,
+                            shape = CircleShape,
+                            color = if (isFavorite) {
+                                semantic.bronzeSoft
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFavorite) semantic.bronzeAccent.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("favorite_toggle_button")
+                                .semantics { selected = isFavorite }
+                                .pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.90f),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isFavorite) {
+                                        Icons.Rounded.Favorite
+                                    } else {
+                                        Icons.Rounded.FavoriteBorder
+                                    },
+                                    contentDescription = if (isFavorite) {
+                                        "Remove from favorites"
+                                    } else {
+                                        "Save to favorites"
+                                    },
+                                    tint = if (isFavorite) {
+                                        semantic.bronzeAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 2. Warm Oat Lookbook Studio Stage (Flat-lay or Mannequin composition + Serif title)
@@ -718,10 +806,12 @@ fun OutfitCandidateCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     val swappableSlots = buildList {
-                        add(GarmentSlot.TOP to outfit.top.name)
-                        add(GarmentSlot.BOTTOM to outfit.bottom.name)
+                        outfit.onePiece?.let { add(GarmentSlot.ONE_PIECE to it.name) }
+                        outfit.top?.let { add(GarmentSlot.TOP to it.name) }
+                        outfit.bottom?.let { add(GarmentSlot.BOTTOM to it.name) }
                         add(GarmentSlot.FOOTWEAR to outfit.footwear.name)
                         add(GarmentSlot.LAYER to (outfit.layer?.name ?: "Add / change outer layer"))
+                        outfit.accessory?.let { add(GarmentSlot.ACCESSORY to it.name) }
                     }
                     swappableSlots.forEach { (slot, label) ->
                         OutlinedButton(
@@ -777,6 +867,89 @@ private fun EditorialFlatLayCollage(
     outfit: OutfitCandidate,
     onGarmentClick: ((Garment) -> Unit)?,
 ) {
+    val onePiece = outfit.onePiece
+    val layer = outfit.layer
+    val accessory = outfit.accessory
+
+    if (onePiece != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FlatLayPieceFrame(
+                garment = onePiece,
+                onClick = onGarmentClick?.let { click -> { click(onePiece) } },
+                tiltDegrees = -0.8f,
+                modifier = Modifier
+                    .weight(1.04f)
+                    .height(176.dp),
+            )
+            Column(
+                modifier = Modifier.weight(0.96f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (layer != null && accessory != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        FlatLayPieceFrame(
+                            garment = layer,
+                            onClick = onGarmentClick?.let { click -> { click(layer) } },
+                            tiltDegrees = -1.4f,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(98.dp),
+                        )
+                        FlatLayPieceFrame(
+                            garment = accessory,
+                            onClick = onGarmentClick?.let { click -> { click(accessory) } },
+                            tiltDegrees = 1.6f,
+                            modifier = Modifier
+                                .weight(0.88f)
+                                .height(98.dp)
+                                .offset(y = 4.dp),
+                        )
+                    }
+                } else if (layer != null) {
+                    FlatLayPieceFrame(
+                        garment = layer,
+                        onClick = onGarmentClick?.let { click -> { click(layer) } },
+                        tiltDegrees = 1.2f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .height(102.dp),
+                    )
+                } else if (accessory != null) {
+                    FlatLayPieceFrame(
+                        garment = accessory,
+                        onClick = onGarmentClick?.let { click -> { click(accessory) } },
+                        tiltDegrees = 1.4f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.82f)
+                            .height(92.dp),
+                    )
+                }
+                FlatLayPieceFrame(
+                    garment = outfit.footwear,
+                    onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
+                    tiltDegrees = -1.0f,
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .height(if (layer == null && accessory == null) 96.dp else 66.dp),
+                )
+            }
+        }
+        return
+    }
+
+    val top = outfit.top ?: return
+    val bottom = outfit.bottom ?: return
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -784,13 +957,12 @@ private fun EditorialFlatLayCollage(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left side: Upper garment(s) stacked gently above Footwear
+        // Left side: Upper garment(s) stacked gently above Footwear (+ optional Accessory)
         Column(
             modifier = Modifier.weight(1.08f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val layer = outfit.layer
             if (layer != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -806,8 +978,8 @@ private fun EditorialFlatLayCollage(
                             .height(100.dp),
                     )
                     FlatLayPieceFrame(
-                        garment = outfit.top,
-                        onClick = onGarmentClick?.let { click -> { click(outfit.top) } },
+                        garment = top,
+                        onClick = onGarmentClick?.let { click -> { click(top) } },
                         tiltDegrees = 1.4f,
                         modifier = Modifier
                             .weight(1f)
@@ -817,8 +989,8 @@ private fun EditorialFlatLayCollage(
                 }
             } else {
                 FlatLayPieceFrame(
-                    garment = outfit.top,
-                    onClick = onGarmentClick?.let { click -> { click(outfit.top) } },
+                    garment = top,
+                    onClick = onGarmentClick?.let { click -> { click(top) } },
                     tiltDegrees = -1.2f,
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
@@ -826,20 +998,45 @@ private fun EditorialFlatLayCollage(
                 )
             }
 
-            FlatLayPieceFrame(
-                garment = outfit.footwear,
-                onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
-                tiltDegrees = 1.2f,
-                modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .height(64.dp),
-            )
+            if (accessory != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FlatLayPieceFrame(
+                        garment = outfit.footwear,
+                        onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
+                        tiltDegrees = 1.2f,
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(64.dp),
+                    )
+                    FlatLayPieceFrame(
+                        garment = accessory,
+                        onClick = onGarmentClick?.let { click -> { click(accessory) } },
+                        tiltDegrees = -1.4f,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(64.dp),
+                    )
+                }
+            } else {
+                FlatLayPieceFrame(
+                    garment = outfit.footwear,
+                    onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
+                    tiltDegrees = 1.2f,
+                    modifier = Modifier
+                        .fillMaxWidth(0.84f)
+                        .height(64.dp),
+                )
+            }
         }
 
         // Right side: Tall tailored bottom silhouette
         FlatLayPieceFrame(
-            garment = outfit.bottom,
-            onClick = onGarmentClick?.let { click -> { click(outfit.bottom) } },
+            garment = bottom,
+            onClick = onGarmentClick?.let { click -> { click(bottom) } },
             tiltDegrees = 0.8f,
             modifier = Modifier
                 .weight(0.92f)
@@ -1089,7 +1286,7 @@ fun SwapOnePieceBottomSheet(
             )
             if (candidates.isEmpty()) {
                 Text(
-                    text = "No other ${slot.displayName().lowercase()}s pass weather, lane, and formality rules right now.",
+                    text = "No other ${slot.displayName().lowercase()} options pass weather, lane, and formality rules right now.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1100,14 +1297,9 @@ fun SwapOnePieceBottomSheet(
                 ) {
                     items(
                         items = candidates,
-                        key = { "${it.top.id}_${it.bottom.id}_${it.footwear.id}_${it.layer?.id.orEmpty()}" },
+                        key = { OutfitActionHelper.outfitKey(it) },
                     ) { candidate ->
-                        val swappedItem: Garment? = when (slot) {
-                            GarmentSlot.TOP -> candidate.top
-                            GarmentSlot.BOTTOM -> candidate.bottom
-                            GarmentSlot.FOOTWEAR -> candidate.footwear
-                            GarmentSlot.LAYER -> candidate.layer
-                        }
+                        val swappedItem: Garment? = candidate.slotGarment(slot)
                         AtelierStudioCard(
                             onClick = { onSelectCandidate(candidate) },
                             shape = RoundedCornerShape(18.dp),
@@ -1130,7 +1322,11 @@ fun SwapOnePieceBottomSheet(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = swappedItem?.name ?: "No outer layer",
+                                        text = swappedItem?.name ?: if (slot == GarmentSlot.ACCESSORY) {
+                                            "No accessory"
+                                        } else {
+                                            "No outer layer"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1138,7 +1334,11 @@ fun SwapOnePieceBottomSheet(
                                     Text(
                                         text = swappedItem?.let {
                                             "${it.primaryColor.displayName()} • ${it.fit.displayName()}"
-                                        } ?: "Wear top solo without layer",
+                                        } ?: if (slot == GarmentSlot.ACCESSORY) {
+                                            "Wear outfit without accessory"
+                                        } else {
+                                            "Wear outfit without outer layer"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1176,8 +1376,10 @@ fun NeverPairDialog(
     val garments = remember(outfit) { outfit.garments() }
     val selectedIds = remember(outfit) {
         mutableStateListOf<String>().apply {
-            add(outfit.top.id)
-            add(outfit.bottom.id)
+            val primaryId = outfit.onePiece?.id ?: outfit.top?.id
+            val secondaryId = outfit.bottom?.id ?: outfit.footwear.id
+            if (primaryId != null) add(primaryId)
+            if (secondaryId != primaryId) add(secondaryId)
         }
     }
 

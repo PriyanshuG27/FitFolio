@@ -108,6 +108,8 @@ fun CutoutImage(
         } else {
             val fallbackIcon = when (slotFallback) {
                 GarmentSlot.LAYER -> R.drawable.ic_fitfolio_layers
+                GarmentSlot.ONE_PIECE -> R.drawable.ic_fitfolio_one_piece
+                GarmentSlot.ACCESSORY -> R.drawable.ic_fitfolio_accessory
                 GarmentSlot.TOP,
                 GarmentSlot.BOTTOM,
                 GarmentSlot.FOOTWEAR -> R.drawable.ic_fitfolio_garment

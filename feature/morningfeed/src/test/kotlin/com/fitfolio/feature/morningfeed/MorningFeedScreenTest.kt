@@ -12,18 +12,25 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.theme.DisplayStageMode
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.feature.morningfeed.calendar.CalendarDateUtil
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -319,7 +326,7 @@ class MorningFeedScreenTest {
             composeRule.onAllNodesWithText("CURATED ALTERNATIVES").fetchSemanticsNodes().isNotEmpty()
         }
         val firstCandidate = vm.uiState.value.activeSwapState!!.candidates.first()
-        composeRule.onAllNodesWithText(firstCandidate.top.name).onLast().performClick()
+        composeRule.onAllNodesWithText(requireNotNull(firstCandidate.top).name).onLast().performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Looks Better").fetchSemanticsNodes().isNotEmpty()
@@ -592,10 +599,11 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithText("Mannequin").assertIsSelected()
         composeRule.onNodeWithText("Flat-Lay").assertIsNotSelected()
         composeRule.onNodeWithText("LOOK 2 OF", substring = true).assertIsDisplayed()
-        composeRule.onAllNodesWithContentDescription(look2.bottom.name)
+        val look2Bottom = requireNotNull(look2.bottom)
+        composeRule.onAllNodesWithContentDescription(look2Bottom.name)
             .firstDisplayed()
             .performClick()
-        assertEquals(listOf(look2.bottom.id), clickedGarments)
+        assertEquals(listOf(look2Bottom.id), clickedGarments)
 
         // Studio pill on Look 2 triggers callback with Look 2
         composeRule.onAllNodesWithText("Studio").firstDisplayed().performClick()
@@ -611,6 +619,95 @@ class MorningFeedScreenTest {
         composeRule.onAllNodesWithText("Swap 1").firstDisplayed().performClick()
         composeRule.onNodeWithText("Open Mix & Match Studio").assertIsDisplayed().performClick()
         assertEquals(listOf(look2, look2), openedStudioLooks)
+    }
+
+    @Test
+    fun plannedForTodayBadgeFavoriteToggleAndCalendarButtonWorkInUi() {
+        val now = 1_796_256_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val todayIso = CalendarDateUtil.epochMsToIsoDate(now, utc)
+        val closet = MorningFeedFixtures.seedCloset() + listOf(
+            MorningFeedFixtures.garment(
+                id = "op_dress",
+                name = "Emerald Silk Dress",
+                slot = GarmentSlot.ONE_PIECE,
+                subCategory = "Midi Dress",
+                primaryColor = ColorBucket.FOREST_GREEN,
+                formality = 3,
+            ),
+            MorningFeedFixtures.garment(
+                id = "acc_watch",
+                name = "Silver Watch",
+                slot = GarmentSlot.ACCESSORY,
+                subCategory = "Watch",
+                primaryColor = ColorBucket.LIGHT_GRAY,
+                formality = 3,
+            ),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialPlannedOutfits = listOf(
+                PlannedOutfit(
+                    dateIso = todayIso,
+                    lane = OccasionLane.OUTING,
+                    onePieceId = "op_dress",
+                    footwearId = "s_wht",
+                    accessoryIds = listOf("acc_watch"),
+                    createdAtEpochMs = now,
+                ),
+            ),
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { now },
+            initialLane = OccasionLane.COLLEGE,
+            timeZone = utc,
+        )
+        var calendarClicks = 0
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onToggleFavorite = vm::toggleFavorite,
+                    onOpenCalendar = { calendarClicks++ },
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("planned_for_today_badge").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("planned_for_today_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("Planned for Today").assertIsDisplayed()
+
+        // Toggle favorite ON on Card #0
+        composeRule.onAllNodesWithTag("favorite_toggle_button").firstDisplayed().assertIsNotSelected().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.favoriteOutfitsFlow.value.size == 1 && vm.uiState.value.favoriteOutfitKeys.size == 1
+        }
+        composeRule.onAllNodesWithTag("favorite_toggle_button").firstDisplayed().assertIsSelected()
+
+        // Tap Calendar top-bar action
+        composeRule.onNodeWithTag("morning_feed_calendar_button").assertIsDisplayed().performClick()
+        assertEquals(1, calendarClicks)
     }
 
     private fun SemanticsNodeInteractionCollection.firstDisplayed(): SemanticsNodeInteraction {

@@ -217,8 +217,10 @@ class MannequinStudioViewModelTest {
             val size = when (slot) {
                 GarmentSlot.TOP -> vm.uiState.value.topItems.size
                 GarmentSlot.BOTTOM -> vm.uiState.value.bottomItems.size
+                GarmentSlot.ONE_PIECE -> vm.uiState.value.onePieceItems.size
                 GarmentSlot.FOOTWEAR -> vm.uiState.value.footwearItems.size
                 GarmentSlot.LAYER -> vm.uiState.value.layerItems.size
+                GarmentSlot.ACCESSORY -> vm.uiState.value.accessoryItems.size
             }
             vm.onSlotPageSettled(slot, (step + 1) % size)
             advanceUntilIdle()
@@ -435,7 +437,7 @@ class MannequinStudioViewModelTest {
         assertEquals(OutfitRatingLevel.LOVE, vm.uiState.value.ratedOutfitsByKey[key])
         assertEquals(1, repo.ratingCalls)
         assertEquals(1, repo.getUserTasteModel()?.updateCount)
-        val (kA, kB) = PairEdge.canonicalKey(outfit.top.id, outfit.bottom.id)
+        val (kA, kB) = PairEdge.canonicalKey(requireNotNull(outfit.top).id, requireNotNull(outfit.bottom).id)
         assertEquals(
             TasteGraphEngine.RATING_PAIR_SCALE * OutfitRatingLevel.LOVE.reward,
             repo.getPairEdge(kA, kB)!!.affinityScore,
@@ -471,7 +473,7 @@ class MannequinStudioViewModelTest {
         vm.openNeverPairDialog()
         advanceUntilIdle()
         assertEquals(currentActive, vm.uiState.value.neverPairTarget)
-        vm.confirmNeverPair(outfit.top.id, outfit.bottom.id)
+        vm.confirmNeverPair(requireNotNull(outfit.top).id, requireNotNull(outfit.bottom).id)
         advanceUntilIdle()
         assertNull(vm.uiState.value.neverPairTarget)
         assertEquals(1, repo.neverPairCalls)
@@ -485,5 +487,69 @@ class MannequinStudioViewModelTest {
         assertEquals(1, repo.woreCalls)
         assertEquals(1, repo.getTotalWoreCount())
         assertEquals("Logged outfit! Laundry rotation & taste graph updated.", vm.uiState.value.feedbackBanner)
+    }
+
+    @Test
+    fun onePieceModeAccessorySlotAndDraftExclusionWorkEndToEnd() = runTest {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_confirmed", "Black Tee", GarmentSlot.TOP, primaryColor = ColorBucket.BLACK, formality = 3),
+            MorningFeedFixtures.garment("b_confirmed", "Beige Trousers", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BEIGE_KHAKI, formality = 3),
+            MorningFeedFixtures.garment("op_dress", "Emerald Midi Dress", GarmentSlot.ONE_PIECE, subCategory = "Midi Dress", primaryColor = ColorBucket.FOREST_GREEN, formality = 3),
+            MorningFeedFixtures.garment("op_draft", "Draft Dress", GarmentSlot.ONE_PIECE, subCategory = "Midi Dress", primaryColor = ColorBucket.WHITE, formality = 3, isDraft = true),
+            MorningFeedFixtures.garment("acc_watch", "Silver Watch", GarmentSlot.ACCESSORY, subCategory = "Watch", primaryColor = ColorBucket.LIGHT_GRAY, formality = 3),
+            MorningFeedFixtures.garment("acc_draft", "Draft Belt", GarmentSlot.ACCESSORY, subCategory = "Belt", primaryColor = ColorBucket.BLACK, formality = 3, isDraft = true),
+            MorningFeedFixtures.garment("s_wht", "White Court Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3, isVersatileBridge = true),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = closet)
+        val vm = MannequinStudioViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+            random = Random(11),
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Draft items must never appear in Studio slots
+        assertTrue(vm.uiState.value.onePieceItems.none { it.id == "op_draft" })
+        assertTrue(vm.uiState.value.accessoryItems.filterNotNull().none { it.id == "acc_draft" })
+        assertEquals(listOf("op_dress"), vm.uiState.value.onePieceItems.map { it.id })
+        assertEquals(listOf(null, "acc_watch"), vm.uiState.value.accessoryItems.map { it?.id })
+
+        // Switch to One-Piece mode and select Accessory
+        vm.toggleOnePieceMode(true)
+        vm.onSlotPageSettled(GarmentSlot.ACCESSORY, 1)
+        vm.toggleSlotLock(GarmentSlot.ACCESSORY)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isOnePieceMode)
+        val onePieceOutfit = requireNotNull(vm.uiState.value.activeOutfit)
+        assertEquals("op_dress", onePieceOutfit.onePiece?.id)
+        assertNull(onePieceOutfit.top)
+        assertNull(onePieceOutfit.bottom)
+        assertEquals("acc_watch", onePieceOutfit.accessory?.id)
+        assertTrue(GarmentSlot.ACCESSORY in vm.uiState.value.lockedSlots)
+
+        // Randomize preserves locked accessory
+        vm.randomizeClean()
+        advanceUntilIdle()
+        assertEquals("acc_watch", vm.uiState.value.selectedAccessory?.id)
+
+        // Rate, Never-Pair, and Wore This succeed on One-Piece + Accessory outfit
+        val activeBefore = requireNotNull(vm.uiState.value.activeOutfit)
+        vm.onRateOutfit(OutfitRatingLevel.LOVE)
+        advanceUntilIdle()
+        assertEquals(1, repo.ratingCalls)
+
+        vm.confirmNeverPair("op_dress", activeBefore.footwear.id)
+        advanceUntilIdle()
+        assertEquals(1, repo.neverPairCalls)
+        assertEquals(VetoReason.PERMANENT_PAIR_VETO, vm.uiState.value.activeVeto)
+
+        vm.onWoreThis()
+        advanceUntilIdle()
+        assertEquals(1, repo.woreCalls)
+        assertEquals(1, repo.getTotalWoreCount())
     }
 }

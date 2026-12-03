@@ -53,15 +53,22 @@ data class MannequinStudioUiState(
     val layerItems: List<Garment?> = listOf(null),
     val topItems: List<Garment> = emptyList(),
     val bottomItems: List<Garment> = emptyList(),
+    val onePieceItems: List<Garment> = emptyList(),
     val footwearItems: List<Garment> = emptyList(),
+    val accessoryItems: List<Garment?> = listOf(null),
+    val isOnePieceMode: Boolean = false,
     val layerPageIndex: Int = 0,
     val topPageIndex: Int = 0,
     val bottomPageIndex: Int = 0,
+    val onePiecePageIndex: Int = 0,
     val footwearPageIndex: Int = 0,
+    val accessoryPageIndex: Int = 0,
     val selectedLayer: Garment? = null,
     val selectedTop: Garment? = null,
     val selectedBottom: Garment? = null,
+    val selectedOnePiece: Garment? = null,
     val selectedFootwear: Garment? = null,
+    val selectedAccessory: Garment? = null,
     val lockedSlots: Set<GarmentSlot> = emptySet(),
     val openLayerOverlay: Boolean = false,
     val activeOutfit: OutfitCandidate? = null,
@@ -90,15 +97,20 @@ private data class StudioSeedRequest(
     val seedFootwearId: String? = null,
     val seedLayerId: String? = null,
     val lockedSlot: GarmentSlot? = null,
+    val seedOnePieceId: String? = null,
+    val seedAccessoryId: String? = null,
 )
 
 private data class StudioControlsState(
     val selectedLane: OccasionLane,
     val appliedSeedRequest: StudioSeedRequest? = null,
+    val isOnePieceMode: Boolean? = null,
     val selectedTopId: String? = null,
     val selectedBottomId: String? = null,
+    val selectedOnePieceId: String? = null,
     val selectedFootwearId: String? = null,
     val selectedLayerId: String? = null,
+    val selectedAccessoryId: String? = null,
     val lockedSlots: Set<GarmentSlot> = emptySet(),
     val openLayerOverlay: Boolean = false,
     val isSubmittingFeedback: Boolean = false,
@@ -237,33 +249,85 @@ class MannequinStudioViewModel internal constructor(
         )
         latestContext = scoringContext
 
-        val layerItems = buildLayerItems(snapshot.garments, ctrl.selectedLane, now)
-        val topItems = orderSlotValidFirst(snapshot.garments, GarmentSlot.TOP, ctrl.selectedLane, now)
-        val bottomItems = orderSlotValidFirst(snapshot.garments, GarmentSlot.BOTTOM, ctrl.selectedLane, now)
-        val footwearItems = orderSlotValidFirst(snapshot.garments, GarmentSlot.FOOTWEAR, ctrl.selectedLane, now)
+        val confirmedGarments = snapshot.garments.filterNot { it.isDraft }
+        val layerItems = buildOptionalItems(confirmedGarments, GarmentSlot.LAYER, ctrl.selectedLane, now)
+        val topItems = orderSlotValidFirst(confirmedGarments, GarmentSlot.TOP, ctrl.selectedLane, now)
+        val bottomItems = orderSlotValidFirst(confirmedGarments, GarmentSlot.BOTTOM, ctrl.selectedLane, now)
+        val onePieceItems = orderSlotValidFirst(confirmedGarments, GarmentSlot.ONE_PIECE, ctrl.selectedLane, now)
+        val footwearItems = orderSlotValidFirst(confirmedGarments, GarmentSlot.FOOTWEAR, ctrl.selectedLane, now)
+        val accessoryItems = buildOptionalItems(confirmedGarments, GarmentSlot.ACCESSORY, ctrl.selectedLane, now)
 
-        val layerPageIndex = resolveLayerPageIndex(layerItems, ctrl.selectedLayerId)
+        val effectiveOnePieceMode = when {
+            ctrl.isOnePieceMode == true && onePieceItems.isNotEmpty() -> true
+            ctrl.isOnePieceMode == false && topItems.isNotEmpty() && bottomItems.isNotEmpty() -> false
+            (topItems.isEmpty() || bottomItems.isEmpty()) && onePieceItems.isNotEmpty() -> true
+            else -> false
+        }
+
+        val layerPageIndex = resolveOptionalPageIndex(layerItems, ctrl.selectedLayerId)
         val topPageIndex = resolveRequiredPageIndex(topItems, ctrl.selectedTopId)
         val bottomPageIndex = resolveRequiredPageIndex(bottomItems, ctrl.selectedBottomId)
+        val onePiecePageIndex = resolveRequiredPageIndex(onePieceItems, ctrl.selectedOnePieceId)
         val footwearPageIndex = resolveRequiredPageIndex(footwearItems, ctrl.selectedFootwearId)
+        val accessoryPageIndex = resolveOptionalPageIndex(accessoryItems, ctrl.selectedAccessoryId)
 
         val selectedLayer = layerItems.getOrNull(layerPageIndex)
-        val selectedTop = topItems.getOrNull(topPageIndex)
-        val selectedBottom = bottomItems.getOrNull(bottomPageIndex)
+        val selectedTop = if (effectiveOnePieceMode) null else topItems.getOrNull(topPageIndex)
+        val selectedBottom = if (effectiveOnePieceMode) null else bottomItems.getOrNull(bottomPageIndex)
+        val selectedOnePiece = if (effectiveOnePieceMode) onePieceItems.getOrNull(onePiecePageIndex) else null
         val selectedFootwear = footwearItems.getOrNull(footwearPageIndex)
+        val selectedAccessory = accessoryItems.getOrNull(accessoryPageIndex)
 
         var activeOutfit: OutfitCandidate? = null
         var activeVeto: VetoReason? = null
         var vetoWarning: String? = null
         var evalMs = 0.0
 
-        if (selectedTop != null && selectedBottom != null && selectedFootwear != null) {
+        if (effectiveOnePieceMode) {
+            if (selectedOnePiece != null && selectedFootwear != null) {
+                val evalStartNs = System.nanoTime()
+                val veto = scoringEngine.checkOnePieceVeto(
+                    onePiece = selectedOnePiece,
+                    footwear = selectedFootwear,
+                    layer = selectedLayer,
+                    accessory = selectedAccessory,
+                    context = scoringContext,
+                )
+                val candidate = scoringEngine.scoreOnePieceOutfit(
+                    onePiece = selectedOnePiece,
+                    footwear = selectedFootwear,
+                    layer = selectedLayer,
+                    accessory = selectedAccessory,
+                    context = scoringContext,
+                    neuralScorer = neuralScorer,
+                    closetForDiagnosis = confirmedGarments,
+                )
+                evalMs = (System.nanoTime() - evalStartNs) / 1_000_000.0
+                activeOutfit = candidate
+                activeVeto = veto
+                vetoWarning = veto?.let { reason ->
+                    explainActiveVeto(
+                        reason = reason,
+                        top = null,
+                        bottom = null,
+                        onePiece = selectedOnePiece,
+                        footwear = selectedFootwear,
+                        layer = selectedLayer,
+                        accessory = selectedAccessory,
+                        lane = ctrl.selectedLane,
+                        weather = snapshot.weather,
+                        nowEpochMs = now,
+                    )
+                }
+            }
+        } else if (selectedTop != null && selectedBottom != null && selectedFootwear != null) {
             val evalStartNs = System.nanoTime()
             val veto = scoringEngine.checkVeto(
                 top = selectedTop,
                 bottom = selectedBottom,
                 footwear = selectedFootwear,
                 layer = selectedLayer,
+                accessory = selectedAccessory,
                 context = scoringContext,
             )
             val candidate = scoringEngine.scoreOutfit(
@@ -271,9 +335,10 @@ class MannequinStudioViewModel internal constructor(
                 bottom = selectedBottom,
                 footwear = selectedFootwear,
                 layer = selectedLayer,
+                accessory = selectedAccessory,
                 context = scoringContext,
                 neuralScorer = neuralScorer,
-                closetForDiagnosis = snapshot.garments,
+                closetForDiagnosis = confirmedGarments,
             )
             evalMs = (System.nanoTime() - evalStartNs) / 1_000_000.0
             activeOutfit = candidate
@@ -283,8 +348,10 @@ class MannequinStudioViewModel internal constructor(
                     reason = reason,
                     top = selectedTop,
                     bottom = selectedBottom,
+                    onePiece = null,
                     footwear = selectedFootwear,
                     layer = selectedLayer,
+                    accessory = selectedAccessory,
                     lane = ctrl.selectedLane,
                     weather = snapshot.weather,
                     nowEpochMs = now,
@@ -304,15 +371,22 @@ class MannequinStudioViewModel internal constructor(
             layerItems = layerItems,
             topItems = topItems,
             bottomItems = bottomItems,
+            onePieceItems = onePieceItems,
             footwearItems = footwearItems,
+            accessoryItems = accessoryItems,
+            isOnePieceMode = effectiveOnePieceMode,
             layerPageIndex = layerPageIndex,
             topPageIndex = topPageIndex,
             bottomPageIndex = bottomPageIndex,
+            onePiecePageIndex = onePiecePageIndex,
             footwearPageIndex = footwearPageIndex,
+            accessoryPageIndex = accessoryPageIndex,
             selectedLayer = selectedLayer,
             selectedTop = selectedTop,
             selectedBottom = selectedBottom,
+            selectedOnePiece = selectedOnePiece,
             selectedFootwear = selectedFootwear,
+            selectedAccessory = selectedAccessory,
             lockedSlots = ctrl.lockedSlots,
             openLayerOverlay = ctrl.openLayerOverlay,
             activeOutfit = activeOutfit,
@@ -350,6 +424,8 @@ class MannequinStudioViewModel internal constructor(
         seedFootwearId: String? = null,
         seedLayerId: String? = null,
         lockedSlot: GarmentSlot? = null,
+        seedOnePieceId: String? = null,
+        seedAccessoryId: String? = null,
     ) {
         val request = StudioSeedRequest(
             seedTopId = seedTopId?.takeIf { it.isNotBlank() },
@@ -357,17 +433,27 @@ class MannequinStudioViewModel internal constructor(
             seedFootwearId = seedFootwearId?.takeIf { it.isNotBlank() },
             seedLayerId = seedLayerId?.takeIf { it.isNotBlank() },
             lockedSlot = lockedSlot,
+            seedOnePieceId = seedOnePieceId?.takeIf { it.isNotBlank() },
+            seedAccessoryId = seedAccessoryId?.takeIf { it.isNotBlank() },
         )
         controls.update { current ->
             if (current.appliedSeedRequest == request) {
                 current
             } else {
+                val seededOnePieceMode = when {
+                    request.seedOnePieceId != null || request.lockedSlot == GarmentSlot.ONE_PIECE -> true
+                    request.seedTopId != null || request.seedBottomId != null -> false
+                    else -> null
+                }
                 current.copy(
                     appliedSeedRequest = request,
+                    isOnePieceMode = seededOnePieceMode,
                     selectedTopId = request.seedTopId,
                     selectedBottomId = request.seedBottomId,
+                    selectedOnePieceId = request.seedOnePieceId,
                     selectedFootwearId = request.seedFootwearId,
                     selectedLayerId = request.seedLayerId,
+                    selectedAccessoryId = request.seedAccessoryId,
                     lockedSlots = setOfNotNull(request.lockedSlot),
                     openLayerOverlay = false,
                     neverPairTarget = null,
@@ -377,17 +463,33 @@ class MannequinStudioViewModel internal constructor(
         }
     }
 
+    fun toggleOnePieceMode(useOnePiece: Boolean) {
+        controls.update { current ->
+            val adjustedLocks = if (useOnePiece) {
+                current.lockedSlots - GarmentSlot.TOP - GarmentSlot.BOTTOM
+            } else {
+                current.lockedSlots - GarmentSlot.ONE_PIECE
+            }
+            current.copy(
+                isOnePieceMode = useOnePiece,
+                lockedSlots = adjustedLocks,
+                neverPairTarget = null,
+                feedbackBanner = null,
+            )
+        }
+    }
+
     fun onSlotPageSettled(slot: GarmentSlot, pageIndex: Int) {
         controls.update { current ->
             if (slot in current.lockedSlots) {
                 return@update current
             }
             val now = clockMs()
-            val snapshot = latestSnapshot
+            val confirmed = latestSnapshot?.garments?.filterNot { it.isDraft }
             when (slot) {
                 GarmentSlot.LAYER -> {
-                    val items = if (snapshot != null) {
-                        buildLayerItems(snapshot.garments, current.selectedLane, now)
+                    val items = if (confirmed != null) {
+                        buildOptionalItems(confirmed, GarmentSlot.LAYER, current.selectedLane, now)
                     } else {
                         uiState.value.layerItems
                     }
@@ -396,8 +498,8 @@ class MannequinStudioViewModel internal constructor(
                     if (current.selectedLayerId == pickedId) current else current.copy(selectedLayerId = pickedId)
                 }
                 GarmentSlot.TOP -> {
-                    val items = if (snapshot != null) {
-                        orderSlotValidFirst(snapshot.garments, GarmentSlot.TOP, current.selectedLane, now)
+                    val items = if (confirmed != null) {
+                        orderSlotValidFirst(confirmed, GarmentSlot.TOP, current.selectedLane, now)
                     } else {
                         uiState.value.topItems
                     }
@@ -406,8 +508,8 @@ class MannequinStudioViewModel internal constructor(
                     if (current.selectedTopId == pickedId) current else current.copy(selectedTopId = pickedId)
                 }
                 GarmentSlot.BOTTOM -> {
-                    val items = if (snapshot != null) {
-                        orderSlotValidFirst(snapshot.garments, GarmentSlot.BOTTOM, current.selectedLane, now)
+                    val items = if (confirmed != null) {
+                        orderSlotValidFirst(confirmed, GarmentSlot.BOTTOM, current.selectedLane, now)
                     } else {
                         uiState.value.bottomItems
                     }
@@ -415,15 +517,35 @@ class MannequinStudioViewModel internal constructor(
                     val pickedId = items[pageIndex].id
                     if (current.selectedBottomId == pickedId) current else current.copy(selectedBottomId = pickedId)
                 }
+                GarmentSlot.ONE_PIECE -> {
+                    val items = if (confirmed != null) {
+                        orderSlotValidFirst(confirmed, GarmentSlot.ONE_PIECE, current.selectedLane, now)
+                    } else {
+                        uiState.value.onePieceItems
+                    }
+                    if (pageIndex !in items.indices) return@update current
+                    val pickedId = items[pageIndex].id
+                    if (current.selectedOnePieceId == pickedId) current else current.copy(selectedOnePieceId = pickedId)
+                }
                 GarmentSlot.FOOTWEAR -> {
-                    val items = if (snapshot != null) {
-                        orderSlotValidFirst(snapshot.garments, GarmentSlot.FOOTWEAR, current.selectedLane, now)
+                    val items = if (confirmed != null) {
+                        orderSlotValidFirst(confirmed, GarmentSlot.FOOTWEAR, current.selectedLane, now)
                     } else {
                         uiState.value.footwearItems
                     }
                     if (pageIndex !in items.indices) return@update current
                     val pickedId = items[pageIndex].id
                     if (current.selectedFootwearId == pickedId) current else current.copy(selectedFootwearId = pickedId)
+                }
+                GarmentSlot.ACCESSORY -> {
+                    val items = if (confirmed != null) {
+                        buildOptionalItems(confirmed, GarmentSlot.ACCESSORY, current.selectedLane, now)
+                    } else {
+                        uiState.value.accessoryItems
+                    }
+                    if (pageIndex !in items.indices) return@update current
+                    val pickedId = items[pageIndex]?.id
+                    if (current.selectedAccessoryId == pickedId) current else current.copy(selectedAccessoryId = pickedId)
                 }
             }
         }
@@ -451,9 +573,17 @@ class MannequinStudioViewModel internal constructor(
                         lockedSlots = nextLocks,
                         selectedBottomId = activeState.selectedBottom?.id ?: current.selectedBottomId,
                     )
+                    GarmentSlot.ONE_PIECE -> current.copy(
+                        lockedSlots = nextLocks,
+                        selectedOnePieceId = activeState.selectedOnePiece?.id ?: current.selectedOnePieceId,
+                    )
                     GarmentSlot.FOOTWEAR -> current.copy(
                         lockedSlots = nextLocks,
                         selectedFootwearId = activeState.selectedFootwear?.id ?: current.selectedFootwearId,
+                    )
+                    GarmentSlot.ACCESSORY -> current.copy(
+                        lockedSlots = nextLocks,
+                        selectedAccessoryId = activeState.selectedAccessory?.id ?: current.selectedAccessoryId,
                     )
                 }
             }
@@ -466,29 +596,36 @@ class MannequinStudioViewModel internal constructor(
 
     fun selectLane(lane: OccasionLane) {
         val activeState = uiState.value
-        val snapshot = latestSnapshot
+        val confirmed = latestSnapshot?.garments?.filterNot { it.isDraft }
         val now = clockMs()
         controls.update { current ->
             val locked = current.lockedSlots
             val nextTopId = if (GarmentSlot.TOP in locked) {
                 activeState.selectedTop?.id ?: current.selectedTopId
             } else {
-                snapshot?.let {
-                    orderSlotValidFirst(it.garments, GarmentSlot.TOP, lane, now).firstOrNull()?.id
+                confirmed?.let {
+                    orderSlotValidFirst(it, GarmentSlot.TOP, lane, now).firstOrNull()?.id
                 }
             }
             val nextBottomId = if (GarmentSlot.BOTTOM in locked) {
                 activeState.selectedBottom?.id ?: current.selectedBottomId
             } else {
-                snapshot?.let {
-                    orderSlotValidFirst(it.garments, GarmentSlot.BOTTOM, lane, now).firstOrNull()?.id
+                confirmed?.let {
+                    orderSlotValidFirst(it, GarmentSlot.BOTTOM, lane, now).firstOrNull()?.id
+                }
+            }
+            val nextOnePieceId = if (GarmentSlot.ONE_PIECE in locked) {
+                activeState.selectedOnePiece?.id ?: current.selectedOnePieceId
+            } else {
+                confirmed?.let {
+                    orderSlotValidFirst(it, GarmentSlot.ONE_PIECE, lane, now).firstOrNull()?.id
                 }
             }
             val nextFootwearId = if (GarmentSlot.FOOTWEAR in locked) {
                 activeState.selectedFootwear?.id ?: current.selectedFootwearId
             } else {
-                snapshot?.let {
-                    orderSlotValidFirst(it.garments, GarmentSlot.FOOTWEAR, lane, now).firstOrNull()?.id
+                confirmed?.let {
+                    orderSlotValidFirst(it, GarmentSlot.FOOTWEAR, lane, now).firstOrNull()?.id
                 }
             }
             val nextLayerId = if (GarmentSlot.LAYER in locked) {
@@ -496,12 +633,19 @@ class MannequinStudioViewModel internal constructor(
             } else {
                 null
             }
+            val nextAccessoryId = if (GarmentSlot.ACCESSORY in locked) {
+                activeState.selectedAccessory?.id
+            } else {
+                null
+            }
             current.copy(
                 selectedLane = lane,
                 selectedTopId = nextTopId,
                 selectedBottomId = nextBottomId,
+                selectedOnePieceId = nextOnePieceId,
                 selectedFootwearId = nextFootwearId,
                 selectedLayerId = nextLayerId,
+                selectedAccessoryId = nextAccessoryId,
                 neverPairTarget = null,
                 feedbackBanner = null,
             )
@@ -513,10 +657,25 @@ class MannequinStudioViewModel internal constructor(
         val currentCtrl = controls.value
         val activeState = uiState.value
         val locked = currentCtrl.lockedSlots
+        val confirmed = snapshot.garments.filterNot { it.isDraft }
 
-        if (locked.size == GarmentSlot.entries.size) {
+        val activeModeSlots = buildSet {
+            if (activeState.isOnePieceMode) {
+                add(GarmentSlot.ONE_PIECE)
+            } else {
+                add(GarmentSlot.TOP)
+                add(GarmentSlot.BOTTOM)
+            }
+            add(GarmentSlot.FOOTWEAR)
+            add(GarmentSlot.LAYER)
+            if (activeState.accessoryItems.size > 1) {
+                add(GarmentSlot.ACCESSORY)
+            }
+        }
+
+        if (activeModeSlots.all { it in locked }) {
             controls.update {
-                it.copy(feedbackBanner = "All 4 slots are locked — unlock a slot to randomize.")
+                it.copy(feedbackBanner = "All active slots are locked — unlock a slot to randomize.")
             }
             return
         }
@@ -530,18 +689,36 @@ class MannequinStudioViewModel internal constructor(
             nowEpochMs = now,
         )
 
-        val lockedTop = if (GarmentSlot.TOP in locked) activeState.selectedTop else null
-        val lockedBottom = if (GarmentSlot.BOTTOM in locked) activeState.selectedBottom else null
+        val lockedTop = if (!activeState.isOnePieceMode && GarmentSlot.TOP in locked) activeState.selectedTop else null
+        val lockedBottom = if (!activeState.isOnePieceMode && GarmentSlot.BOTTOM in locked) activeState.selectedBottom else null
+        val lockedOnePiece = if (activeState.isOnePieceMode && GarmentSlot.ONE_PIECE in locked) activeState.selectedOnePiece else null
         val lockedFootwear = if (GarmentSlot.FOOTWEAR in locked) activeState.selectedFootwear else null
         val layerLocked = GarmentSlot.LAYER in locked
         val lockedLayer = if (layerLocked) activeState.selectedLayer else null
+        val accessoryLocked = GarmentSlot.ACCESSORY in locked
+        val lockedAccessory = if (accessoryLocked) activeState.selectedAccessory else null
 
-        val solverCloset = if (layerLocked && lockedLayer == null) {
-            snapshot.garments.filterNot { it.slot == GarmentSlot.LAYER }
-        } else {
-            snapshot.garments
+        var solverCloset = confirmed
+        if (activeState.isOnePieceMode) {
+            solverCloset = solverCloset.filterNot { it.slot == GarmentSlot.TOP || it.slot == GarmentSlot.BOTTOM }
+        } else if (activeState.topItems.isNotEmpty() && activeState.bottomItems.isNotEmpty()) {
+            solverCloset = solverCloset.filterNot { it.slot == GarmentSlot.ONE_PIECE }
         }
-        val lockedGarments = listOfNotNull(lockedTop, lockedBottom, lockedFootwear, lockedLayer)
+        if (layerLocked && lockedLayer == null) {
+            solverCloset = solverCloset.filterNot { it.slot == GarmentSlot.LAYER }
+        }
+        if (accessoryLocked && lockedAccessory == null) {
+            solverCloset = solverCloset.filterNot { it.slot == GarmentSlot.ACCESSORY }
+        }
+
+        val lockedGarments = listOfNotNull(
+            lockedOnePiece,
+            lockedTop,
+            lockedBottom,
+            lockedFootwear,
+            lockedLayer,
+            lockedAccessory,
+        )
 
         val candidates = if (lockedGarments.isEmpty()) {
             scoringEngine.generateOutfits(
@@ -584,10 +761,13 @@ class MannequinStudioViewModel internal constructor(
 
         controls.update { current ->
             current.copy(
-                selectedTopId = chosen.top.id,
-                selectedBottomId = chosen.bottom.id,
+                isOnePieceMode = chosen.isOnePiece,
+                selectedTopId = chosen.top?.id,
+                selectedBottomId = chosen.bottom?.id,
+                selectedOnePieceId = chosen.onePiece?.id,
                 selectedFootwearId = chosen.footwear.id,
                 selectedLayerId = chosen.layer?.id,
+                selectedAccessoryId = chosen.accessory?.id,
                 feedbackBanner = null,
             )
         }
@@ -683,10 +863,13 @@ class MannequinStudioViewModel internal constructor(
         controls.update {
             it.copy(
                 isSubmittingFeedback = true,
-                selectedTopId = outfit.top.id,
-                selectedBottomId = outfit.bottom.id,
+                isOnePieceMode = outfit.isOnePiece,
+                selectedTopId = outfit.top?.id,
+                selectedBottomId = outfit.bottom?.id,
+                selectedOnePieceId = outfit.onePiece?.id,
                 selectedFootwearId = outfit.footwear.id,
                 selectedLayerId = outfit.layer?.id,
+                selectedAccessoryId = outfit.accessory?.id,
                 feedbackBanner = null,
             )
         }
@@ -735,10 +918,13 @@ class MannequinStudioViewModel internal constructor(
             it.copy(
                 isSubmittingFeedback = true,
                 neverPairTarget = null,
-                selectedTopId = outfit.top.id,
-                selectedBottomId = outfit.bottom.id,
+                isOnePieceMode = outfit.isOnePiece,
+                selectedTopId = outfit.top?.id,
+                selectedBottomId = outfit.bottom?.id,
+                selectedOnePieceId = outfit.onePiece?.id,
                 selectedFootwearId = outfit.footwear.id,
                 selectedLayerId = outfit.layer?.id,
+                selectedAccessoryId = outfit.accessory?.id,
                 feedbackBanner = null,
             )
         }
@@ -991,12 +1177,19 @@ class MannequinStudioViewModel internal constructor(
         internal const val RANDOMIZE_POOL_LIMIT = 20
         private const val RANDOMIZE_EVAL_FETCH_LIMIT = 100
 
+        fun buildOptionalItems(
+            garments: List<Garment>,
+            slot: GarmentSlot,
+            lane: OccasionLane,
+            nowEpochMs: Long,
+        ): List<Garment?> =
+            listOf<Garment?>(null) + orderSlotValidFirst(garments, slot, lane, nowEpochMs)
+
         fun buildLayerItems(
             garments: List<Garment>,
             lane: OccasionLane,
             nowEpochMs: Long,
-        ): List<Garment?> =
-            listOf<Garment?>(null) + orderSlotValidFirst(garments, GarmentSlot.LAYER, lane, nowEpochMs)
+        ): List<Garment?> = buildOptionalItems(garments, GarmentSlot.LAYER, lane, nowEpochMs)
 
         fun orderSlotValidFirst(
             garments: List<Garment>,
@@ -1004,7 +1197,7 @@ class MannequinStudioViewModel internal constructor(
             lane: OccasionLane,
             nowEpochMs: Long,
         ): List<Garment> = garments
-            .filter { it.slot == slot }
+            .filter { !it.isDraft && it.slot == slot }
             .sortedWith(
                 compareBy<Garment>(
                     { !it.supportsLane(lane) },
@@ -1014,13 +1207,13 @@ class MannequinStudioViewModel internal constructor(
                 ),
             )
 
-        private fun resolveLayerPageIndex(
+        private fun resolveOptionalPageIndex(
             items: List<Garment?>,
-            selectedLayerId: String?,
+            selectedId: String?,
         ): Int {
             if (items.isEmpty()) return 0
-            if (selectedLayerId == null) return 0
-            val idx = items.indexOfFirst { it?.id == selectedLayerId }
+            if (selectedId == null) return 0
+            val idx = items.indexOfFirst { it?.id == selectedId }
             return if (idx >= 0) idx else 0
         }
 
@@ -1036,56 +1229,61 @@ class MannequinStudioViewModel internal constructor(
 
         fun explainActiveVeto(
             reason: VetoReason,
-            top: Garment,
-            bottom: Garment,
+            top: Garment?,
+            bottom: Garment?,
+            onePiece: Garment? = null,
             footwear: Garment,
             layer: Garment?,
+            accessory: Garment? = null,
             lane: OccasionLane,
             weather: WeatherContext,
             nowEpochMs: Long,
-        ): String = when (reason) {
-            VetoReason.COOLDOWN -> {
-                val cooldownNames = listOfNotNull(top, bottom, footwear, layer)
-                    .filter { it.isOnCooldown(nowEpochMs) }
-                    .joinToString(", ") { it.name }
-                if (cooldownNames.isNotBlank()) {
-                    "Veto: In laundry cooldown ($cooldownNames)."
-                } else {
-                    "Veto: One or more selected pieces are in laundry cooldown."
+        ): String {
+            val activePieces = listOfNotNull(onePiece, top, bottom, footwear, layer, accessory)
+            return when (reason) {
+                VetoReason.COOLDOWN -> {
+                    val cooldownNames = activePieces
+                        .filter { it.isOnCooldown(nowEpochMs) }
+                        .joinToString(", ") { it.name }
+                    if (cooldownNames.isNotBlank()) {
+                        "Veto: In laundry cooldown ($cooldownNames)."
+                    } else {
+                        "Veto: One or more selected pieces are in laundry cooldown."
+                    }
                 }
+                VetoReason.LANE_LOCK -> {
+                    val offLaneNames = activePieces
+                        .filter { !it.supportsLane(lane) }
+                        .joinToString(", ") { it.name }
+                    if (offLaneNames.isNotBlank()) {
+                        "Veto: $offLaneNames not tagged for ${lane.displayName}."
+                    } else {
+                        "Veto: Combination does not match ${lane.displayName} lane."
+                    }
+                }
+                VetoReason.PERMANENT_PAIR_VETO ->
+                    "Veto: Pair marked Never Pair."
+                VetoReason.FORMALITY_BAND ->
+                    "Veto: Formality gap across pieces exceeds 1 level."
+                VetoReason.PATTERN_CLASH ->
+                    "Veto: Multiple busy or graphic patterns clash."
+                VetoReason.DOUBLE_DENIM_LOW_CONTRAST ->
+                    "Veto: Double denim washes lack contrast."
+                VetoReason.FABRIC_CLASH ->
+                    "Veto: Athletic poly clashes with structured formal fabric."
+                VetoReason.WEATHER_TOO_WARM_FOR_HEAVY_LAYER ->
+                    if (layer != null) {
+                        "Veto: Too warm (${weather.tempC.roundToInt()}°C) for heavy ${layer.name}."
+                    } else {
+                        "Veto: Weather too warm (>24°C) for a heavy outer layer."
+                    }
+                VetoReason.WEATHER_REQUIRES_WARM_LAYER ->
+                    "Veto: Cool weather (${weather.tempC.roundToInt()}°C) needs a mid/heavy top or layer."
+                VetoReason.RAIN_SENSITIVE_FOOTWEAR ->
+                    "Veto: Rain (${weather.precipProb.roundToInt()}%) with rain-sensitive ${footwear.name}."
+                VetoReason.BULKY_HOODIE_LAYER ->
+                    "Veto: Bulky hoodie (${top?.name ?: onePiece?.name ?: "upper"}) needs a relaxed outer layer or no layer."
             }
-            VetoReason.LANE_LOCK -> {
-                val offLaneNames = listOfNotNull(top, bottom, footwear, layer)
-                    .filter { !it.supportsLane(lane) }
-                    .joinToString(", ") { it.name }
-                if (offLaneNames.isNotBlank()) {
-                    "Veto: $offLaneNames not tagged for ${lane.displayName}."
-                } else {
-                    "Veto: Combination does not match ${lane.displayName} lane."
-                }
-            }
-            VetoReason.PERMANENT_PAIR_VETO ->
-                "Veto: Pair marked Never Pair."
-            VetoReason.FORMALITY_BAND ->
-                "Veto: Formality gap across pieces exceeds 1 level."
-            VetoReason.PATTERN_CLASH ->
-                "Veto: Multiple busy or graphic patterns clash."
-            VetoReason.DOUBLE_DENIM_LOW_CONTRAST ->
-                "Veto: Double denim washes lack contrast."
-            VetoReason.FABRIC_CLASH ->
-                "Veto: Athletic poly clashes with structured formal fabric."
-            VetoReason.WEATHER_TOO_WARM_FOR_HEAVY_LAYER ->
-                if (layer != null) {
-                    "Veto: Too warm (${weather.tempC.roundToInt()}°C) for heavy ${layer.name}."
-                } else {
-                    "Veto: Weather too warm (>24°C) for a heavy outer layer."
-                }
-            VetoReason.WEATHER_REQUIRES_WARM_LAYER ->
-                "Veto: Cool weather (${weather.tempC.roundToInt()}°C) needs a mid/heavy top or layer."
-            VetoReason.RAIN_SENSITIVE_FOOTWEAR ->
-                "Veto: Rain (${weather.precipProb.roundToInt()}%) with rain-sensitive ${footwear.name}."
-            VetoReason.BULKY_HOODIE_LAYER ->
-                "Veto: Bulky hoodie (${top.name}) needs a relaxed outer layer or no layer."
         }
 
         private fun reconstructPersistedRatings(
@@ -1096,7 +1294,14 @@ class MannequinStudioViewModel internal constructor(
             if (ratedLogs.isEmpty()) return emptyMap()
             val reconstructed = LinkedHashMap<String, OutfitRatingLevel>()
             for (log in ratedLogs.asReversed().sortedBy { it.loggedAtEpochMs }) {
-                val key = MorningFeedViewModel.outfitKey(log.topId, log.bottomId, log.footwearId, log.layerId)
+                val key = OutfitActionHelper.outfitKey(
+                    topId = log.topId,
+                    bottomId = log.bottomId,
+                    onePieceId = log.onePieceId,
+                    footwearId = log.footwearId,
+                    layerId = log.layerId,
+                    accessoryIds = log.accessoryIds,
+                )
                 val level = OutfitRatingLevel.fromReward(log.ratingValue)
                 if (level != null) {
                     reconstructed[key] = level
