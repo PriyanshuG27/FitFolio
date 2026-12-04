@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.ml.models.MlModelsStatus
@@ -15,12 +17,15 @@ import com.fitfolio.feature.onboarding.FitFolioOnboardingPreferences
 import com.fitfolio.navigation.MorningFeedKey
 import com.fitfolio.navigation.OnboardingKey
 import com.fitfolio.navigation.StartupGateViewModel
+import com.fitfolio.navigation.atelierForwardTransition
+import com.fitfolio.navigation.atelierPopTransition
 import com.fitfolio.navigation.resolveInitialBackStack
 import com.fitfolio.widget.FitFolioWidgetReceiver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -103,6 +108,33 @@ class FitFolioAppPhase3Test {
                 allFullStackReady = startupGate.modelManager.status.value.allFullStackReady,
             ),
         )
+    }
+
+    @Test
+    fun editorialNavTransitionsRespectReducedMotionAndProvideActiveMotionSpecs() {
+        val reducedForward = atelierForwardTransition(prefersReducedMotion = true)
+        assertEquals(EnterTransition.None, reducedForward.targetContentEnter)
+        assertEquals(ExitTransition.None, reducedForward.initialContentExit)
+
+        val reducedPop = atelierPopTransition(prefersReducedMotion = true)
+        assertEquals(EnterTransition.None, reducedPop.targetContentEnter)
+        assertEquals(ExitTransition.None, reducedPop.initialContentExit)
+
+        val reducedPredictivePop = atelierPopTransition(prefersReducedMotion = true, swipeEdge = 1)
+        assertEquals(EnterTransition.None, reducedPredictivePop.targetContentEnter)
+        assertEquals(ExitTransition.None, reducedPredictivePop.initialContentExit)
+
+        val forward = atelierForwardTransition(prefersReducedMotion = false)
+        assertNotEquals(EnterTransition.None, forward.targetContentEnter)
+        assertNotEquals(ExitTransition.None, forward.initialContentExit)
+
+        val pop = atelierPopTransition(prefersReducedMotion = false)
+        assertNotEquals(EnterTransition.None, pop.targetContentEnter)
+        assertNotEquals(ExitTransition.None, pop.initialContentExit)
+
+        val rightEdgePredictivePop = atelierPopTransition(prefersReducedMotion = false, swipeEdge = 1)
+        assertNotEquals(EnterTransition.None, rightEdgePredictivePop.targetContentEnter)
+        assertNotEquals(ExitTransition.None, rightEdgePredictivePop.initialContentExit)
     }
 
     private class FakeGateModelManager : ModelManager {
