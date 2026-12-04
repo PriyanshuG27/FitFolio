@@ -1,11 +1,17 @@
 package com.fitfolio.feature.wardrobe
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -31,6 +37,8 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
+import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
 import com.fitfolio.feature.wardrobe.add.AddGarmentScreen
 import com.fitfolio.feature.wardrobe.add.AddGarmentStage
 import com.fitfolio.feature.wardrobe.add.AddGarmentUiState
@@ -38,6 +46,7 @@ import com.fitfolio.feature.wardrobe.add.CaptureIngestionMode
 import com.fitfolio.feature.wardrobe.add.DraftGarmentReview
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreScreen
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreViewModel
+import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailScreen
@@ -57,6 +66,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h1200dp-xhdpi")
@@ -989,5 +1001,201 @@ class Wardrobe1DScreensTest {
         composeRule.onNodeWithText(GarmentSlot.ONE_PIECE.displayName())
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    @Test
+    fun gridBatchScanVeilSharedScopeAndDraftTransitionsRenderCleanly() {
+        val drafts = listOf(
+            Wardrobe1DFixtures.garment(
+                id = "draft_a",
+                name = "Draft One",
+                slot = GarmentSlot.TOP,
+                primaryColor = ColorBucket.BLACK,
+                isDraft = true,
+            ),
+            Wardrobe1DFixtures.garment(
+                id = "draft_b",
+                name = "Draft Two",
+                slot = GarmentSlot.BOTTOM,
+                primaryColor = ColorBucket.NAVY,
+                isDraft = true,
+            ),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset() + drafts)
+        val batchFlow = MutableStateFlow(
+            BatchIngestionProgress(
+                status = BatchIngestionStatus.RUNNING,
+                completedCount = 1,
+                totalCount = 3,
+                succeededCount = 1,
+            ),
+        )
+        val fakeBatchGateway = object : BatchIngestionGateway {
+            override fun observeBatchProgress(): Flow<BatchIngestionProgress> = batchFlow
+            override suspend fun enqueueBatch(sourceUris: List<Uri>): UUID = UUID.randomUUID()
+            override fun cancelBatch() {}
+        }
+        val vm = WardrobeGridViewModel(
+            repository = repo,
+            clockMs = { 1_000_000L },
+            batchGateway = fakeBatchGateway,
+        )
+        var openedDetailId: String? = null
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                SharedTransitionLayout {
+                    AnimatedVisibility(visible = true) {
+                        CompositionLocalProvider(
+                            LocalAtelierSharedTransitionScope provides this@SharedTransitionLayout,
+                            LocalAtelierAnimatedVisibilityScope provides this@AnimatedVisibility,
+                        ) {
+                            WardrobeGridScreen(
+                                uiState = state,
+                                onAddGarment = {},
+                                onOpenGarmentDetail = { openedDetailId = it },
+                                onOpenLockBuilder = {},
+                                onSelectSlotFilter = vm::selectSlotFilter,
+                                onSelectLaneFilter = vm::selectLaneFilter,
+                                onToggleLaundryOnly = vm::toggleLaundryOnly,
+                                onClearFilters = vm::clearFilters,
+                                onDidLaundry = vm::markDidLaundry,
+                                onCleanNow = vm::markCleanNow,
+                                onDismissStatus = vm::dismissStatusMessage,
+                                onOpenDraftReview = vm::openDraftReview,
+                                onDismissDraftReview = vm::dismissDraftReview,
+                                onSelectDraftIndex = vm::selectDraftIndex,
+                                onPreviousDraft = vm::previousDraft,
+                                onNextDraft = vm::nextDraft,
+                                onUpdateDraftName = vm::updateDraftName,
+                                onUpdateDraftSlot = vm::updateDraftSlot,
+                                onUpdateDraftCategoryPreset = vm::updateDraftCategoryPreset,
+                                onUpdateDraftPrimaryColor = vm::updateDraftPrimaryColor,
+                                onConfirmDraft = vm::confirmDraft,
+                                onConfirmAllDrafts = vm::confirmAllDrafts,
+                                onDiscardDraft = vm::discardDraft,
+                                onCancelBatchImport = vm::cancelBatchImport,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Pending Review (2)").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("batch_scan_veil").assertIsDisplayed()
+        composeRule.onNodeWithText("Draft 1 of 2").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Next draft").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Draft 2 of 2").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Draft Two").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Black Tee Pack").performClick()
+        assertEquals("t_blk", openedDetailId)
+
+        composeRule.onNodeWithText("Review Deck").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("draft_review_scan_veil").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("draft_review_scan_veil").assertIsDisplayed()
+    }
+
+    @Test
+    fun detailScreenWearBadgesAndCleanNowTransitionRenderCleanly() {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = GarmentDetailViewModel(repository = repo, clockMs = { 1_000_000L })
+        vm.loadGarment("t_laundry")
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                GarmentDetailScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onBuildOutfitWithThis = {},
+                    onCleanNow = vm::markCleanNow,
+                    onUpdateName = vm::updateName,
+                    onUpdateStockCount = vm::updateStockCount,
+                    onUpdatePrimaryColor = vm::updatePrimaryColor,
+                    onUpdateSecondaryColor = vm::updateSecondaryColor,
+                    onUpdateFit = vm::updateFit,
+                    onUpdatePattern = vm::updatePattern,
+                    onUpdateWarmth = vm::updateWarmth,
+                    onUpdateFormality = vm::updateFormality,
+                    onToggleOccasion = vm::toggleOccasion,
+                    onToggleVersatileBridge = vm::toggleVersatileBridge,
+                    onToggleRainSensitive = vm::toggleRainSensitive,
+                    onSaveChanges = vm::saveChanges,
+                    onRequestDelete = vm::requestDeleteConfirmation,
+                    onDismissDelete = vm::dismissDeleteConfirmation,
+                    onConfirmDelete = { vm.confirmDelete {} },
+                    onDismissStatus = vm::dismissStatusMessage,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("detail_wear_count_badge").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("0 wears").assertIsDisplayed()
+        composeRule.onNodeWithText("1/1 clean").assertIsDisplayed()
+        composeRule.onNodeWithText("1x stock").assertIsDisplayed()
+        composeRule.onNodeWithText("Clean Now").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Clean & In Rotation").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Clean & In Rotation").assertIsDisplayed()
+    }
+
+    @Test
+    fun addGarmentProcessingStageDisplaysScanVeilAndTransitionsSmoothly() {
+        val stageState = mutableStateOf(AddGarmentStage.CAPTURE_OR_PICK)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = stageState.value,
+                        processingCount = 1,
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Add Garment").assertIsDisplayed()
+        composeRule.runOnIdle { stageState.value = AddGarmentStage.PROCESSING }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("processing_scan_veil").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("processing_scan_veil").assertIsDisplayed()
+        composeRule.onNodeWithText("Removing background & snapping CIELAB colors...").assertIsDisplayed()
     }
 }

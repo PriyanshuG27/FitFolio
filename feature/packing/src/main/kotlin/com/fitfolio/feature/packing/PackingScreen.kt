@@ -1,9 +1,19 @@
 package com.fitfolio.feature.packing
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,11 +51,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -64,9 +85,14 @@ import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -203,6 +229,7 @@ private fun EdgeAiWildcardCard(
     onParse: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
     AtelierStudioCard(containerColor = semantic.studioCard) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -230,7 +257,10 @@ private fun EdgeAiWildcardCard(
                 modifier = Modifier.fillMaxWidth(),
             )
             FilledTonalButton(
-                onClick = onParse,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onParse()
+                },
                 enabled = !isParsing && prompt.isNotBlank(),
                 shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
@@ -258,6 +288,7 @@ private fun TripInputsCard(
     onSolvePlan: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
     AtelierStudioCard(containerColor = semantic.studioCard) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(
@@ -292,8 +323,9 @@ private fun TripInputsCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Target temperature", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        text = "${uiState.targetTempC.roundToInt()}°C",
+                    EditorialRollingCounter(
+                        value = uiState.targetTempC.roundToInt(),
+                        suffix = "°C",
                         style = MaterialTheme.typography.headlineMedium,
                     )
                 }
@@ -356,7 +388,10 @@ private fun TripInputsCard(
             }
 
             Button(
-                onClick = onSolvePlan,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSolvePlan()
+                },
                 enabled = !uiState.isSolving,
                 shape = CircleShape,
                 modifier = Modifier
@@ -398,6 +433,8 @@ private fun StepperRow(
     onIncrement: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val unitSuffix = if (valueLabel.endsWith("d")) "d" else ""
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -418,7 +455,10 @@ private fun StepperRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Surface(
-                onClick = onDecrement,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDecrement()
+                },
                 enabled = value > min,
                 shape = CircleShape,
                 color = semantic.cutoutStage,
@@ -438,14 +478,22 @@ private fun StepperRow(
                     )
                 }
             }
-            Text(
-                text = valueLabel,
-                style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center,
+            Box(
                 modifier = Modifier.widthIn(min = 32.dp),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                EditorialRollingCounter(
+                    value = value,
+                    suffix = unitSuffix,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Surface(
-                onClick = onIncrement,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onIncrement()
+                },
                 enabled = value < max,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
@@ -469,6 +517,7 @@ private fun StepperRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PackingPlanSection(
     plan: TripPackPlan,
@@ -479,9 +528,37 @@ private fun PackingPlanSection(
     onOpenGarmentDetail: (String) -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val totalItems = plan.garments.size
+    val checkedCount = plan.garments.count { it.id in checkedGarmentIds }
+    val checkedFraction = if (totalItems > 0) checkedCount.toFloat() / totalItems.toFloat() else 0f
+    val animatedCheckedFraction by animateFloatAsState(
+        targetValue = checkedFraction,
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 360, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "packingChecklistProgress",
+    )
 
     AtelierStudioCard(containerColor = semantic.studioCard) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = if (prefersReducedMotion) {
+                        snap()
+                    } else {
+                        spring(
+                            dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                            stiffness = FitFolioMotion.WeightedSpring.stiffness,
+                        )
+                    },
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -499,9 +576,13 @@ private fun PackingPlanSection(
                     )
                 }
                 FilledTonalButton(
-                    onClick = onSavePlan,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSavePlan()
+                    },
                     enabled = !isSaving && plan.garments.isNotEmpty(),
                     shape = CircleShape,
+                    modifier = Modifier.pressableScale(enabled = !isSaving && plan.garments.isNotEmpty()),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
@@ -510,6 +591,141 @@ private fun PackingPlanSection(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Save Pack")
+                }
+            }
+
+            if (totalItems > 0) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = semantic.cutoutStage,
+                    border = BorderStroke(1.dp, semantic.cutoutBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            EditorialRollingCounter(
+                                value = checkedCount,
+                                prefix = "Packed ",
+                                suffix = " of $totalItems",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("packing_checked_counter"),
+                            )
+                            EditorialRollingCounter(
+                                value = (checkedFraction * 100f).roundToInt(),
+                                suffix = "% ready",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (checkedCount == totalItems) {
+                                    semantic.scorePositiveContent
+                                } else {
+                                    semantic.bronzeAccent
+                                },
+                                modifier = Modifier.testTag("packing_progress_percent"),
+                            )
+                        }
+
+                        val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        val fillStart = semantic.bronzeAccent
+                        val fillEnd = if (checkedCount == totalItems) {
+                            semantic.scorePositiveContent
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(CircleShape)
+                                .testTag("packing_progress_bar")
+                                .drawBehind {
+                                    drawRect(color = trackColor)
+                                    val fillW = size.width * animatedCheckedFraction.coerceIn(0f, 1f)
+                                    if (fillW > 0f) {
+                                        drawRect(
+                                            brush = Brush.horizontalGradient(
+                                                colors = listOf(fillStart, fillEnd),
+                                                startX = 0f,
+                                                endX = fillW,
+                                            ),
+                                            size = Size(fillW, size.height),
+                                        )
+                                    }
+                                },
+                        )
+
+                        val looksPerItem = plan.totalUniqueOutfits.toFloat() / totalItems.toFloat()
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                EditorialRollingCounter(
+                                    value = plan.garments.size,
+                                    suffix = " items",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .testTag("packing_capsule_items"),
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                EditorialRollingCounter(
+                                    value = plan.totalUniqueOutfits,
+                                    suffix = " looks",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .testTag("packing_capsule_outfits"),
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                EditorialRollingCounter(
+                                    value = plan.estimatedBagSlots,
+                                    prefix = "~",
+                                    suffix = " slots",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .testTag("packing_capsule_slots"),
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = semantic.bronzeSoft.copy(alpha = 0.72f),
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1fx efficiency", looksPerItem),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -574,12 +790,72 @@ private fun PackingGarmentRow(
     onToggleChecked: () -> Unit,
     onClick: () -> Unit,
 ) {
+    val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+
+    val toggleCompression = remember(garment.id) { Animatable(1f) }
+    var previousChecked by remember(garment.id) { mutableStateOf(checked) }
+    LaunchedEffect(checked, prefersReducedMotion) {
+        val toggled = previousChecked != checked
+        previousChecked = checked
+        if (prefersReducedMotion || !toggled) {
+            toggleCompression.snapTo(1f)
+        } else {
+            toggleCompression.animateTo(0.965f, FitFolioMotion.TactileSpring)
+            toggleCompression.animateTo(1f, FitFolioMotion.MagneticSpring)
+        }
+    }
+
+    val rowContainerColor by animateColorAsState(
+        targetValue = if (checked) {
+            semantic.bronzeSoft.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.background
+        },
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 200, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "packingRowBg_${garment.id}",
+    )
+    val rowBorderColor by animateColorAsState(
+        targetValue = if (checked) {
+            semantic.bronzeAccent.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 200, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "packingRowBorder_${garment.id}",
+    )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (checked) 0.82f else 1f,
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "packingRowAlpha_${garment.id}",
+    )
+
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.background,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.pressableScale(pressedScale = 0.985f),
+        color = rowContainerColor,
+        border = BorderStroke(1.dp, rowBorderColor),
+        modifier = Modifier
+            .testTag("packing_row_${garment.id}")
+            .pressableScale(pressedScale = 0.975f)
+            .graphicsLayer {
+                val s = toggleCompression.value
+                scaleX = s
+                scaleY = s
+            },
     ) {
         Row(
             modifier = Modifier
@@ -590,16 +866,27 @@ private fun PackingGarmentRow(
         ) {
             Checkbox(
                 checked = checked,
-                onCheckedChange = { onToggleChecked() },
+                onCheckedChange = {
+                    haptics.performHapticFeedback(
+                        if (!checked) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                    )
+                    onToggleChecked()
+                },
+                modifier = Modifier.testTag("packing_checkbox_${garment.id}"),
             )
             CutoutImage(
                 imageCutoutPath = garment.imageCutoutPath,
                 contentDescription = garment.name,
                 slotFallback = garment.slot,
                 cornerRadius = 10.dp,
+                sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
                 modifier = Modifier.size(44.dp),
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { alpha = contentAlpha },
+            ) {
                 Text(
                     text = garment.name,
                     style = MaterialTheme.typography.titleSmall,
@@ -682,18 +969,28 @@ private fun SavedPacksSection(
     onDeletePack: (String) -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "Saved Trip Packs",
             style = MaterialTheme.typography.headlineMedium,
         )
         savedPacks.forEach { pack ->
-            AtelierStudioCard(
-                containerColor = if (pack.id == loadedPackId) {
+            val packCardBg by animateColorAsState(
+                targetValue = if (pack.id == loadedPackId) {
                     semantic.bronzeSoft
                 } else {
                     semantic.studioCard
                 },
+                animationSpec = if (prefersReducedMotion) {
+                    snap()
+                } else {
+                    tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)
+                },
+                label = "savedPackBg_${pack.id}",
+            )
+            AtelierStudioCard(
+                containerColor = packCardBg,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Row(
