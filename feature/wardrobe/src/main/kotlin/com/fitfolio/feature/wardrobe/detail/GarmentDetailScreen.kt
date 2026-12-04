@@ -1,6 +1,19 @@
 package com.fitfolio.feature.wardrobe.detail
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -59,15 +72,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -98,9 +116,13 @@ import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.mannequinSlotAnchorFor
 import com.fitfolio.core.ui.components.rememberCutoutRotationVariants
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -189,6 +211,8 @@ fun GarmentDetailScreen(
 ) {
     var paletteTarget by remember { mutableStateOf<DetailPaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
 
     BackHandler(enabled = uiState.isSaving) {}
 
@@ -259,7 +283,10 @@ fun GarmentDetailScreen(
                             Text("Lock & Build", maxLines = 1)
                         }
                         Button(
-                            onClick = onSaveChanges,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSaveChanges()
+                            },
                             enabled = !uiState.isSaving,
                             shape = CircleShape,
                             modifier = Modifier
@@ -329,6 +356,7 @@ fun GarmentDetailScreen(
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
                         cornerRadius = 24.dp,
+                        sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(246.dp),
@@ -353,7 +381,19 @@ fun GarmentDetailScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Adjust Mannequin Fit", maxLines = 1)
                         }
-                        if (garment.mannequinOffset != MannequinAnchorOffset.IDENTITY) {
+                        AnimatedVisibility(
+                            visible = garment.mannequinOffset != MannequinAnchorOffset.IDENTITY,
+                            enter = if (prefersReducedMotion) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(tween(200, easing = FitFolioMotion.EditorialEase)) + expandVertically()
+                            },
+                            exit = if (prefersReducedMotion) {
+                                ExitTransition.None
+                            } else {
+                                fadeOut(tween(150)) + shrinkVertically()
+                            },
+                        ) {
                             Text(
                                 text = "Custom mannequin anchor: X ${formatSignedOffset(garment.mannequinOffset.offsetX)}, " +
                                     "Y ${formatSignedOffset(garment.mannequinOffset.offsetY)}, " +
@@ -365,52 +405,203 @@ fun GarmentDetailScreen(
                         }
                     }
 
-                    AtelierStudioCard(
-                        containerColor = if (uiState.isInLaundry) {
+                    val laundryCardBg by animateColorAsState(
+                        targetValue = if (uiState.isInLaundry) {
                             semantic.laundryContainer
                         } else {
                             semantic.studioCard
                         },
+                        animationSpec = if (prefersReducedMotion) {
+                            snap()
+                        } else {
+                            tween(durationMillis = 260, easing = FitFolioMotion.EditorialEase)
+                        },
+                        label = "detailLaundryCardBg",
+                    )
+
+                    AtelierStudioCard(
+                        containerColor = laundryCardBg,
                         borderColor = MaterialTheme.colorScheme.outlineVariant,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(
+                                    animationSpec = if (prefersReducedMotion) {
+                                        snap()
+                                    } else {
+                                        spring(
+                                            dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                                            stiffness = FitFolioMotion.WeightedSpring.stiffness,
+                                        )
+                                    },
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (uiState.isInLaundry) {
-                                        "In Laundry (${uiState.daysRemainingInLaundry}d left)"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    if (uiState.isInLaundry) {
+                                        EditorialRollingCounter(
+                                            value = uiState.daysRemainingInLaundry,
+                                            prefix = "In Laundry (",
+                                            suffix = "d left)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = semantic.laundryContent,
+                                        )
                                     } else {
-                                        "Clean & In Rotation"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (uiState.isInLaundry) semantic.laundryContent else MaterialTheme.colorScheme.onSurface,
-                                )
-                                val rotationSummary = if (garment.wearLimit <= 0) {
-                                    "Logged ${garment.totalWears} total wears • Unlimited clean cycle"
-                                } else {
-                                    "Worn ${garment.wearsSinceWash}/${garment.totalCleanWearsCapacity} since wash • ${garment.totalWears} total"
+                                        Text(
+                                            text = "Clean & In Rotation",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    val rotationSummary = if (garment.wearLimit <= 0) {
+                                        "Logged ${garment.totalWears} total wears • Unlimited clean cycle"
+                                    } else {
+                                        "Worn ${garment.wearsSinceWash}/${garment.totalCleanWearsCapacity} since wash • ${garment.totalWears} total"
+                                    }
+                                    Text(
+                                        text = rotationSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (uiState.isInLaundry) {
+                                            semantic.laundryContent.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
                                 }
-                                Text(
-                                    text = rotationSummary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (uiState.isInLaundry) {
-                                        semantic.laundryContent.copy(alpha = 0.85f)
+                                AnimatedVisibility(
+                                    visible = uiState.isInLaundry || garment.wearsSinceWash > 0,
+                                    enter = if (prefersReducedMotion) {
+                                        EnterTransition.None
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        fadeIn(tween(200, easing = FitFolioMotion.EditorialEase))
                                     },
-                                )
-                            }
-                            if (uiState.isInLaundry || garment.wearsSinceWash > 0) {
-                                FilledTonalButton(
-                                    onClick = onCleanNow,
-                                    enabled = !uiState.isSaving,
-                                    shape = CircleShape,
+                                    exit = if (prefersReducedMotion) {
+                                        ExitTransition.None
+                                    } else {
+                                        fadeOut(tween(150))
+                                    },
                                 ) {
-                                    Text("Clean Now")
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onCleanNow()
+                                        },
+                                        enabled = !uiState.isSaving,
+                                        shape = CircleShape,
+                                        modifier = Modifier.pressableScale(enabled = !uiState.isSaving),
+                                    ) {
+                                        Text("Clean Now")
+                                    }
                                 }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val badgeContainer = if (uiState.isInLaundry) {
+                                    semantic.studioCard.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = badgeContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.testTag("detail_wear_count_badge"),
+                                ) {
+                                    EditorialRollingCounter(
+                                        value = garment.totalWears,
+                                        suffix = if (garment.totalWears == 1) " wear" else " wears",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                                if (garment.wearLimit > 0) {
+                                    val cleanRemaining = (garment.totalCleanWearsCapacity - garment.wearsSinceWash)
+                                        .coerceAtLeast(0)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = semantic.bronzeSoft.copy(alpha = 0.7f),
+                                        border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.35f)),
+                                        modifier = Modifier.testTag("detail_cycle_badge"),
+                                    ) {
+                                        EditorialRollingCounter(
+                                            value = cleanRemaining,
+                                            suffix = "/${garment.totalCleanWearsCapacity} clean",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = badgeContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.testTag("detail_stock_badge"),
+                                ) {
+                                    EditorialRollingCounter(
+                                        value = garment.stockCount,
+                                        suffix = "x stock",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+
+                            if (garment.wearLimit > 0) {
+                                val capacity = garment.totalCleanWearsCapacity.coerceAtLeast(1)
+                                val targetCycleFraction = if (uiState.isInLaundry) {
+                                    0f
+                                } else {
+                                    (capacity - garment.wearsSinceWash).coerceIn(0, capacity).toFloat() /
+                                        capacity.toFloat()
+                                }
+                                val animatedCycleFraction by animateFloatAsState(
+                                    targetValue = targetCycleFraction,
+                                    animationSpec = if (prefersReducedMotion) {
+                                        snap()
+                                    } else {
+                                        tween(durationMillis = 340, easing = FitFolioMotion.EditorialEase)
+                                    },
+                                    label = "detailCleanCycleBar",
+                                )
+                                val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                val barStart = semantic.bronzeAccent
+                                val barEnd = if (uiState.isInLaundry) {
+                                    semantic.laundryContent
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .drawBehind {
+                                            drawRect(color = trackColor)
+                                            val fillW = size.width * animatedCycleFraction.coerceIn(0f, 1f)
+                                            if (fillW > 0f) {
+                                                drawRect(
+                                                    brush = Brush.horizontalGradient(
+                                                        colors = listOf(barStart, barEnd),
+                                                        startX = 0f,
+                                                        endX = fillW,
+                                                    ),
+                                                    size = Size(fillW, size.height),
+                                                )
+                                            }
+                                        },
+                                )
                             }
                         }
                     }
@@ -704,6 +895,7 @@ private fun AdjustMannequinFitModal(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
     val anchor = remember(garment.slot, garment.fit) { mannequinSlotAnchorFor(garment.slot, garment.fit) }
     val slotAspect = remember(anchor) {
         (anchor.widthFraction * (2f / 3f)) / (anchor.yBottom - anchor.yTop).coerceAtLeast(0.05f)
@@ -882,6 +1074,7 @@ private fun AdjustMannequinFitModal(
                                     abs(draftOffsetY) < 0.005f &&
                                     abs(draftScale - 1f) < 0.005f,
                                 onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     syncedInitialAutoRotation = true
                                     draftOffsetX = 0f
                                     draftOffsetY = 0f
@@ -908,6 +1101,7 @@ private fun AdjustMannequinFitModal(
                                     label = chipLabel,
                                     selected = isSelected,
                                     onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         syncedInitialAutoRotation = true
                                         draftRotationDegrees = variant.rotationDegrees
                                     },
@@ -993,6 +1187,7 @@ private fun AdjustMannequinFitModal(
             ) {
                 OutlinedButton(
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         syncedInitialAutoRotation = true
                         draftOffsetX = MannequinAnchorOffset.IDENTITY.offsetX
                         draftOffsetY = MannequinAnchorOffset.IDENTITY.offsetY
@@ -1017,6 +1212,7 @@ private fun AdjustMannequinFitModal(
                 }
                 Button(
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSaveFit(draftOffsetX, draftOffsetY, draftScale, draftRotationDegrees)
                     },
                     enabled = !isSaving,

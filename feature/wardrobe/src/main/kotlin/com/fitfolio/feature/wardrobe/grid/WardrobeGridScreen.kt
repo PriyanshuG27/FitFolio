@@ -1,5 +1,19 @@
 package com.fitfolio.feature.wardrobe.grid
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,12 +61,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,10 +95,16 @@ import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.AtelierScanVeil
+import com.fitfolio.core.ui.theme.AtelierShimmerSurface
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 
 @Composable
@@ -425,179 +451,314 @@ private fun PendingDraftReviewBanner(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     val activeDraft = drafts.getOrNull(activeDraftIndex)
+
+    var lastDraftIndex by remember { mutableIntStateOf(activeDraftIndex) }
+    val slideDirection = if (activeDraftIndex >= lastDraftIndex) 1 else -1
+    LaunchedEffect(activeDraftIndex) {
+        lastDraftIndex = activeDraftIndex
+    }
+
+    val animatedBatchProgress by animateFloatAsState(
+        targetValue = batchProgress.progressFraction.coerceIn(0f, 1f),
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 260, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "pendingBatchProgress",
+    )
+    val bannerBorderColor by animateColorAsState(
+        targetValue = if (batchProgress.isActive) {
+            semantic.bronzeAccent.copy(alpha = 0.65f)
+        } else {
+            semantic.bronzeAccent.copy(alpha = 0.35f)
+        },
+        animationSpec = if (prefersReducedMotion) snap() else tween(220, easing = FitFolioMotion.EditorialEase),
+        label = "pendingBannerBorder",
+    )
 
     AtelierStudioCard(
         modifier = modifier,
         shape = RoundedCornerShape(22.dp),
         containerColor = semantic.bronzeSoft.copy(alpha = 0.45f),
-        borderColor = semantic.bronzeAccent.copy(alpha = 0.35f),
+        borderColor = bannerBorderColor,
         contentPadding = PaddingValues(14.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (drafts.isNotEmpty()) {
-                            "Pending Review (${drafts.size})"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = if (prefersReducedMotion) {
+                            snap()
                         } else {
-                            "Batch Import (${batchProgress.completedCount}/${batchProgress.totalCount})"
+                            spring(
+                                dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                                stiffness = FitFolioMotion.WeightedSpring.stiffness,
+                            )
                         },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (batchProgress.isActive) {
-                        Text(
-                            text = "Processed ${batchProgress.completedCount}/${batchProgress.totalCount} items — Review Drafts",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Text(
-                            text = "Confirm tags or edit slots before adding to Morning Feed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (drafts.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(
-                            onClick = onConfirmAllDrafts,
-                            enabled = !isBusy,
-                        ) {
-                            Text("Confirm All")
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenDraftReview,
-                            enabled = !isBusy,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text("Review Deck", maxLines = 1)
-                        }
-                    }
-                } else if (batchProgress.isActive) {
-                    TextButton(onClick = onCancelBatchImport) {
-                        Text("Cancel")
-                    }
-                }
-            }
-
-            if (batchProgress.isActive) {
-                LinearProgressIndicator(
-                    progress = { batchProgress.progressFraction },
+                    ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (activeDraft != null) {
-                Surface(
-                    onClick = onOpenDraftReview,
-                    shape = RoundedCornerShape(16.dp),
-                    color = semantic.studioCard,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (drafts.isNotEmpty()) {
+                                "Pending Review (${drafts.size})"
+                            } else {
+                                "Batch Import (${batchProgress.completedCount}/${batchProgress.totalCount})"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (batchProgress.isActive) {
+                            Text(
+                                text = "Processed ${batchProgress.completedCount}/${batchProgress.totalCount} items — Review Drafts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                text = "Confirm tags or edit slots before adding to Morning Feed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (drafts.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onConfirmAllDrafts()
+                                },
+                                enabled = !isBusy,
+                            ) {
+                                Text("Confirm All")
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenDraftReview,
+                                enabled = !isBusy,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.pressableScale(enabled = !isBusy, pressedScale = 0.96f),
+                            ) {
+                                Text("Review Deck", maxLines = 1)
+                            }
+                        }
+                    } else if (batchProgress.isActive) {
+                        TextButton(onClick = onCancelBatchImport) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+
+                if (batchProgress.isActive) {
+                    LinearProgressIndicator(
+                        progress = { animatedBatchProgress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (batchProgress.isActive && activeDraft == null) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        CutoutImage(
-                            imageCutoutPath = activeDraft.imageCutoutPath,
-                            contentDescription = activeDraft.name,
-                            slotFallback = activeDraft.slot,
+                        Box(modifier = Modifier.size(56.dp)) {
+                            AtelierShimmerSurface(
+                                cornerRadius = 12.dp,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            AtelierScanVeil(
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("batch_scan_veil"),
+                            )
+                        }
+                        AtelierShimmerSurface(
                             cornerRadius = 12.dp,
-                            modifier = Modifier.size(56.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
                         )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = activeDraft.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                ColorDot(colorBucket = activeDraft.primaryColor, size = 10.dp)
-                                Text(
-                                    text = "${activeDraft.slot.displayName()} • ${activeDraft.subCategory}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                    }
+                }
+
+                if (activeDraft != null) {
+                    AnimatedContent(
+                        targetState = activeDraft,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            if (prefersReducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                val enter = slideInHorizontally(
+                                    animationSpec = tween(
+                                        durationMillis = 240,
+                                        easing = FitFolioMotion.EditorialEase,
+                                    ),
+                                ) { width -> slideDirection * (width / 5) } + fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis = 220,
+                                        easing = FitFolioMotion.EditorialEase,
+                                    ),
                                 )
-                            }
-                            if (drafts.size > 1) {
-                                Text(
-                                    text = "Draft ${activeDraftIndex + 1} of ${drafts.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = semantic.bronzeAccent,
+                                val exit = slideOutHorizontally(
+                                    animationSpec = tween(
+                                        durationMillis = 180,
+                                        easing = FitFolioMotion.EditorialEase,
+                                    ),
+                                ) { width -> -slideDirection * (width / 6) } + fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = 160,
+                                        easing = FitFolioMotion.EditorialEase,
+                                    ),
                                 )
+                                enter togetherWith exit
                             }
-                        }
-                        if (drafts.size > 1) {
-                            IconButton(
-                                onClick = onPreviousDraft,
-                                enabled = !isBusy,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                    contentDescription = "Previous draft",
-                                )
-                            }
-                            IconButton(
-                                onClick = onNextDraft,
-                                enabled = !isBusy,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "Next draft",
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { onDiscardDraft(activeDraft.id) },
-                            enabled = !isBusy,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Discard draft ${activeDraft.name}",
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        },
+                        label = "activeDraftBannerTransition",
+                    ) { shownDraft ->
                         Surface(
-                            onClick = { onConfirmDraft(activeDraft.id) },
-                            enabled = !isBusy,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(34.dp),
+                            onClick = onOpenDraftReview,
+                            shape = RoundedCornerShape(16.dp),
+                            color = semantic.studioCard,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Confirm draft ${activeDraft.name}",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(modifier = Modifier.size(56.dp)) {
+                                    if (batchProgress.isActive) {
+                                        AtelierShimmerSurface(
+                                            cornerRadius = 12.dp,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    CutoutImage(
+                                        imageCutoutPath = shownDraft.imageCutoutPath,
+                                        contentDescription = shownDraft.name,
+                                        slotFallback = shownDraft.slot,
+                                        cornerRadius = 12.dp,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    if (batchProgress.isActive) {
+                                        AtelierScanVeil(
+                                            cornerRadius = 12.dp,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .testTag("batch_scan_veil"),
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = shownDraft.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ColorDot(colorBucket = shownDraft.primaryColor, size = 10.dp)
+                                        Text(
+                                            text = "${shownDraft.slot.displayName()} • ${shownDraft.subCategory}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (drafts.size > 1) {
+                                        Text(
+                                            text = "Draft ${activeDraftIndex + 1} of ${drafts.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.bronzeAccent,
+                                        )
+                                    }
+                                }
+                                if (drafts.size > 1) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPreviousDraft()
+                                        },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                            contentDescription = "Previous draft",
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onNextDraft()
+                                        },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = "Next draft",
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDiscardDraft(shownDraft.id)
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Discard draft ${shownDraft.name}",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onConfirmDraft(shownDraft.id)
+                                    },
+                                    enabled = !isBusy,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .pressableScale(enabled = !isBusy, pressedScale = 0.9f),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Confirm draft ${shownDraft.name}",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -627,8 +788,16 @@ private fun DraftReviewDeckSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     val slotPresets = remember(draft.slot) { CategoryDefaults.forSlot(draft.slot) }
     var showColorPalette by remember { mutableStateOf(false) }
+
+    var lastDraftIndex by remember { mutableIntStateOf(draftIndex) }
+    val slideDirection = if (draftIndex >= lastDraftIndex) 1 else -1
+    LaunchedEffect(draftIndex) {
+        lastDraftIndex = draftIndex
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -661,13 +830,25 @@ private fun DraftReviewDeckSheet(
                 }
                 if (totalDrafts > 1) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = onPrevious, enabled = !isBusy) {
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrevious()
+                            },
+                            enabled = !isBusy,
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                 contentDescription = "Previous draft",
                             )
                         }
-                        IconButton(onClick = onNext, enabled = !isBusy) {
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            },
+                            enabled = !isBusy,
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = "Next draft",
@@ -677,15 +858,65 @@ private fun DraftReviewDeckSheet(
                 }
             }
 
-            CutoutImage(
-                imageCutoutPath = draft.imageCutoutPath,
-                contentDescription = draft.name,
-                slotFallback = draft.slot,
-                cornerRadius = 20.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp),
-            )
+            AnimatedContent(
+                targetState = draft,
+                contentKey = { it.id },
+                transitionSpec = {
+                    if (prefersReducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val enter = slideInHorizontally(
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
+                        ) { width -> slideDirection * (width / 4) } + fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 220,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
+                        )
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(
+                                durationMillis = 190,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
+                        ) { width -> -slideDirection * (width / 5) } + fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 160,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
+                        )
+                        enter togetherWith exit
+                    }
+                },
+                label = "draftDeckPreviewTransition",
+            ) { shownDraft ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp),
+                ) {
+                    AtelierShimmerSurface(
+                        cornerRadius = 20.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    CutoutImage(
+                        imageCutoutPath = shownDraft.imageCutoutPath,
+                        contentDescription = shownDraft.name,
+                        slotFallback = shownDraft.slot,
+                        cornerRadius = 20.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    AtelierScanVeil(
+                        cornerRadius = 20.dp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("draft_review_scan_veil")
+                            .graphicsLayer { alpha = if (isBusy) 0.95f else 0.52f },
+                    )
+                }
+            }
 
             OutlinedTextField(
                 value = draft.name,
@@ -745,22 +976,30 @@ private fun DraftReviewDeckSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
-                    onClick = onDiscardDraft,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDiscardDraft()
+                    },
                     enabled = !isBusy,
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
-                        .defaultMinSize(minHeight = 46.dp),
+                        .defaultMinSize(minHeight = 46.dp)
+                        .pressableScale(enabled = !isBusy),
                 ) {
                     Text("Discard")
                 }
                 Button(
-                    onClick = onConfirmDraft,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onConfirmDraft()
+                    },
                     enabled = !isBusy,
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1.4f)
-                        .defaultMinSize(minHeight = 46.dp),
+                        .defaultMinSize(minHeight = 46.dp)
+                        .pressableScale(enabled = !isBusy),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
@@ -774,10 +1013,15 @@ private fun DraftReviewDeckSheet(
 
             if (totalDrafts > 1) {
                 FilledTonalButton(
-                    onClick = onConfirmAllDrafts,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onConfirmAllDrafts()
+                    },
                     enabled = !isBusy,
                     shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressableScale(enabled = !isBusy),
                 ) {
                     Text("Confirm All ($totalDrafts)")
                 }
@@ -815,6 +1059,7 @@ private fun GarmentGridCard(
         shape = RoundedCornerShape(20.dp),
         containerColor = semantic.studioCard,
         contentPadding = PaddingValues(10.dp),
+        modifier = Modifier.perspectiveTiltCard(maxTiltDeg = 3.0f, pressedScale = 1f),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -830,6 +1075,7 @@ private fun GarmentGridCard(
                     contentDescription = garment.name,
                     slotFallback = garment.slot,
                     cornerRadius = 15.dp,
+                    sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
                     modifier = Modifier.fillMaxSize(),
                 )
 

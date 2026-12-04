@@ -12,7 +12,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,7 +83,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -110,9 +128,13 @@ import com.fitfolio.core.ui.components.Top3ColorOverrideBar
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.AtelierScanVeil
+import com.fitfolio.core.ui.theme.AtelierShimmerSurface
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlin.math.roundToInt
 
 private enum class PaletteTarget {
@@ -334,6 +356,8 @@ fun AddGarmentScreen(
 ) {
     var activePaletteTarget by remember { mutableStateOf<PaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -409,7 +433,10 @@ fun AddGarmentScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         OutlinedButton(
-                            onClick = onDiscardDraft,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDiscardDraft()
+                            },
                             enabled = !uiState.isSaving,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -422,7 +449,10 @@ fun AddGarmentScreen(
                         }
                         val hasNext = uiState.currentReviewIndex + 1 < uiState.reviewQueue.size
                         Button(
-                            onClick = onSaveDraft,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSaveDraft()
+                            },
                             enabled = !uiState.isSaving,
                             shape = CircleShape,
                             modifier = Modifier
@@ -466,89 +496,128 @@ fun AddGarmentScreen(
                 onDismiss = onDismissBatchNotice,
             )
 
-            when (uiState.stage) {
-                AddGarmentStage.CAPTURE_OR_PICK -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        CaptureModeToggleRow(
-                            captureMode = uiState.captureMode,
-                            enabled = !uiState.isCapturingPhoto,
-                            onSelectCaptureMode = onSelectCaptureMode,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
+            AnimatedContent(
+                targetState = uiState.stage,
+                transitionSpec = {
+                    if (prefersReducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val enter = fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
+                        ) + scaleIn(
+                            initialScale = 0.97f,
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
                         )
-                        BatchImportStatusCard(
-                            batchProgress = uiState.batchProgress,
-                            onBatchImport = onBatchImport,
-                            onCancelBatchImport = onCancelBatchImport,
-                            onOpenDraftReview = onOpenDraftReview,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        val exit = fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
+                        ) + scaleOut(
+                            targetScale = 0.985f,
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = FitFolioMotion.EditorialEase,
+                            ),
                         )
-                        if (!uiState.modelsStatus.allRequiredReady) {
-                            ModelDownloadStatusBanner(
-                                modelsStatus = uiState.modelsStatus,
-                                onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                        enter togetherWith exit
+                    }
+                },
+                label = "addGarmentStageTransition",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { stage ->
+                when (stage) {
+                    AddGarmentStage.CAPTURE_OR_PICK -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            CaptureModeToggleRow(
+                                captureMode = uiState.captureMode,
+                                enabled = !uiState.isCapturingPhoto,
+                                onSelectCaptureMode = onSelectCaptureMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                            BatchImportStatusCard(
+                                batchProgress = uiState.batchProgress,
+                                onBatchImport = onBatchImport,
+                                onCancelBatchImport = onCancelBatchImport,
+                                onOpenDraftReview = onOpenDraftReview,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp),
                             )
+                            if (!uiState.modelsStatus.allRequiredReady) {
+                                ModelDownloadStatusBanner(
+                                    modelsStatus = uiState.modelsStatus,
+                                    onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                            CaptureOrPickStage(
+                                captureMode = uiState.captureMode,
+                                cameraPermission = uiState.cameraPermission,
+                                isCapturingPhoto = uiState.isCapturingPhoto,
+                                onRequestCameraPermission = onRequestCameraPermission,
+                                onOpenAppSettings = onOpenAppSettings,
+                                onPickFromGallery = onPickFromGallery,
+                                onCapturePhoto = onCapturePhoto,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            )
                         }
-                        CaptureOrPickStage(
-                            captureMode = uiState.captureMode,
-                            cameraPermission = uiState.cameraPermission,
-                            isCapturingPhoto = uiState.isCapturingPhoto,
-                            onRequestCameraPermission = onRequestCameraPermission,
-                            onOpenAppSettings = onOpenAppSettings,
-                            onPickFromGallery = onPickFromGallery,
-                            onCapturePhoto = onCapturePhoto,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        )
                     }
-                }
 
-                AddGarmentStage.PROCESSING -> {
-                    ProcessingStage(
-                        count = uiState.processingCount,
-                        captureMode = uiState.captureMode,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                AddGarmentStage.REVIEW -> {
-                    val draft = uiState.currentDraft
-                    if (draft != null) {
-                        ReviewGarmentStage(
-                            draft = draft,
-                            modelsStatus = uiState.modelsStatus,
-                            edgeAiAvailable = uiState.edgeAiAvailable,
-                            isRunningEdgeAiTagFallback = uiState.isRunningEdgeAiTagFallback,
-                            edgeAiTagNotice = uiState.edgeAiTagNotice,
-                            showMoreAttributes = uiState.showMoreAttributes,
-                            onDownloadModelsOnWifi = onDownloadModelsOnWifi,
-                            onRequestEdgeAiTagFallback = onRequestEdgeAiTagFallback,
-                            onSelectPrimaryColor = onSelectPrimaryColor,
-                            onOpenPrimaryPalette = { activePaletteTarget = PaletteTarget.PRIMARY },
-                            onOpenSecondaryPalette = { activePaletteTarget = PaletteTarget.SECONDARY },
-                            onSelectSlotFilter = onSelectSlotFilter,
-                            onSelectCategoryPreset = onSelectCategoryPreset,
-                            onUpdateCustomSubCategory = onUpdateCustomSubCategory,
-                            onUpdateName = onUpdateName,
-                            onUpdateStockCount = onUpdateStockCount,
-                            onUpdateFit = onUpdateFit,
-                            onUpdateFabric = onUpdateFabric,
-                            onUpdatePattern = onUpdatePattern,
-                            onUpdateWarmth = onUpdateWarmth,
-                            onUpdateFormality = onUpdateFormality,
-                            onToggleOccasion = onToggleOccasion,
-                            onToggleVersatileBridge = onToggleVersatileBridge,
-                            onToggleRainSensitive = onToggleRainSensitive,
-                            onToggleMoreAttributes = onToggleMoreAttributes,
+                    AddGarmentStage.PROCESSING -> {
+                        ProcessingStage(
+                            count = uiState.processingCount,
+                            captureMode = uiState.captureMode,
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }
+
+                    AddGarmentStage.REVIEW -> {
+                        val draft = uiState.currentDraft
+                        if (draft != null) {
+                            ReviewGarmentStage(
+                                draft = draft,
+                                modelsStatus = uiState.modelsStatus,
+                                edgeAiAvailable = uiState.edgeAiAvailable,
+                                isRunningEdgeAiTagFallback = uiState.isRunningEdgeAiTagFallback,
+                                edgeAiTagNotice = uiState.edgeAiTagNotice,
+                                showMoreAttributes = uiState.showMoreAttributes,
+                                onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                                onRequestEdgeAiTagFallback = onRequestEdgeAiTagFallback,
+                                onSelectPrimaryColor = onSelectPrimaryColor,
+                                onOpenPrimaryPalette = { activePaletteTarget = PaletteTarget.PRIMARY },
+                                onOpenSecondaryPalette = { activePaletteTarget = PaletteTarget.SECONDARY },
+                                onSelectSlotFilter = onSelectSlotFilter,
+                                onSelectCategoryPreset = onSelectCategoryPreset,
+                                onUpdateCustomSubCategory = onUpdateCustomSubCategory,
+                                onUpdateName = onUpdateName,
+                                onUpdateStockCount = onUpdateStockCount,
+                                onUpdateFit = onUpdateFit,
+                                onUpdateFabric = onUpdateFabric,
+                                onUpdatePattern = onUpdatePattern,
+                                onUpdateWarmth = onUpdateWarmth,
+                                onUpdateFormality = onUpdateFormality,
+                                onToggleOccasion = onToggleOccasion,
+                                onToggleVersatileBridge = onToggleVersatileBridge,
+                                onToggleRainSensitive = onToggleRainSensitive,
+                                onToggleMoreAttributes = onToggleMoreAttributes,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -611,6 +680,16 @@ private fun BatchImportStatusCard(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val animatedBatchFraction by animateFloatAsState(
+        targetValue = batchProgress.progressFraction.coerceIn(0f, 1f),
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 260, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "addBatchImportProgress",
+    )
     val title = when (batchProgress.status) {
         BatchIngestionStatus.QUEUED ->
             "Batch import queued (${batchProgress.totalCount} photos)"
@@ -643,81 +722,102 @@ private fun BatchImportStatusCard(
             "Select up to ${BatchIngestionWorker.MAX_BATCH_SIZE} photos to queue in the background as drafts."
     }
 
-    AtelierStudioCard(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-        Column(
+    Box(modifier = modifier) {
+        AtelierStudioCard(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            shape = RoundedCornerShape(18.dp),
+            containerColor = semantic.studioCard,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = if (prefersReducedMotion) {
+                            snap()
+                        } else {
+                            spring(
+                                dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                                stiffness = FitFolioMotion.WeightedSpring.stiffness,
+                            )
+                        },
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                when {
-                    batchProgress.isActive -> {
-                        OutlinedButton(
-                            onClick = onCancelBatchImport,
-                            shape = CircleShape,
-                        ) {
-                            Text("Cancel", maxLines = 1)
-                        }
-                    }
-                    batchProgress.status == BatchIngestionStatus.SUCCEEDED && batchProgress.succeededCount > 0 -> {
-                        FilledTonalButton(
-                            onClick = onOpenDraftReview,
-                            shape = CircleShape,
-                        ) {
-                            Text("Review Drafts", maxLines = 1)
-                        }
-                    }
-                    else -> {
-                        FilledTonalButton(
-                            onClick = onBatchImport,
-                            shape = CircleShape,
-                        ) {
-                            Text("Batch Import", maxLines = 1)
-                        }
-                    }
-                }
-            }
-
-            if (batchProgress.isActive) {
-                if (batchProgress.totalCount > 0 && batchProgress.status == BatchIngestionStatus.RUNNING) {
-                    LinearProgressIndicator(
-                        progress = { batchProgress.progressFraction },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            } else if (batchProgress.status == BatchIngestionStatus.SUCCEEDED) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onBatchImport) {
-                        Text("Import More Batch", maxLines = 1)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    when {
+                        batchProgress.isActive -> {
+                            OutlinedButton(
+                                onClick = onCancelBatchImport,
+                                shape = CircleShape,
+                            ) {
+                                Text("Cancel", maxLines = 1)
+                            }
+                        }
+                        batchProgress.status == BatchIngestionStatus.SUCCEEDED && batchProgress.succeededCount > 0 -> {
+                            FilledTonalButton(
+                                onClick = onOpenDraftReview,
+                                shape = CircleShape,
+                            ) {
+                                Text("Review Drafts", maxLines = 1)
+                            }
+                        }
+                        else -> {
+                            FilledTonalButton(
+                                onClick = onBatchImport,
+                                shape = CircleShape,
+                            ) {
+                                Text("Batch Import", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                if (batchProgress.isActive) {
+                    if (batchProgress.totalCount > 0 && batchProgress.status == BatchIngestionStatus.RUNNING) {
+                        LinearProgressIndicator(
+                            progress = { animatedBatchFraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                } else if (batchProgress.status == BatchIngestionStatus.SUCCEEDED) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = onBatchImport) {
+                            Text("Import More Batch", maxLines = 1)
+                        }
                     }
                 }
             }
+        }
+        if (batchProgress.isActive) {
+            AtelierScanVeil(
+                cornerRadius = 18.dp,
+                modifier = Modifier
+                    .matchParentSize()
+                    .testTag("add_batch_scan_veil"),
+            )
         }
     }
 }
@@ -1076,7 +1176,22 @@ private fun ProcessingStage(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AtelierPulseIndicator()
+        Box(
+            modifier = Modifier.size(width = 236.dp, height = 216.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AtelierShimmerSurface(
+                cornerRadius = 24.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+            AtelierScanVeil(
+                cornerRadius = 24.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("processing_scan_veil"),
+            )
+            AtelierPulseIndicator()
+        }
         Spacer(modifier = Modifier.height(22.dp))
         Text(
             text = when {
@@ -1135,6 +1250,7 @@ private fun ReviewGarmentStage(
             .ifEmpty { CategoryDefaults.forSlot(draft.selectedSlot) }
     }
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
 
     Column(
         modifier = modifier
@@ -1142,15 +1258,29 @@ private fun ReviewGarmentStage(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        CutoutImage(
-            imageCutoutPath = draft.imageCutoutPath,
-            contentDescription = draft.name,
-            slotFallback = draft.selectedSlot,
-            cornerRadius = 24.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp),
-        )
+        AnimatedContent(
+            targetState = draft,
+            contentKey = { it.garmentId },
+            transitionSpec = {
+                if (prefersReducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(240, easing = FitFolioMotion.EditorialEase)) togetherWith
+                        fadeOut(tween(180, easing = FitFolioMotion.EditorialEase))
+                }
+            },
+            label = "reviewDraftCutoutTransition",
+        ) { shownDraft ->
+            CutoutImage(
+                imageCutoutPath = shownDraft.imageCutoutPath,
+                contentDescription = shownDraft.name,
+                slotFallback = shownDraft.selectedSlot,
+                cornerRadius = 24.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp),
+            )
+        }
 
         AiTagStatusBar(
             draft = draft,
@@ -1285,7 +1415,23 @@ private fun ReviewGarmentStage(
                     )
                 }
 
-                AnimatedVisibility(visible = showMoreAttributes) {
+                AnimatedVisibility(
+                    visible = showMoreAttributes,
+                    enter = if (prefersReducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(tween(220, easing = FitFolioMotion.EditorialEase)) + expandVertically(
+                            animationSpec = tween(240, easing = FitFolioMotion.EditorialEase),
+                        )
+                    },
+                    exit = if (prefersReducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(tween(160)) + shrinkVertically(
+                            animationSpec = tween(200, easing = FitFolioMotion.EditorialEase),
+                        )
+                    },
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

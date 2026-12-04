@@ -1,11 +1,16 @@
 package com.fitfolio.feature.packing
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -15,6 +20,8 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.SetCoverPackingSolver
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
+import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -135,5 +142,78 @@ class PackingScreenTest {
         composeRule.onAllNodesWithText("Day 1:", substring = true).onFirst().performScrollTo().assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Draft Dress").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Draft Tote").fetchSemanticsNodes().isEmpty())
+    }
+
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    @Test
+    fun packingScreenProgressBarCountersChecklistSpringAndRowTapWorkCleanly() {
+        val repo = FakePackingRepository(seedPackingCloset())
+        val vm = PackingViewModel(
+            repository = repo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.UNAVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+        val openedDetailIds = mutableListOf<String>()
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                SharedTransitionLayout {
+                    AnimatedVisibility(visible = true) {
+                        CompositionLocalProvider(
+                            LocalAtelierSharedTransitionScope provides this@SharedTransitionLayout,
+                            LocalAtelierAnimatedVisibilityScope provides this@AnimatedVisibility,
+                        ) {
+                            PackingScreen(
+                                uiState = state,
+                                onBackClick = {},
+                                onTitleChange = vm::updateTitle,
+                                onDaysChange = vm::updateDays,
+                                onTargetTempChange = vm::updateTargetTempC,
+                                onPrecipProbChange = vm::updatePrecipProb,
+                                onLaneCountChange = vm::updateLaneCount,
+                                onWildcardPromptChange = vm::updateWildcardPrompt,
+                                onParseWildcard = vm::parseWildcardOccasion,
+                                onSolvePlan = vm::generatePlan,
+                                onToggleGarmentChecked = vm::toggleGarmentChecked,
+                                onSavePlan = vm::saveCurrentPlan,
+                                onLoadPack = vm::loadSavedPack,
+                                onDeletePack = vm::deleteSavedPack,
+                                onOpenGarmentDetail = { openedDetailIds.add(it) },
+                                onDismissBanner = vm::dismissBanner,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Solve Packing List").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Save Pack").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val plan = vm.uiState.value.plan!!
+        val totalItems = plan.garments.size
+        val firstGarment = plan.garments.first()
+
+        composeRule.onNodeWithTag("packing_checked_counter").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Packed 0 of $totalItems").assertIsDisplayed()
+        composeRule.onNodeWithText("0% ready").assertIsDisplayed()
+        composeRule.onNodeWithTag("packing_progress_bar").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("packing_capsule_items").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("packing_capsule_outfits").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("packing_capsule_slots").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("packing_checkbox_${firstGarment.id}").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Packed 1 of $totalItems").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Packed 1 of $totalItems").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("packing_row_${firstGarment.id}").performScrollTo().performClick()
+        assertTrue(firstGarment.id in openedDetailIds)
     }
 }
