@@ -1,8 +1,6 @@
 package com.fitfolio.feature.morningfeed
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -50,7 +48,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -66,6 +63,7 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
@@ -73,13 +71,18 @@ import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
+import com.fitfolio.core.ui.theme.AtelierElasticPagerIndicator
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.AtelierShimmerSurface
+import com.fitfolio.core.ui.theme.AtelierSlidingSegmentedPill
 import com.fitfolio.core.ui.theme.DisplayStageMode
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemePreferences
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
@@ -340,12 +343,11 @@ fun MorningFeedScreen(
 
             when {
                 uiState.isLoading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AtelierPulseIndicator()
-                    }
+                    LookbookLoadingSkeleton(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("morning_feed_loading_skeleton"),
+                    )
                 }
 
                 uiState.totalGarments == 0 -> {
@@ -473,6 +475,7 @@ private fun LookbookFeedContent(
 ) {
     val scope = rememberCoroutineScope()
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     val outfits = uiState.outfits
 
     LazyColumn(
@@ -489,20 +492,30 @@ private fun LookbookFeedContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (outfits.size > 1) {
-                        "LOOK ${pagerState.currentPage + 1} OF ${outfits.size}"
-                    } else {
-                        "CURATED LOOK"
-                    },
-                    style = FitFolioEditorialText.eyebrow,
-                    color = semantic.bronzeAccent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 6.dp),
-                )
+                if (outfits.size > 1) {
+                    EditorialRollingCounter(
+                        prefix = "LOOK ",
+                        value = pagerState.currentPage + 1,
+                        suffix = " OF ${outfits.size}",
+                        style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
+                        color = semantic.bronzeAccent,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 6.dp)
+                            .testTag("lookbook_counter"),
+                    )
+                } else {
+                    Text(
+                        text = "CURATED LOOK",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 6.dp),
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -579,54 +592,154 @@ private fun LookbookFeedContent(
                         isFavorite = key in uiState.favoriteOutfitKeys,
                         onToggleFavorite = onToggleFavorite,
                         isPlannedForToday = key == uiState.plannedForTodayKey,
+                        enableSharedGarments = true,
+                        sharedKeyPrefix = "garment_hero",
                         modifier = Modifier.graphicsLayer {
-                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                                .absoluteValue
-                                .coerceIn(0f, 1f)
-                            val scale = 1f - (pageOffset * 0.04f)
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = 1f - (pageOffset * 0.25f)
+                            if (!prefersReducedMotion) {
+                                val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
+                                val scale = 1f - (absOffset * 0.06f)
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = 1f - (absOffset * 0.28f)
+                                rotationY = (-pageOffset * 6.5f).coerceIn(-8f, 8f)
+                                cameraDistance = 16f * density
+                            }
                         },
                     )
                 }
             }
         }
 
-        // Subtle pagination dots below the card
+        // Elastic lookbook pagination indicator below the card
         if (outfits.size > 1) {
             item(key = "lookbook_dots") {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AtelierElasticPagerIndicator(
+                        pageCount = outfits.size,
+                        currentPage = pagerState.currentPage,
+                        currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
+                        modifier = Modifier.testTag("lookbook_dots"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LookbookLoadingSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Column(
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AtelierShimmerSurface(
+                cornerRadius = 8.dp,
+                modifier = Modifier
+                    .width(94.dp)
+                    .height(14.dp),
+            )
+            AtelierShimmerSurface(
+                cornerRadius = 15.dp,
+                modifier = Modifier
+                    .width(136.dp)
+                    .height(30.dp),
+            )
+        }
+
+        AtelierStudioCard(
+            shape = RoundedCornerShape(26.dp),
+            containerColor = semantic.studioCard,
+            contentPadding = PaddingValues(14.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val visibleDots = outfits.size.coerceAtMost(8)
-                    val activeDot = pagerState.currentPage.coerceAtMost(visibleDots - 1)
-                    repeat(visibleDots) { index ->
-                        val selected = index == activeDot
-                        val dotWidth by animateDpAsState(
-                            targetValue = if (selected) 20.dp else 6.dp,
-                            animationSpec = tween(200),
-                            label = "dotW",
-                        )
-                        val dotColor by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                            animationSpec = tween(200),
-                            label = "dotColor",
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = dotColor,
-                            modifier = Modifier
-                                .width(dotWidth)
-                                .height(6.dp),
-                        ) {}
-                    }
+                    AtelierShimmerSurface(
+                        cornerRadius = 14.dp,
+                        modifier = Modifier
+                            .width(92.dp)
+                            .height(28.dp),
+                    )
+                    AtelierShimmerSurface(
+                        cornerRadius = 8.dp,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(14.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(236.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AtelierShimmerSurface(
+                        cornerRadius = 22.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    AtelierPulseIndicator(size = 80.dp)
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AtelierShimmerSurface(
+                        cornerRadius = 10.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(26.dp),
+                    )
+                    AtelierShimmerSurface(
+                        cornerRadius = 7.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .height(14.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AtelierShimmerSurface(
+                        cornerRadius = 22.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    )
+                    AtelierShimmerSurface(
+                        cornerRadius = 22.dp,
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(44.dp),
+                    )
+                    AtelierShimmerSurface(
+                        cornerRadius = 23.dp,
+                        modifier = Modifier.size(44.dp),
+                    )
                 }
             }
         }
@@ -639,63 +752,16 @@ private fun DisplayStageModeSegmentedToggle(
     onSelectMode: (DisplayStageMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    val entries = DisplayStageMode.entries
+    AtelierSlidingSegmentedPill(
+        options = entries.map { it.label },
+        selectedIndex = entries.indexOf(selectedMode).coerceAtLeast(0),
+        onSelectIndex = { index ->
+            entries.getOrNull(index)?.let(onSelectMode)
+        },
+        optionTestTag = { index -> "display_stage_mode_${entries[index].name}" },
         modifier = modifier.testTag("display_stage_mode_toggle"),
-    ) {
-        Row(
-            modifier = Modifier.padding(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DisplayStageMode.entries.forEach { mode ->
-                val isSelected = mode == selectedMode
-                val bgColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.Transparent
-                    },
-                    animationSpec = tween(160),
-                    label = "stageToggleBg_${mode.name}",
-                )
-                val fgColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    animationSpec = tween(160),
-                    label = "stageToggleFg_${mode.name}",
-                )
-                Surface(
-                    selected = isSelected,
-                    onClick = { onSelectMode(mode) },
-                    shape = CircleShape,
-                    color = bgColor,
-                    contentColor = fgColor,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 30.dp)
-                        .pressableScale(pressedScale = 0.95f)
-                        .testTag("display_stage_mode_${mode.name}"),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = fgColor,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    )
 }
 
 @Composable

@@ -583,14 +583,20 @@ class MorningFeedScreenTest {
         // Top bar controls stay visible and unsqueezed on w411dp alongside the stage mode toggle
         composeRule.onNodeWithText("21°C • Dry").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_stage_mode_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_stage_mode_FLAT_LAY").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("display_stage_mode_MANNEQUIN").assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithText("Flat-Lay").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithText("Mannequin").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithTag("lookbook_dots").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Page 1 of", substring = true).assertIsDisplayed()
 
         // Advance pager to Look 2
         composeRule.onNodeWithContentDescription("Next look").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("LOOK 2 OF", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithContentDescription("Page 2 of", substring = true).assertIsDisplayed()
         val look2 = vm.uiState.value.outfits[1]
 
         // Toggle to Mannequin -> Look 2 stays Look 2 and cutouts remain interactive
@@ -598,6 +604,8 @@ class MorningFeedScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Mannequin").assertIsSelected()
         composeRule.onNodeWithText("Flat-Lay").assertIsNotSelected()
+        composeRule.onNodeWithTag("display_stage_mode_MANNEQUIN").assertIsSelected()
+        composeRule.onNodeWithTag("display_stage_mode_FLAT_LAY").assertIsNotSelected()
         composeRule.onNodeWithText("LOOK 2 OF", substring = true).assertIsDisplayed()
         val look2Bottom = requireNotNull(look2.bottom)
         composeRule.onAllNodesWithContentDescription(look2Bottom.name)
@@ -708,6 +716,35 @@ class MorningFeedScreenTest {
         // Tap Calendar top-bar action
         composeRule.onNodeWithTag("morning_feed_calendar_button").assertIsDisplayed().performClick()
         assertEquals(1, calendarClicks)
+    }
+
+    @Test
+    fun loadingStateRendersEditorialLookbookSkeletonWithoutBlockingTestClock() {
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = MorningFeedUiState(isLoading = true),
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = {},
+                    onOpenWeatherSheet = {},
+                    onDismissWeatherSheet = {},
+                    onApplyWeather = { _, _ -> },
+                    onWoreThis = {},
+                    onOpenSwapSheet = { _, _ -> },
+                    onDismissSwapSheet = {},
+                    onConfirmSwap = { _, _, _ -> },
+                    onOpenNeverPair = {},
+                    onDismissNeverPair = {},
+                    onConfirmNeverPair = { _, _, _ -> },
+                    onDismissBanner = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("morning_feed_loading_skeleton").assertIsDisplayed()
     }
 
     private fun SemanticsNodeInteractionCollection.firstDisplayed(): SemanticsNodeInteraction {

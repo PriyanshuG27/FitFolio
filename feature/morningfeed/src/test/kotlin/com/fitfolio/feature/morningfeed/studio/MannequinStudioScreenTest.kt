@@ -205,6 +205,7 @@ class MannequinStudioScreenTest {
         composeRule.onNodeWithText("Veto: Rain", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Active: Black Crew Tee + Beige Chinos + Camel Suede Loafer").assertIsDisplayed()
         composeRule.onNodeWithTag("studio_match_pill").assertIsDisplayed()
+        composeRule.onNodeWithText(" Match", substring = true).assertIsDisplayed()
 
         // Tap Randomize Clean -> switches to clean dry-compatible footwear (White Sneaker) and clears veto
         composeRule.onNodeWithText("Randomize Clean").performClick()
@@ -212,6 +213,8 @@ class MannequinStudioScreenTest {
             vm.uiState.value.activeVeto == null && vm.uiState.value.selectedFootwear?.id == "s_wht"
         }
         composeRule.onNodeWithTag("studio_veto_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("studio_match_pill").assertIsDisplayed()
+        composeRule.onNodeWithText(" Match", substring = true).assertIsDisplayed()
 
         // Tap Love rating -> highlights Love & shows "Saved to personal taste" without logging wear
         composeRule.onNodeWithText("Love").performClick()

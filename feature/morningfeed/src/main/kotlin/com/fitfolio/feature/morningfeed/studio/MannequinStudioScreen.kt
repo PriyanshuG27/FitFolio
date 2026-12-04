@@ -2,6 +2,7 @@ package com.fitfolio.feature.morningfeed.studio
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -80,8 +81,11 @@ import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
 import com.fitfolio.core.ui.components.deriveMannequinSkinToneTint
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlin.math.roundToInt
 
 @Composable
@@ -175,6 +179,10 @@ fun MannequinStudioScreen(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
+    val toggleSlotLockWithHaptic: (GarmentSlot) -> Unit = { slot ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onToggleSlotLock(slot)
+    }
     val skinToneTint = remember(uiState.colorProfiles) {
         deriveMannequinSkinToneTint(uiState.colorProfiles)
     }
@@ -228,7 +236,10 @@ fun MannequinStudioScreen(
                     AtelierPillChip(
                         label = "One-Piece",
                         selected = uiState.isOnePieceMode,
-                        onClick = { onToggleOnePieceMode(!uiState.isOnePieceMode) },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleOnePieceMode(!uiState.isOnePieceMode)
+                        },
                         modifier = Modifier
                             .testTag("studio_one_piece_toggle")
                             .semantics { selected = uiState.isOnePieceMode },
@@ -238,7 +249,10 @@ fun MannequinStudioScreen(
                     AtelierPillChip(
                         label = "Open Layer",
                         selected = uiState.openLayerOverlay,
-                        onClick = onToggleOpenLayerOverlay,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleOpenLayerOverlay()
+                        },
                         modifier = Modifier
                             .testTag("studio_open_layer_toggle")
                             .semantics { selected = uiState.openLayerOverlay },
@@ -375,19 +389,19 @@ fun MannequinStudioScreen(
                                     layerItems = uiState.layerItems,
                                     layerPagerState = layerPagerState,
                                     layerLocked = GarmentSlot.LAYER in uiState.lockedSlots,
-                                    onToggleLayerLock = { onToggleSlotLock(GarmentSlot.LAYER) },
+                                    onToggleLayerLock = { toggleSlotLockWithHaptic(GarmentSlot.LAYER) },
                                     topItems = uiState.topItems,
                                     topPagerState = topPagerState,
                                     topLocked = GarmentSlot.TOP in uiState.lockedSlots,
-                                    onToggleTopLock = { onToggleSlotLock(GarmentSlot.TOP) },
+                                    onToggleTopLock = { toggleSlotLockWithHaptic(GarmentSlot.TOP) },
                                     bottomItems = uiState.bottomItems,
                                     bottomPagerState = bottomPagerState,
                                     bottomLocked = GarmentSlot.BOTTOM in uiState.lockedSlots,
-                                    onToggleBottomLock = { onToggleSlotLock(GarmentSlot.BOTTOM) },
+                                    onToggleBottomLock = { toggleSlotLockWithHaptic(GarmentSlot.BOTTOM) },
                                     footwearItems = uiState.footwearItems,
                                     footwearPagerState = footwearPagerState,
                                     footwearLocked = GarmentSlot.FOOTWEAR in uiState.lockedSlots,
-                                    onToggleFootwearLock = { onToggleSlotLock(GarmentSlot.FOOTWEAR) },
+                                    onToggleFootwearLock = { toggleSlotLockWithHaptic(GarmentSlot.FOOTWEAR) },
                                     openLayerOverlay = uiState.openLayerOverlay,
                                     skinToneTint = skinToneTint,
                                     nowEpochMs = uiState.nowEpochMs,
@@ -396,7 +410,7 @@ fun MannequinStudioScreen(
                                     onePieceItems = uiState.onePieceItems,
                                     onePiecePagerState = onePiecePagerState,
                                     onePieceLocked = GarmentSlot.ONE_PIECE in uiState.lockedSlots,
-                                    onToggleOnePieceLock = { onToggleSlotLock(GarmentSlot.ONE_PIECE) },
+                                    onToggleOnePieceLock = { toggleSlotLockWithHaptic(GarmentSlot.ONE_PIECE) },
                                     accessoryItems = uiState.accessoryItems,
                                     accessoryPagerState = accessoryPagerState,
                                     modifier = Modifier
@@ -428,11 +442,12 @@ fun MannequinStudioScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Surface(
-                                        onClick = { onToggleSlotLock(GarmentSlot.ACCESSORY) },
+                                        onClick = { toggleSlotLockWithHaptic(GarmentSlot.ACCESSORY) },
                                         shape = CircleShape,
                                         color = if (accLocked) MaterialTheme.colorScheme.primary else semantic.cutoutStage,
                                         modifier = Modifier
                                             .size(30.dp)
+                                            .pressableScale(pressedScale = 0.90f)
                                             .testTag("studio_lock_ACCESSORY"),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
@@ -449,6 +464,7 @@ fun MannequinStudioScreen(
                                     Surface(
                                         onClick = {
                                             if (canPrevAcc) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 val target = accIndex - 1
                                                 scope.launch { accessoryPagerState.animateScrollToPage(target) }
                                                 onSlotPageSettled(GarmentSlot.ACCESSORY, target)
@@ -457,7 +473,9 @@ fun MannequinStudioScreen(
                                         enabled = canPrevAcc,
                                         shape = CircleShape,
                                         color = semantic.cutoutStage,
-                                        modifier = Modifier.size(28.dp),
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .pressableScale(enabled = canPrevAcc, pressedScale = 0.90f),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -479,6 +497,7 @@ fun MannequinStudioScreen(
                                     Surface(
                                         onClick = {
                                             if (canNextAcc) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 val target = accIndex + 1
                                                 scope.launch { accessoryPagerState.animateScrollToPage(target) }
                                                 onSlotPageSettled(GarmentSlot.ACCESSORY, target)
@@ -487,7 +506,9 @@ fun MannequinStudioScreen(
                                         enabled = canNextAcc,
                                         shape = CircleShape,
                                         color = semantic.cutoutStage,
-                                        modifier = Modifier.size(28.dp),
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .pressableScale(enabled = canNextAcc, pressedScale = 0.90f),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -590,7 +611,10 @@ fun MannequinStudioScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             OutlinedButton(
-                                onClick = onRandomizeClean,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRandomizeClean()
+                                },
                                 enabled = !uiState.isSubmittingFeedback,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -749,6 +773,12 @@ private fun StudioMatchScorePill(
     isVetoed: Boolean,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val colorSpec = if (prefersReducedMotion) {
+        snap<Color>()
+    } else {
+        tween<Color>(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
+    }
     val warningContainer = lerp(semantic.laundryContainer, MaterialTheme.colorScheme.errorContainer, 0.5f)
     val targetContainer = if (isVetoed) warningContainer else semantic.scorePositiveContainer
     val targetContent = if (isVetoed) MaterialTheme.colorScheme.onErrorContainer else semantic.scorePositiveContent
@@ -760,17 +790,17 @@ private fun StudioMatchScorePill(
 
     val containerColor by animateColorAsState(
         targetValue = targetContainer,
-        animationSpec = tween(180),
+        animationSpec = colorSpec,
         label = "studioScoreBg",
     )
     val contentColor by animateColorAsState(
         targetValue = targetContent,
-        animationSpec = tween(180),
+        animationSpec = colorSpec,
         label = "studioScoreFg",
     )
     val borderColor by animateColorAsState(
         targetValue = targetBorder,
-        animationSpec = tween(180),
+        animationSpec = colorSpec,
         label = "studioScoreBorder",
     )
     val rounded = score.roundToInt()
@@ -784,11 +814,11 @@ private fun StudioMatchScorePill(
             .testTag("studio_match_pill")
             .semantics { contentDescription = a11yLabel },
     ) {
-        Text(
-            text = "$rounded Match",
+        EditorialRollingCounter(
+            value = rounded,
+            suffix = " Match",
             style = MaterialTheme.typography.labelLarge,
             color = contentColor,
-            maxLines = 1,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
         )
     }
@@ -802,6 +832,12 @@ private fun StudioOutfitRatingBar(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val colorSpec = if (prefersReducedMotion) {
+        snap<Color>()
+    } else {
+        tween<Color>(durationMillis = 160, easing = FitFolioMotion.EditorialEase)
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -847,18 +883,18 @@ private fun StudioOutfitRatingBar(
                     }
                     val containerColor by animateColorAsState(
                         targetValue = if (isSelected) activeContainer else Color.Transparent,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "studioRatingBg_${level.name}",
+                        animationSpec = colorSpec,
+                        label = "ratingBg_${level.name}",
                     )
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "studioRatingFg_${level.name}",
+                        animationSpec = colorSpec,
+                        label = "ratingFg_${level.name}",
                     )
                     val borderColor by animateColorAsState(
                         targetValue = if (isSelected) activeBorder else Color.Transparent,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "studioRatingBorder_${level.name}",
+                        animationSpec = colorSpec,
+                        label = "ratingBorder_${level.name}",
                     )
 
                     Surface(

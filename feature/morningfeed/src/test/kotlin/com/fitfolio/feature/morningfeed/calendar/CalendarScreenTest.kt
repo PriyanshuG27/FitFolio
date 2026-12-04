@@ -102,6 +102,7 @@ class CalendarScreenTest {
             timeZone = utc,
         )
         val studioOpenedPlans = mutableListOf<PlannedOutfit>()
+        val openedGarmentIds = mutableListOf<String>()
 
         composeRule.setContent {
             val state by vm.uiState.collectAsState()
@@ -109,7 +110,7 @@ class CalendarScreenTest {
                 CalendarScreen(
                     uiState = state,
                     onBackClick = {},
-                    onOpenGarmentDetail = {},
+                    onOpenGarmentDetail = { openedGarmentIds.add(it) },
                     onSelectDate = vm::selectDate,
                     onSelectLane = vm::selectLane,
                     onToggleMonthExpanded = vm::toggleMonthExpanded,
@@ -133,12 +134,15 @@ class CalendarScreenTest {
             composeRule.onAllNodesWithText("Clear sky", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Top header, forecast card, and past WORE history render
+        // Top header, rolling forecast card, and past WORE history render
         composeRule.onNodeWithText("Outfit Calendar").assertIsDisplayed()
+        composeRule.onNodeWithText("25°C").assertIsDisplayed()
         composeRule.onNodeWithText("Clear sky", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Auto-Plan Day").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_lazy_list").performScrollToKey("worn_log_today_1")
         composeRule.onNodeWithText("Navy Linen Jumpsuit").assertIsDisplayed()
+        composeRule.onNodeWithText("Navy Linen Jumpsuit").performClick()
+        assertEquals(listOf("op_1"), openedGarmentIds)
 
         // Tap Auto-Plan Day -> plans look for today and exposes Wore This, Favorite, Studio & Clear
         composeRule.onNodeWithTag("calendar_lazy_list").performScrollToKey("planned_outfit_section")
@@ -146,6 +150,7 @@ class CalendarScreenTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Open in Mannequin Studio").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText(" Match", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Wore This").assertIsDisplayed()
         composeRule.onNodeWithText("Favorite").assertIsDisplayed()
         composeRule.onNodeWithText("Open in Mannequin Studio").performClick()
@@ -164,6 +169,8 @@ class CalendarScreenTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Light showers", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText("20°C").assertIsDisplayed()
+        composeRule.onNodeWithText("25°C").assertDoesNotExist()
         composeRule.onNodeWithTag("calendar_lazy_list").performScrollToKey("fav_$favId")
         composeRule.onNodeWithTag("schedule_favorite_$favId").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
