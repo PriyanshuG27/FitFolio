@@ -280,6 +280,8 @@ class FitFolioWidgetTest {
         })
 
         val active = payload.activeOutfit()!!
+        val onePiece = active.onePiece!!
+        val accessory = active.accessory!!
         assertEquals(
             listOf(GarmentSlot.ONE_PIECE, GarmentSlot.FOOTWEAR, GarmentSlot.ACCESSORY),
             active.pieces().map { it.slot },
@@ -293,7 +295,7 @@ class FitFolioWidgetTest {
         }
         val persistedActive = WidgetStateCodec.read(gateway.currentPrefs).activeOutfit()
         assertNotNull(persistedActive)
-        assertEquals(active.onePiece!!.id, persistedActive!!.onePiece!!.id)
+        assertEquals(onePiece.id, persistedActive!!.onePiece!!.id)
         assertEquals("acc_watch", persistedActive.accessory!!.id)
         assertNull(persistedActive.top)
         assertNull(persistedActive.bottom)
@@ -312,7 +314,7 @@ class FitFolioWidgetTest {
             actionParametersOf(
                 WoreItActionCallback.PARAM_ONE_PIECE_ID to "",
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
-                WoreItActionCallback.PARAM_ACCESSORY_ID to active.accessory!!.id,
+                WoreItActionCallback.PARAM_ACCESSORY_ID to accessory.id,
             ),
             actionParametersOf(
                 WoreItActionCallback.PARAM_ONE_PIECE_ID to "../evil",
@@ -320,21 +322,21 @@ class FitFolioWidgetTest {
             ),
             actionParametersOf(
                 WoreItActionCallback.PARAM_TOP_ID to "t_forged",
-                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to onePiece.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
             ),
             actionParametersOf(
                 WoreItActionCallback.PARAM_BOTTOM_ID to "b_forged",
-                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to onePiece.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
             ),
             actionParametersOf(
-                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to onePiece.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
                 WoreItActionCallback.PARAM_ACCESSORY_ID to "",
             ),
             actionParametersOf(
-                WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                WoreItActionCallback.PARAM_ONE_PIECE_ID to onePiece.id,
                 WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
                 WoreItActionCallback.PARAM_ACCESSORY_ID to "acc_other",
             ),
@@ -364,7 +366,7 @@ class FitFolioWidgetTest {
                 context = context,
                 glanceId = noAccessoryGlanceId,
                 parameters = actionParametersOf(
-                    WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+                    WoreItActionCallback.PARAM_ONE_PIECE_ID to onePiece.id,
                     WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
                     WoreItActionCallback.PARAM_ACCESSORY_ID to "acc_watch",
                 ),
@@ -379,10 +381,10 @@ class FitFolioWidgetTest {
         val validParams = actionParametersOf(
             WoreItActionCallback.PARAM_TOP_ID to "",
             WoreItActionCallback.PARAM_BOTTOM_ID to "",
-            WoreItActionCallback.PARAM_ONE_PIECE_ID to active.onePiece!!.id,
+            WoreItActionCallback.PARAM_ONE_PIECE_ID to onePiece.id,
             WoreItActionCallback.PARAM_FOOTWEAR_ID to active.footwear.id,
             WoreItActionCallback.PARAM_LAYER_ID to (active.layer?.id ?: ""),
-            WoreItActionCallback.PARAM_ACCESSORY_ID to active.accessory!!.id,
+            WoreItActionCallback.PARAM_ACCESSORY_ID to accessory.id,
         )
         assertTrue(
             WoreItActionCallback.executeWoreIt(
@@ -396,7 +398,7 @@ class FitFolioWidgetTest {
         )
         assertEquals(1, repo.woreCalls)
         assertEquals(1, repo.getTotalWoreCount())
-        val wornDressId = active.onePiece!!.id
+        val wornDressId = onePiece.id
         val accEdge = repo.getPairEdge(wornDressId, "acc_watch")
         assertNotNull(accEdge)
         assertEquals(1, accEdge!!.pairWearCount)
