@@ -34,6 +34,9 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +51,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h1200dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -56,10 +60,12 @@ class StoreScannerScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private val mainTestDispatcher = UnconfinedTestDispatcher()
     private lateinit var storagePaths: StoragePaths
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(mainTestDispatcher)
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         storagePaths = StoragePaths.fromContext(context, databaseName = "scanner_screen_test.db").apply {
             cutoutsDir.deleteRecursively()
@@ -70,6 +76,7 @@ class StoreScannerScreenTest {
 
     @After
     fun tearDown() {
+        Dispatchers.resetMain()
         storagePaths.cutoutsDir.deleteRecursively()
         storagePaths.wishlistDir.deleteRecursively()
     }
@@ -254,7 +261,6 @@ class StoreScannerScreenTest {
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun wishlistSaveCompareAndBoughtThisFlowWorksEndToEnd() {
         val uniqueVec = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS).apply { this[4] = 1f }
