@@ -766,7 +766,6 @@ private fun PendingDraftReviewBanner(
             }
         }
     }
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
