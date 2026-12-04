@@ -1,5 +1,8 @@
 package com.fitfolio.core.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -9,11 +12,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -25,7 +32,10 @@ import coil3.request.crossfade
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.atelierSharedGarment
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import java.io.File
 
 /**
@@ -46,7 +56,8 @@ fun resolveSafeCutoutFile(cutoutsDir: File, imageCutoutPath: String): File? {
 
 /**
  * Warm neutral-studio garment cutout pedestal that validates paths strictly inside
- * `filesDir/cutouts/` before delegating to Coil 3.
+ * `filesDir/cutouts/` before delegating to Coil 3, with optional shared-element wiring
+ * and subtle crossfade settle.
  */
 @Composable
 fun CutoutImage(
@@ -59,12 +70,14 @@ fun CutoutImage(
     showFrame: Boolean = true,
     alignment: Alignment = Alignment.Center,
     innerPadding: Dp = if (showFrame) 8.dp else 4.dp,
+    sharedKey: String? = null,
 ) {
     val context = LocalContext.current
     val cutoutsDir = rememberCutoutsDirCompat()
     val safeFile = remember(cutoutsDir, imageCutoutPath) {
         resolveSafeCutoutFile(cutoutsDir, imageCutoutPath)
     }
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     val shape = RoundedCornerShape(cornerRadius)
     val semantic = FitFolioThemeTokens.semantic
     val studioGradient = remember(semantic.studioCard, semantic.cutoutStage) {
@@ -76,13 +89,19 @@ fun CutoutImage(
         )
     }
 
-    val containerModifier = if (showFrame) {
+    val sharedModifier = if (!sharedKey.isNullOrBlank()) {
+        modifier.atelierSharedGarment(sharedKey = sharedKey)
+    } else {
         modifier
+    }
+
+    val containerModifier = if (showFrame) {
+        sharedModifier
             .clip(shape)
             .background(studioGradient)
             .border(1.dp, semantic.cutoutBorder, shape)
     } else {
-        modifier.clip(shape)
+        sharedModifier.clip(shape)
     }
 
     Box(
@@ -90,10 +109,22 @@ fun CutoutImage(
         contentAlignment = alignment,
     ) {
         if (safeFile != null) {
-            val request = remember(context, safeFile) {
+            var imageSettled by remember(safeFile, prefersReducedMotion) {
+                mutableStateOf(prefersReducedMotion)
+            }
+            val settleScale by animateFloatAsState(
+                targetValue = if (imageSettled) 1f else 0.975f,
+                animationSpec = if (prefersReducedMotion) {
+                    snap()
+                } else {
+                    tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)
+                },
+                label = "cutoutSettleScale",
+            )
+            val request = remember(context, safeFile, prefersReducedMotion) {
                 ImageRequest.Builder(context)
                     .data(safeFile)
-                    .crossfade(true)
+                    .crossfade(if (prefersReducedMotion) 0 else 220)
                     .build()
             }
             AsyncImage(
@@ -101,9 +132,14 @@ fun CutoutImage(
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 alignment = alignment,
+                onSuccess = { imageSettled = true },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .graphicsLayer {
+                        scaleX = settleScale
+                        scaleY = settleScale
+                    },
             )
         } else {
             val fallbackIcon = when (slotFallback) {

@@ -1,12 +1,19 @@
 package com.fitfolio.core.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,8 +39,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
@@ -53,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,14 +67,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,11 +85,17 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.AtelierHeartBurstButton
 import com.fitfolio.core.ui.theme.DisplayStageMode
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.LookArchetypeNamer
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlin.math.roundToInt
 
 /**
@@ -116,9 +129,12 @@ fun OutfitCandidateCard(
     isFavorite: Boolean = false,
     onToggleFavorite: ((OutfitCandidate) -> Unit)? = null,
     isPlannedForToday: Boolean = false,
+    enableSharedGarments: Boolean = false,
+    sharedKeyPrefix: String? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     var showSlotPicker by remember { mutableStateOf(false) }
     var showScoreBreakdown by remember { mutableStateOf(false) }
     val archetype = remember(outfit, laneHint) {
@@ -184,8 +200,9 @@ fun OutfitCandidateCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(
-                                text = "${outfit.score.roundToInt()} Match",
+                            EditorialRollingCounter(
+                                value = outfit.score.roundToInt(),
+                                suffix = " Match",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = semantic.scorePositiveContent,
                             )
@@ -226,50 +243,12 @@ fun OutfitCandidateCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (onToggleFavorite != null) {
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleFavorite(outfit)
-                            },
+                        AtelierHeartBurstButton(
+                            isFavorite = isFavorite,
+                            onToggle = { onToggleFavorite(outfit) },
                             enabled = !isFeedbackBusy,
-                            shape = CircleShape,
-                            color = if (isFavorite) {
-                                semantic.bronzeSoft
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isFavorite) semantic.bronzeAccent.copy(alpha = 0.45f)
-                                else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("favorite_toggle_button")
-                                .semantics { selected = isFavorite }
-                                .pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.90f),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isFavorite) {
-                                        Icons.Rounded.Favorite
-                                    } else {
-                                        Icons.Rounded.FavoriteBorder
-                                    },
-                                    contentDescription = if (isFavorite) {
-                                        "Remove from favorites"
-                                    } else {
-                                        "Save to favorites"
-                                    },
-                                    tint = if (isFavorite) {
-                                        semantic.bronzeAccent
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
-                        }
+                            modifier = Modifier.testTag("favorite_toggle_button"),
+                        )
                     }
                 }
             }
@@ -279,7 +258,9 @@ fun OutfitCandidateCard(
                 shape = RoundedCornerShape(22.dp),
                 color = semantic.cutoutStage,
                 border = BorderStroke(1.dp, semantic.cutoutBorder),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .perspectiveTiltCard(maxTiltDeg = 2.2f),
             ) {
                 Column(
                     modifier = Modifier
@@ -324,16 +305,41 @@ fun OutfitCandidateCard(
                         }
                     }
 
-                    when (displayStageMode) {
-                        DisplayStageMode.FLAT_LAY -> EditorialFlatLayCollage(
-                            outfit = outfit,
-                            onGarmentClick = onGarmentClick,
-                        )
-                        DisplayStageMode.MANNEQUIN -> MannequinStage(
-                            outfit = outfit,
-                            onGarmentClick = onGarmentClick,
-                            modifier = Modifier.height(216.dp),
-                        )
+                    AnimatedContent(
+                        targetState = displayStageMode,
+                        transitionSpec = {
+                            if (prefersReducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                (fadeIn(tween(durationMillis = 240, easing = FitFolioMotion.EditorialEase)) +
+                                    scaleIn(
+                                        initialScale = 0.96f,
+                                        animationSpec = tween(
+                                            durationMillis = 240,
+                                            easing = FitFolioMotion.EditorialEase,
+                                        ),
+                                    )) togetherWith
+                                    fadeOut(tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase))
+                            }
+                        },
+                        label = "stageModeSwitch",
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { mode ->
+                        when (mode) {
+                            DisplayStageMode.FLAT_LAY -> EditorialFlatLayCollage(
+                                outfit = outfit,
+                                onGarmentClick = onGarmentClick,
+                                enableSharedGarments = enableSharedGarments,
+                                sharedKeyPrefix = sharedKeyPrefix,
+                            )
+                            DisplayStageMode.MANNEQUIN -> MannequinStage(
+                                outfit = outfit,
+                                onGarmentClick = onGarmentClick,
+                                enableSharedGarments = enableSharedGarments,
+                                sharedKeyPrefix = sharedKeyPrefix,
+                                modifier = Modifier.height(216.dp),
+                            )
+                        }
                     }
 
                     Column(
@@ -678,12 +684,12 @@ fun OutfitCandidateCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        ScoreMetricPill("Color ${outfit.colorScore.roundToInt()}")
-                        ScoreMetricPill("Fit ${outfit.silhouetteScore.roundToInt()}")
-                        ScoreMetricPill("Shoes ${outfit.footwearScore.roundToInt()}")
-                        ScoreMetricPill("Face ${outfit.faceScore.roundToInt()}")
+                        ScoreMetricPill("Color ${outfit.colorScore.roundToInt()}", outfit.colorScore)
+                        ScoreMetricPill("Fit ${outfit.silhouetteScore.roundToInt()}", outfit.silhouetteScore)
+                        ScoreMetricPill("Shoes ${outfit.footwearScore.roundToInt()}", outfit.footwearScore)
+                        ScoreMetricPill("Face ${outfit.faceScore.roundToInt()}", outfit.faceScore)
                         outfit.neuralScore?.let { neural ->
-                            ScoreMetricPill("Neural ${neural.roundToInt()}")
+                            ScoreMetricPill("Neural ${neural.roundToInt()}", neural)
                         }
                     }
                     Text(
@@ -866,10 +872,15 @@ fun OutfitCandidateCard(
 private fun EditorialFlatLayCollage(
     outfit: OutfitCandidate,
     onGarmentClick: ((Garment) -> Unit)?,
+    enableSharedGarments: Boolean = false,
+    sharedKeyPrefix: String? = null,
 ) {
     val onePiece = outfit.onePiece
     val layer = outfit.layer
     val accessory = outfit.accessory
+    val shouldShare = enableSharedGarments || !sharedKeyPrefix.isNullOrBlank()
+    fun sharedKeyFor(garment: Garment): String? =
+        if (shouldShare) atelierGarmentSharedKey(garment.id, sharedKeyPrefix) else null
 
     if (onePiece != null) {
         Row(
@@ -883,6 +894,7 @@ private fun EditorialFlatLayCollage(
                 garment = onePiece,
                 onClick = onGarmentClick?.let { click -> { click(onePiece) } },
                 tiltDegrees = -0.8f,
+                sharedKey = sharedKeyFor(onePiece),
                 modifier = Modifier
                     .weight(1.04f)
                     .height(176.dp),
@@ -902,6 +914,7 @@ private fun EditorialFlatLayCollage(
                             garment = layer,
                             onClick = onGarmentClick?.let { click -> { click(layer) } },
                             tiltDegrees = -1.4f,
+                            sharedKey = sharedKeyFor(layer),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(98.dp),
@@ -910,6 +923,7 @@ private fun EditorialFlatLayCollage(
                             garment = accessory,
                             onClick = onGarmentClick?.let { click -> { click(accessory) } },
                             tiltDegrees = 1.6f,
+                            sharedKey = sharedKeyFor(accessory),
                             modifier = Modifier
                                 .weight(0.88f)
                                 .height(98.dp)
@@ -921,6 +935,7 @@ private fun EditorialFlatLayCollage(
                         garment = layer,
                         onClick = onGarmentClick?.let { click -> { click(layer) } },
                         tiltDegrees = 1.2f,
+                        sharedKey = sharedKeyFor(layer),
                         modifier = Modifier
                             .fillMaxWidth(0.92f)
                             .height(102.dp),
@@ -930,6 +945,7 @@ private fun EditorialFlatLayCollage(
                         garment = accessory,
                         onClick = onGarmentClick?.let { click -> { click(accessory) } },
                         tiltDegrees = 1.4f,
+                        sharedKey = sharedKeyFor(accessory),
                         modifier = Modifier
                             .fillMaxWidth(0.82f)
                             .height(92.dp),
@@ -939,6 +955,7 @@ private fun EditorialFlatLayCollage(
                     garment = outfit.footwear,
                     onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
                     tiltDegrees = -1.0f,
+                    sharedKey = sharedKeyFor(outfit.footwear),
                     modifier = Modifier
                         .fillMaxWidth(0.86f)
                         .height(if (layer == null && accessory == null) 96.dp else 66.dp),
@@ -973,6 +990,7 @@ private fun EditorialFlatLayCollage(
                         garment = layer,
                         onClick = onGarmentClick?.let { click -> { click(layer) } },
                         tiltDegrees = -1.6f,
+                        sharedKey = sharedKeyFor(layer),
                         modifier = Modifier
                             .weight(1f)
                             .height(100.dp),
@@ -981,6 +999,7 @@ private fun EditorialFlatLayCollage(
                         garment = top,
                         onClick = onGarmentClick?.let { click -> { click(top) } },
                         tiltDegrees = 1.4f,
+                        sharedKey = sharedKeyFor(top),
                         modifier = Modifier
                             .weight(1f)
                             .height(100.dp)
@@ -992,6 +1011,7 @@ private fun EditorialFlatLayCollage(
                     garment = top,
                     onClick = onGarmentClick?.let { click -> { click(top) } },
                     tiltDegrees = -1.2f,
+                    sharedKey = sharedKeyFor(top),
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .height(106.dp),
@@ -1008,6 +1028,7 @@ private fun EditorialFlatLayCollage(
                         garment = outfit.footwear,
                         onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
                         tiltDegrees = 1.2f,
+                        sharedKey = sharedKeyFor(outfit.footwear),
                         modifier = Modifier
                             .weight(1.1f)
                             .height(64.dp),
@@ -1016,6 +1037,7 @@ private fun EditorialFlatLayCollage(
                         garment = accessory,
                         onClick = onGarmentClick?.let { click -> { click(accessory) } },
                         tiltDegrees = -1.4f,
+                        sharedKey = sharedKeyFor(accessory),
                         modifier = Modifier
                             .weight(0.9f)
                             .height(64.dp),
@@ -1026,6 +1048,7 @@ private fun EditorialFlatLayCollage(
                     garment = outfit.footwear,
                     onClick = onGarmentClick?.let { click -> { click(outfit.footwear) } },
                     tiltDegrees = 1.2f,
+                    sharedKey = sharedKeyFor(outfit.footwear),
                     modifier = Modifier
                         .fillMaxWidth(0.84f)
                         .height(64.dp),
@@ -1038,6 +1061,7 @@ private fun EditorialFlatLayCollage(
             garment = bottom,
             onClick = onGarmentClick?.let { click -> { click(bottom) } },
             tiltDegrees = 0.8f,
+            sharedKey = sharedKeyFor(bottom),
             modifier = Modifier
                 .weight(0.92f)
                 .height(176.dp),
@@ -1051,6 +1075,7 @@ private fun FlatLayPieceFrame(
     onClick: (() -> Unit)?,
     tiltDegrees: Float,
     modifier: Modifier = Modifier,
+    sharedKey: String? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     Surface(
@@ -1071,6 +1096,7 @@ private fun FlatLayPieceFrame(
                 slotFallback = garment.slot,
                 cornerRadius = 12.dp,
                 showFrame = false,
+                sharedKey = sharedKey,
                 modifier = Modifier.matchParentSize(),
             )
             Box(
@@ -1236,7 +1262,29 @@ private fun OutfitRatingBar(
 }
 
 @Composable
-private fun ScoreMetricPill(text: String) {
+private fun ScoreMetricPill(
+    text: String,
+    score: Double,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    var revealed by remember { mutableStateOf(prefersReducedMotion) }
+    LaunchedEffect(Unit) {
+        revealed = true
+    }
+    val targetFraction = (score / 100.0).toFloat().coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = if (revealed) targetFraction else 0f,
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 420, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "scoreMetricBar",
+    )
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val fillColor = semantic.bronzeAccent.copy(alpha = 0.78f)
+
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1245,7 +1293,22 @@ private fun ScoreMetricPill(text: String) {
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier
+                .drawBehind {
+                    val barH = 2.dp.toPx()
+                    val y = size.height - barH
+                    drawRect(
+                        color = trackColor,
+                        topLeft = Offset(0f, y),
+                        size = Size(size.width, barH),
+                    )
+                    drawRect(
+                        color = fillColor,
+                        topLeft = Offset(0f, y),
+                        size = Size(size.width * animatedFraction, barH),
+                    )
+                }
+                .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
         )
     }
 }

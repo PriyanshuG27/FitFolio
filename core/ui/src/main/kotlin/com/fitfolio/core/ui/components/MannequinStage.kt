@@ -4,9 +4,23 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -85,8 +99,11 @@ import com.fitfolio.core.model.SkinDepth
 import com.fitfolio.core.model.Undertone
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -101,13 +118,15 @@ private const val MANNEQUIN_SHEEN_AGSL = """
 uniform float2 uResolution;
 uniform float4 uBaseColor;
 uniform float4 uSheenColor;
+uniform float uBreathe;
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(uResolution, float2(1.0));
-    float dx = (uv.x - 0.50) * 2.10;
-    float dy = (uv.y - 0.44) * 1.40;
+    float scale = max(uBreathe, 0.5);
+    float dx = (uv.x - 0.50) * (2.10 / scale);
+    float dy = (uv.y - 0.44) * (1.40 / scale);
     float dist = clamp(sqrt(dx * dx + dy * dy), 0.0, 1.0);
     float glow = smoothstep(0.90, 0.0, dist);
-    float alpha = glow * uSheenColor.a;
+    float alpha = glow * uSheenColor.a * clamp(scale, 0.78, 1.10);
     return half4(uSheenColor.rgb * alpha, alpha);
 }
 """
@@ -367,9 +386,34 @@ fun MannequinSilhouetteCanvas(
         }
     }
 
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val spotlightBreathe: Float = if (prefersReducedMotion) {
+        1f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "mannequinSpotlight")
+        val animatedBreathe by infinite.animateFloat(
+            initialValue = 0.82f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = FitFolioMotion.SilkDrapeEase),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "spotlightBreathe",
+        )
+        animatedBreathe
+    }
+
     Box(modifier = modifier.aspectRatio(STAGE_ASPECT_RATIO)) {
         // Subtle borderless radial studio spotlight fading to 0 alpha behind the figure
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = spotlightBreathe
+                    scaleY = spotlightBreathe
+                    alpha = (0.82f + (spotlightBreathe - 0.82f) * 0.78f).coerceIn(0.78f, 1f)
+                },
+        ) {
             val w = size.width
             val h = size.height
             val cx = w * 0.5f
@@ -472,11 +516,13 @@ private fun createAgslMannequinSheenBrush(
     shader.setFloatUniform("uResolution", 100f, 150f)
     shader.setFloatUniform("uBaseColor", baseColor.red, baseColor.green, baseColor.blue, baseColor.alpha)
     shader.setFloatUniform("uSheenColor", sheenColor.red, sheenColor.green, sheenColor.blue, sheenColor.alpha)
+    shader.setFloatUniform("uBreathe", 1.0f)
     object : ShaderBrush() {
         override fun createShader(size: Size): Shader {
             shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
             shader.setFloatUniform("uBaseColor", baseColor.red, baseColor.green, baseColor.blue, baseColor.alpha)
             shader.setFloatUniform("uSheenColor", sheenColor.red, sheenColor.green, sheenColor.blue, sheenColor.alpha)
+            shader.setFloatUniform("uBreathe", 1.0f)
             return shader
         }
     }
@@ -484,7 +530,8 @@ private fun createAgslMannequinSheenBrush(
 
 /**
  * Static 2:3 read-only layered mannequin view rendering [outfit] cutouts in anatomical z-order
- * (`Mannequin Base z=0 < Footwear z=1 < Bottom z=2 < Top z=3 < Layer z=4`).
+ * (`Mannequin Base z=0 < Footwear z=1 < Bottom z=2 < Top z=3 < Layer z=4`) with weighted
+ * layer-switch animations and optional shared-element hero transitions.
  */
 @Composable
 fun MannequinStage(
@@ -493,7 +540,12 @@ fun MannequinStage(
     onGarmentClick: ((Garment) -> Unit)? = null,
     openLayerOverlay: Boolean = false,
     skinToneTint: Color? = null,
+    enableSharedGarments: Boolean = false,
+    sharedKeyPrefix: String? = null,
 ) {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val shouldShare = enableSharedGarments || !sharedKeyPrefix.isNullOrBlank()
+
     BoxWithConstraints(
         modifier = modifier
             .aspectRatio(STAGE_ASPECT_RATIO)
@@ -515,85 +567,128 @@ fun MannequinStage(
         )
 
         // z = 1: FOOTWEAR
-        MannequinGarmentLayer(
+        AnimatedMannequinSlot(
             garment = outfit.footwear,
+            zIndex = 1f,
             stageW = stageW,
             stageH = stageH,
             stageWPx = stageWPx,
             stageHPx = stageHPx,
             openLayerOverlay = false,
-            exposeContentDescription = true,
-            onClick = onGarmentClick?.let { cb -> { cb(outfit.footwear) } },
+            prefersReducedMotion = prefersReducedMotion,
+            shouldShare = shouldShare,
+            sharedKeyPrefix = sharedKeyPrefix,
+            onGarmentClick = onGarmentClick,
         )
 
         val onePiece = outfit.onePiece
-        if (onePiece != null) {
-            // z = 3: ONE_PIECE (spans torso + legs 0.17H..0.85H)
-            MannequinGarmentLayer(
-                garment = onePiece,
-                stageW = stageW,
-                stageH = stageH,
-                stageWPx = stageWPx,
-                stageHPx = stageHPx,
-                openLayerOverlay = false,
-                exposeContentDescription = true,
-                onClick = onGarmentClick?.let { cb -> { cb(onePiece) } },
-            )
-        } else {
-            // z = 2: BOTTOM
-            outfit.bottom?.let { bottom ->
-                MannequinGarmentLayer(
-                    garment = bottom,
-                    stageW = stageW,
-                    stageH = stageH,
-                    stageWPx = stageWPx,
-                    stageHPx = stageHPx,
-                    openLayerOverlay = false,
-                    exposeContentDescription = true,
-                    onClick = onGarmentClick?.let { cb -> { cb(bottom) } },
-                )
-            }
+        // z = 2: BOTTOM (absent when ONE_PIECE is worn)
+        AnimatedMannequinSlot(
+            garment = if (onePiece == null) outfit.bottom else null,
+            zIndex = 2f,
+            stageW = stageW,
+            stageH = stageH,
+            stageWPx = stageWPx,
+            stageHPx = stageHPx,
+            openLayerOverlay = false,
+            prefersReducedMotion = prefersReducedMotion,
+            shouldShare = shouldShare,
+            sharedKeyPrefix = sharedKeyPrefix,
+            onGarmentClick = onGarmentClick,
+        )
 
-            // z = 3: TOP
-            outfit.top?.let { top ->
-                MannequinGarmentLayer(
-                    garment = top,
-                    stageW = stageW,
-                    stageH = stageH,
-                    stageWPx = stageWPx,
-                    stageHPx = stageHPx,
-                    openLayerOverlay = false,
-                    exposeContentDescription = true,
-                    onClick = onGarmentClick?.let { cb -> { cb(top) } },
-                )
-            }
-        }
+        // z = 3: ONE_PIECE or TOP
+        AnimatedMannequinSlot(
+            garment = onePiece ?: outfit.top,
+            zIndex = 3f,
+            stageW = stageW,
+            stageH = stageH,
+            stageWPx = stageWPx,
+            stageHPx = stageHPx,
+            openLayerOverlay = false,
+            prefersReducedMotion = prefersReducedMotion,
+            shouldShare = shouldShare,
+            sharedKeyPrefix = sharedKeyPrefix,
+            onGarmentClick = onGarmentClick,
+        )
 
         // z = 4: LAYER (optional)
-        outfit.layer?.let { layer ->
+        AnimatedMannequinSlot(
+            garment = outfit.layer,
+            zIndex = 4f,
+            stageW = stageW,
+            stageH = stageH,
+            stageWPx = stageWPx,
+            stageHPx = stageHPx,
+            openLayerOverlay = openLayerOverlay,
+            prefersReducedMotion = prefersReducedMotion,
+            shouldShare = shouldShare,
+            sharedKeyPrefix = sharedKeyPrefix,
+            onGarmentClick = onGarmentClick,
+        )
+
+        // z = 5: ACCESSORY (optional neck/hip/wrist accent overlay)
+        AnimatedMannequinSlot(
+            garment = outfit.accessory,
+            zIndex = 5f,
+            stageW = stageW,
+            stageH = stageH,
+            stageWPx = stageWPx,
+            stageHPx = stageHPx,
+            openLayerOverlay = false,
+            prefersReducedMotion = prefersReducedMotion,
+            shouldShare = shouldShare,
+            sharedKeyPrefix = sharedKeyPrefix,
+            onGarmentClick = onGarmentClick,
+        )
+    }
+}
+
+@Composable
+private fun AnimatedMannequinSlot(
+    garment: Garment?,
+    zIndex: Float,
+    stageW: Dp,
+    stageH: Dp,
+    stageWPx: Float,
+    stageHPx: Float,
+    openLayerOverlay: Boolean,
+    prefersReducedMotion: Boolean,
+    shouldShare: Boolean,
+    sharedKeyPrefix: String?,
+    onGarmentClick: ((Garment) -> Unit)?,
+) {
+    AnimatedContent(
+        targetState = garment,
+        contentKey = { it?.id },
+        transitionSpec = {
+            if (prefersReducedMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)) +
+                    scaleIn(
+                        initialScale = 0.95f,
+                        animationSpec = tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase),
+                    )) togetherWith
+                    fadeOut(tween(durationMillis = 160, easing = FitFolioMotion.EditorialEase))
+            }
+        },
+        label = "mannequinSlot_${zIndex}",
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(zIndex),
+    ) { target ->
+        if (target != null) {
             MannequinGarmentLayer(
-                garment = layer,
+                garment = target,
                 stageW = stageW,
                 stageH = stageH,
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
                 exposeContentDescription = true,
-                onClick = onGarmentClick?.let { cb -> { cb(layer) } },
-            )
-        }
-
-        // z = 5: ACCESSORY (optional neck/hip/wrist accent overlay)
-        outfit.accessory?.let { accessory ->
-            MannequinGarmentLayer(
-                garment = accessory,
-                stageW = stageW,
-                stageH = stageH,
-                stageWPx = stageWPx,
-                stageHPx = stageHPx,
-                openLayerOverlay = false,
-                exposeContentDescription = true,
-                onClick = onGarmentClick?.let { cb -> { cb(accessory) } },
+                sharedKey = if (shouldShare) atelierGarmentSharedKey(target.id, sharedKeyPrefix) else null,
+                onClick = onGarmentClick?.let { cb -> { cb(target) } },
             )
         }
     }
@@ -896,7 +991,9 @@ fun MannequinGarmentLayer(
     layerTestTag: String? = null,
     zIndexOverride: Float? = null,
     onClick: (() -> Unit)? = null,
+    sharedKey: String? = null,
 ) {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     val anchor = mannequinSlotAnchorFor(garment.slot, garment.fit, garment.subCategory)
     val slotWidth = stageW * anchor.widthFraction
     val slotHeight = stageH * (anchor.yBottom - anchor.yTop)
@@ -917,12 +1014,20 @@ fun MannequinGarmentLayer(
 
     val layerShiftDp by animateDpAsState(
         targetValue = if (garment.slot == GarmentSlot.LAYER && openLayerOverlay) LAYER_OVERLAY_SHIFT_DP.dp else 0.dp,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                stiffness = FitFolioMotion.WeightedSpring.stiffness,
+                visibilityThreshold = Dp.VisibilityThreshold,
+            )
+        },
         label = "layerOverlayShift",
     )
     val layerAlpha by animateFloatAsState(
         targetValue = if (garment.slot == GarmentSlot.LAYER && openLayerOverlay) LAYER_OVERLAY_ALPHA else 1f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (prefersReducedMotion) snap() else tween(durationMillis = 200, easing = FitFolioMotion.EditorialEase),
         label = "layerOverlayAlpha",
     )
     val layerShiftPx = with(density) { layerShiftDp.toPx() }
@@ -1006,6 +1111,7 @@ fun MannequinGarmentLayer(
                 else -> Alignment.TopCenter
             },
             innerPadding = 0.dp,
+            sharedKey = sharedKey,
             modifier = Modifier.fillMaxSize(),
         )
     }
