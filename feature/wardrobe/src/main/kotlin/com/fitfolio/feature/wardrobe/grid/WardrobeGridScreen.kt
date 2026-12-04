@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -618,7 +620,6 @@ private fun PendingDraftReviewBanner(
                         label = "activeDraftBannerTransition",
                     ) { shownDraft ->
                         Surface(
-                            onClick = onOpenDraftReview,
                             shape = RoundedCornerShape(16.dp),
                             color = semantic.studioCard,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -643,7 +644,10 @@ private fun PendingDraftReviewBanner(
                                         contentDescription = shownDraft.name,
                                         slotFallback = shownDraft.slot,
                                         cornerRadius = 12.dp,
-                                        modifier = Modifier.size(56.dp),
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(onClick = onOpenDraftReview),
                                     )
                                     if (batchProgress.isActive) {
                                         AtelierScanVeil(
@@ -655,7 +659,10 @@ private fun PendingDraftReviewBanner(
                                     }
                                 }
                                 Column(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onOpenDraftReview),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
