@@ -1,5 +1,7 @@
 package com.fitfolio.core.database.repository
 
+import android.annotation.TargetApi
+import android.os.Build
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import com.fitfolio.core.database.FitFolioDatabase
@@ -1186,6 +1188,14 @@ class RoomWardrobeRepository(
 
     private fun moveFileAtomically(srcFile: File, dstFile: File) {
         dstFile.parentFile?.mkdirs()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && tryMoveAtomicallyApi26(srcFile, dstFile)) {
+            return
+        }
+        moveViaStagingCopy(srcFile, dstFile)
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun tryMoveAtomicallyApi26(srcFile: File, dstFile: File): Boolean =
         try {
             Files.move(
                 srcFile.toPath(),
@@ -1193,28 +1203,46 @@ class RoomWardrobeRepository(
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING,
             )
+            true
         } catch (_: AtomicMoveNotSupportedException) {
-            val tmpFile = File(dstFile.parentFile, "${dstFile.name}.tmp_${UUID.randomUUID()}")
-            try {
-                FileInputStream(srcFile).use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        input.copyTo(output)
-                        output.fd.sync()
-                    }
-                }
-                Files.move(
-                    tmpFile.toPath(),
-                    dstFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-                if (!srcFile.delete()) {
-                    throw IllegalStateException("Failed to delete source wishlist cutout after move: ${srcFile.name}")
-                }
-            } catch (t: Throwable) {
-                tmpFile.delete()
-                throw t
-            }
+            false
         }
+
+    private fun moveViaStagingCopy(srcFile: File, dstFile: File) {
+        val tmpFile = File(dstFile.parentFile, "${dstFile.name}.tmp_${UUID.randomUUID()}")
+        try {
+            FileInputStream(srcFile).use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                replaceWithNioApi26(tmpFile, dstFile)
+            } else {
+                if (dstFile.exists() && !dstFile.delete()) {
+                    throw IllegalStateException("Failed to delete existing cutout before replacement: ${dstFile.name}")
+                }
+                if (!tmpFile.renameTo(dstFile)) {
+                    throw IllegalStateException("Failed to rename staged cutout into place: ${dstFile.name}")
+                }
+            }
+            if (!srcFile.delete()) {
+                throw IllegalStateException("Failed to delete source wishlist cutout after move: ${srcFile.name}")
+            }
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            throw t
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun replaceWithNioApi26(tmpFile: File, dstFile: File) {
+        Files.move(
+            tmpFile.toPath(),
+            dstFile.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+        )
     }
 
     companion object {
