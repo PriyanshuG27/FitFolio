@@ -98,11 +98,12 @@ fun AtelierTopHeader(
             )
         }
     }
-    val ruleBrush = remember(semantic.bronzeAccent, MaterialTheme.colorScheme.outlineVariant) {
+    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val ruleBrush = remember(semantic.bronzeAccent, outlineVariant) {
         Brush.horizontalGradient(
             colors = listOf(
                 semantic.bronzeAccent.copy(alpha = 0.55f),
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                outlineVariant.copy(alpha = 0.65f),
                 Color.Transparent,
             ),
         )
