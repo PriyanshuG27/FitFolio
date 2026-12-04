@@ -12,6 +12,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,22 +67,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag as semanticsTestTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -106,11 +127,18 @@ import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.AtelierShimmerSurface
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
+import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -491,17 +519,28 @@ private fun WelcomeStepContent(
                 AtelierStudioCard(
                     shape = RoundedCornerShape(26.dp),
                     containerColor = semantic.studioCard,
+                    borderColor = semantic.bronzeAccent.copy(alpha = 0.30f),
+                    elevation = 2.dp,
                     contentPadding = PaddingValues(20.dp),
+                    modifier = Modifier
+                        .perspectiveTiltCard(maxTiltDeg = 2.0f)
+                        .editorialCornerTicks(semantic.bronzeAccent.copy(alpha = 0.36f)),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = semantic.bronzeSoft,
+                            Box(
+                                modifier = Modifier.clip(CircleShape),
                             ) {
+                                AtelierShimmerSurface(
+                                    modifier = Modifier.matchParentSize(),
+                                    cornerRadius = 999.dp,
+                                    baseColor = semantic.bronzeSoft,
+                                    highlightColor = semantic.studioCard,
+                                    borderColor = semantic.bronzeAccent.copy(alpha = 0.35f),
+                                )
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -787,7 +826,30 @@ private fun StyleQuizStepContent(
                 return
             }
 
-            var dragOffsetX by remember(card.id) { mutableFloatStateOf(0f) }
+            val prefersReducedMotion = rememberPrefersReducedMotion()
+            val haptics = LocalHapticFeedback.current
+            val scope = rememberCoroutineScope()
+            val dragOffsetX = remember(card.id) { Animatable(0f) }
+            var crossedThreshold by remember(card.id) { mutableStateOf(false) }
+            val nextCard = uiState.quizDeck.getOrNull(uiState.quizCurrentIndex + 1)
+
+            LaunchedEffect(card.id, uiState.isSavingQuiz) {
+                if (!uiState.isSavingQuiz && dragOffsetX.value != 0f && !dragOffsetX.isRunning) {
+                    dragOffsetX.snapTo(0f)
+                }
+            }
+
+            val rawProgress = ((uiState.quizCurrentIndex + 1).toFloat() /
+                uiState.quizDeck.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            val animatedProgress by animateFloatAsState(
+                targetValue = rawProgress,
+                animationSpec = if (prefersReducedMotion) {
+                    snap()
+                } else {
+                    tween(durationMillis = 320, easing = FitFolioMotion.EditorialEase)
+                },
+                label = "quizProgress",
+            )
 
             Column(
                 modifier = modifier.fillMaxSize(),
@@ -803,8 +865,10 @@ private fun StyleQuizStepContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Card ${uiState.quizCurrentIndex + 1} of ${uiState.quizDeck.size}",
+                        EditorialRollingCounter(
+                            value = uiState.quizCurrentIndex + 1,
+                            prefix = "Card ",
+                            suffix = " of ${uiState.quizDeck.size}",
                             style = MaterialTheme.typography.labelLarge,
                             color = semantic.bronzeAccent,
                         )
@@ -813,7 +877,10 @@ private fun StyleQuizStepContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (uiState.quizCurrentIndex > 0) {
-                                TextButton(onClick = onUndoCard) {
+                                TextButton(onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUndoCard()
+                                }) {
                                     Text("Undo")
                                 }
                             }
@@ -823,13 +890,31 @@ private fun StyleQuizStepContent(
                         }
                     }
 
-                    LinearProgressIndicator(
-                        progress = {
-                            (uiState.quizCurrentIndex + 1).toFloat() /
-                                uiState.quizDeck.size.coerceAtLeast(1).toFloat()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(animatedProgress, 0f..1f)
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(animatedProgress)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            semantic.bronzeAccent,
+                                        ),
+                                    ),
+                                ),
+                        )
+                    }
                 }
 
                 Box(
@@ -844,42 +929,183 @@ private fun StyleQuizStepContent(
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        AtelierStudioCard(
-                            shape = RoundedCornerShape(26.dp),
-                            containerColor = semantic.studioCard,
-                            contentPadding = PaddingValues(18.dp),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer {
-                                    translationX = dragOffsetX
-                                    rotationZ = (dragOffsetX / 36f).coerceIn(-8f, 8f)
-                                }
-                                .pointerInput(card.id) {
-                                    detectHorizontalDragGestures(
-                                        onDragEnd = {
-                                            when {
-                                                dragOffsetX > swipeThresholdPx ->
-                                                    onRateCard(OutfitRatingLevel.GOOD)
-                                                dragOffsetX < -swipeThresholdPx ->
-                                                    onRateCard(OutfitRatingLevel.PASS)
-                                            }
-                                            dragOffsetX = 0f
-                                        },
-                                        onDragCancel = { dragOffsetX = 0f },
-                                        onHorizontalDrag = { _, dragAmount ->
-                                            dragOffsetX += dragAmount
-                                        },
-                                    )
-                                },
+                                .padding(bottom = 18.dp),
                         ) {
-                            StyleQuizArchetypeCardBody(
-                                card = card,
-                                dragHint = when {
-                                    dragOffsetX > swipeThresholdPx * 0.45f -> "LIKE"
-                                    dragOffsetX < -swipeThresholdPx * 0.45f -> "PASS"
-                                    else -> null
-                                },
-                            )
+                            if (nextCard != null) {
+                                AtelierStudioCard(
+                                    shape = RoundedCornerShape(26.dp),
+                                    containerColor = semantic.studioCard,
+                                    borderColor = semantic.cutoutBorder,
+                                    elevation = 1.dp,
+                                    contentPadding = PaddingValues(18.dp),
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .zIndex(0f)
+                                        .clearAndSetSemantics {
+                                            semanticsTestTag = "quiz_next_card_peek"
+                                        }
+                                        .graphicsLayer {
+                                            val p = (abs(dragOffsetX.value) / swipeThresholdPx).coerceIn(0f, 1f)
+                                            val s = 0.93f + 0.07f * p
+                                            scaleX = s
+                                            scaleY = s
+                                            transformOrigin = TransformOrigin(0.5f, 1f)
+                                            translationY = (1f - p) * 14.dp.toPx()
+                                            alpha = 0.62f + 0.38f * p
+                                        },
+                                ) {
+                                    StyleQuizArchetypeCardBody(
+                                        card = nextCard,
+                                        dragHint = null,
+                                    )
+                                }
+                            }
+
+                            val swipeStampAlpha = ((abs(dragOffsetX.value) / (swipeThresholdPx * 0.65f))).coerceIn(0f, 1f)
+                            val isPositiveDrag = dragOffsetX.value > 0f
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(1f)
+                                    .testTag("quiz_active_card")
+                                    .graphicsLayer {
+                                        val offset = dragOffsetX.value
+                                        translationX = offset
+                                        if (!prefersReducedMotion) {
+                                            rotationZ = (offset / 32f).coerceIn(-9f, 9f)
+                                            rotationY = ((offset / swipeThresholdPx) * 4.5f).coerceIn(-4.5f, 4.5f)
+                                            cameraDistance = 14f * density
+                                        }
+                                    }
+                                    .pointerInput(card.id, swipeThresholdPx, prefersReducedMotion) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                crossedThreshold = false
+                                                scope.launch { dragOffsetX.stop() }
+                                            },
+                                            onDragEnd = {
+                                                crossedThreshold = false
+                                                val offset = dragOffsetX.value
+                                                when {
+                                                    offset > swipeThresholdPx -> {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onRateCard(OutfitRatingLevel.GOOD)
+                                                    }
+                                                    offset < -swipeThresholdPx -> {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onRateCard(OutfitRatingLevel.PASS)
+                                                    }
+                                                    else -> {
+                                                        scope.launch {
+                                                            if (prefersReducedMotion) {
+                                                                dragOffsetX.snapTo(0f)
+                                                            } else {
+                                                                dragOffsetX.animateTo(0f, FitFolioMotion.TactileSpring)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                crossedThreshold = false
+                                                scope.launch {
+                                                    if (prefersReducedMotion) {
+                                                        dragOffsetX.snapTo(0f)
+                                                    } else {
+                                                        dragOffsetX.animateTo(0f, FitFolioMotion.TactileSpring)
+                                                    }
+                                                }
+                                            },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                val next = dragOffsetX.value + dragAmount
+                                                if (!crossedThreshold && abs(next) >= swipeThresholdPx) {
+                                                    crossedThreshold = true
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                } else if (crossedThreshold && abs(next) < swipeThresholdPx * 0.85f) {
+                                                    crossedThreshold = false
+                                                }
+                                                scope.launch {
+                                                    dragOffsetX.snapTo(next)
+                                                }
+                                            },
+                                        )
+                                    },
+                            ) {
+                                AtelierStudioCard(
+                                    shape = RoundedCornerShape(26.dp),
+                                    containerColor = semantic.studioCard,
+                                    borderColor = when {
+                                        swipeStampAlpha > 0.12f && isPositiveDrag ->
+                                            semantic.scorePositiveContent.copy(alpha = 0.25f + 0.4f * swipeStampAlpha)
+                                        swipeStampAlpha > 0.12f && !isPositiveDrag ->
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.25f + 0.4f * swipeStampAlpha)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                    elevation = 3.dp,
+                                    contentPadding = PaddingValues(18.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    StyleQuizArchetypeCardBody(
+                                        card = card,
+                                        dragHint = null,
+                                    )
+                                }
+
+                                if (swipeStampAlpha > 0.02f) {
+                                    val stampBg = if (isPositiveDrag) {
+                                        semantic.scorePositiveContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    }
+                                    val stampFg = if (isPositiveDrag) {
+                                        semantic.scorePositiveContent
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    }
+                                    val stampScale = 0.86f + 0.14f * swipeStampAlpha
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = stampBg.copy(alpha = 0.94f),
+                                        border = BorderStroke(2.dp, stampFg.copy(alpha = 0.85f)),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .align(if (isPositiveDrag) Alignment.TopStart else Alignment.TopEnd)
+                                            .padding(16.dp)
+                                            .clearAndSetSemantics {}
+                                            .graphicsLayer {
+                                                alpha = swipeStampAlpha
+                                                rotationZ = if (isPositiveDrag) -12f else 12f
+                                                scaleX = stampScale
+                                                scaleY = stampScale
+                                            },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPositiveDrag) Icons.Rounded.Check else Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                tint = stampFg,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = if (isPositiveDrag) "LIKE" else "PASS",
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 2.sp,
+                                                ),
+                                                color = stampFg,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -908,7 +1134,10 @@ private fun StyleQuizStepContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             OutlinedButton(
-                                onClick = { onRateCard(OutfitRatingLevel.PASS) },
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRateCard(OutfitRatingLevel.PASS)
+                                },
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
@@ -925,7 +1154,10 @@ private fun StyleQuizStepContent(
                                 )
                             }
                             OutlinedButton(
-                                onClick = onSkipCard,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSkipCard()
+                                },
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -941,7 +1173,10 @@ private fun StyleQuizStepContent(
                                 )
                             }
                             FilledTonalButton(
-                                onClick = { onRateCard(OutfitRatingLevel.GOOD) },
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRateCard(OutfitRatingLevel.GOOD)
+                                },
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 modifier = Modifier
@@ -956,7 +1191,10 @@ private fun StyleQuizStepContent(
                                 )
                             }
                             Button(
-                                onClick = { onRateCard(OutfitRatingLevel.LOVE) },
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onRateCard(OutfitRatingLevel.LOVE)
+                                },
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 modifier = Modifier
@@ -1163,88 +1401,112 @@ private fun StyleQuizCompletedContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        AtelierStudioCard(
-            shape = RoundedCornerShape(26.dp),
-            containerColor = semantic.studioCard,
-            contentPadding = PaddingValues(22.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (seededTasteUpdateCount > 0) {
-                        semantic.scorePositiveContainer
-                    } else {
-                        semantic.bronzeSoft
-                    },
-                ) {
-                    Text(
-                        text = if (seededTasteUpdateCount > 0) "STYLE DNA SEEDED" else "QUIZ SKIPPED",
-                        style = FitFolioEditorialText.eyebrow,
-                        color = if (seededTasteUpdateCount > 0) {
-                            semantic.scorePositiveContent
-                        } else {
-                            semantic.bronzeAccent
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
-                }
-
-                Text(
-                    text = if (seededTasteUpdateCount > 0) {
-                        "Your Personal Taste Model is Ready"
-                    } else {
-                        "Ready to Explore FitFolio"
-                    },
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-
-                Text(
-                    text = if (seededTasteUpdateCount > 0) {
-                        "Seeded from $responsesCount style choices ($seededTasteUpdateCount local LinUCB updates saved). Zero garments or wear logs were added to your closet."
-                    } else {
-                        "You skipped all style cards. FitFolio will still personalize recommendations automatically as you rate daily outfits."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Button(
-                    onClick = onContinueToFaceScan,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .pressableScale(),
-                ) {
-                    Text("Continue to Face Scan")
-                }
-
-                OutlinedButton(
-                    onClick = onFinishOnboarding,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .pressableScale(),
-                ) {
-                    Text("Finish & Open Outfits")
-                }
-
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TextButton(onClick = onRetakeQuiz) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+        StaggeredEntrance(key = "style_dna_completed", index = 0) {
+            AtelierStudioCard(
+                shape = RoundedCornerShape(26.dp),
+                containerColor = semantic.studioCard,
+                borderColor = semantic.bronzeAccent.copy(alpha = 0.34f),
+                elevation = 2.dp,
+                contentPadding = PaddingValues(22.dp),
+                modifier = Modifier
+                    .perspectiveTiltCard(maxTiltDeg = 2.0f)
+                    .editorialCornerTicks(semantic.bronzeAccent.copy(alpha = 0.36f)),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(modifier = Modifier.clip(CircleShape)) {
+                        AtelierShimmerSurface(
+                            modifier = Modifier.matchParentSize(),
+                            cornerRadius = 999.dp,
+                            baseColor = if (seededTasteUpdateCount > 0) {
+                                semantic.scorePositiveContainer
+                            } else {
+                                semantic.bronzeSoft
+                            },
+                            highlightColor = semantic.studioCard,
+                            borderColor = semantic.bronzeAccent.copy(alpha = 0.4f),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retake Style Quiz")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (seededTasteUpdateCount > 0) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                                    contentDescription = null,
+                                    tint = semantic.bronzeAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = if (seededTasteUpdateCount > 0) "STYLE DNA SEEDED" else "QUIZ SKIPPED",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = if (seededTasteUpdateCount > 0) {
+                                    semantic.scorePositiveContent
+                                } else {
+                                    semantic.bronzeAccent
+                                },
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (seededTasteUpdateCount > 0) {
+                            "Your Personal Taste Model is Ready"
+                        } else {
+                            "Ready to Explore FitFolio"
+                        },
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+
+                    Text(
+                        text = if (seededTasteUpdateCount > 0) {
+                            "Seeded from $responsesCount style choices ($seededTasteUpdateCount local LinUCB updates saved). Zero garments or wear logs were added to your closet."
+                        } else {
+                            "You skipped all style cards. FitFolio will still personalize recommendations automatically as you rate daily outfits."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = onContinueToFaceScan,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .pressableScale(),
+                    ) {
+                        Text("Continue to Face Scan")
+                    }
+
+                    OutlinedButton(
+                        onClick = onFinishOnboarding,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .pressableScale(),
+                    ) {
+                        Text("Finish & Open Outfits")
+                    }
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TextButton(onClick = onRetakeQuiz) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retake Style Quiz")
+                        }
                     }
                 }
             }
@@ -2131,6 +2393,41 @@ private fun VisualCalibrationStepContent(
 
         Spacer(modifier = Modifier.height(16.dp))
     }
+}
+
+private fun Modifier.editorialCornerTicks(tickColor: Color): Modifier = drawWithContent {
+    drawContent()
+    val inset = 12.dp.toPx()
+    val arm = 10.dp.toPx()
+    val stroke = 1.25.dp.toPx()
+    drawLine(
+        color = tickColor,
+        start = Offset(inset, inset),
+        end = Offset(inset + arm, inset),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = tickColor,
+        start = Offset(inset, inset),
+        end = Offset(inset, inset + arm),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = tickColor,
+        start = Offset(size.width - inset, size.height - inset),
+        end = Offset(size.width - inset - arm, size.height - inset),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = tickColor,
+        start = Offset(size.width - inset, size.height - inset),
+        end = Offset(size.width - inset, size.height - inset - arm),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
 }
 
 private fun formatSignedModifier(value: Double): String =

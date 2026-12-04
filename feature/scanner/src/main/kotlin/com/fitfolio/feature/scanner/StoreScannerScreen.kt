@@ -13,8 +13,25 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +46,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,14 +89,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,9 +147,18 @@ import com.fitfolio.core.ui.components.Top3ColorOverrideBar
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
+import com.fitfolio.core.ui.theme.AtelierScanVeil
+import com.fitfolio.core.ui.theme.AtelierShimmerSurface
+import com.fitfolio.core.ui.theme.AtelierSlidingSegmentedPill
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.atelierSharedGarment
+import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -560,88 +596,57 @@ private fun ScannerTabBar(
     onSelectTab: (StoreScannerTab) -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    Row(
+    val selectedIndex = if (activeTab == StoreScannerTab.SCAN) 0 else 1
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScannerTabButton(
-            label = "Scanner",
-            badgeCount = null,
-            selected = activeTab == StoreScannerTab.SCAN,
-            enabled = true,
-            onClick = { onSelectTab(StoreScannerTab.SCAN) },
-            modifier = Modifier.weight(1f),
-        )
-        ScannerTabButton(
-            label = "Wishlist",
-            badgeCount = wishlistCount.takeIf { it > 0 },
-            selected = activeTab == StoreScannerTab.WISHLIST,
-            enabled = wishlistEnabled,
-            onClick = { onSelectTab(StoreScannerTab.WISHLIST) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("scanner_tab_wishlist"),
-            selectedContainer = semantic.bronzeAccent,
-            selectedContent = semantic.onBronzeAccent,
-        )
-    }
-}
-
-@Composable
-private fun ScannerTabButton(
-    label: String,
-    badgeCount: Int?,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    selectedContainer: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
-    selectedContent: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onPrimary,
-) {
-    val semantic = FitFolioThemeTokens.semantic
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        color = if (selected) selectedContainer else semantic.studioCard,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) selectedContainer else MaterialTheme.colorScheme.outlineVariant,
-        ),
-        modifier = modifier
-            .defaultMinSize(minHeight = 40.dp)
-            .pressableScale(enabled = enabled, pressedScale = 0.97f),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) selectedContent else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-            if (badgeCount != null) {
-                Spacer(modifier = Modifier.width(6.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) {
-                        selectedContent.copy(alpha = 0.2f)
-                    } else {
-                        semantic.bronzeSoft
-                    },
-                ) {
-                    Text(
-                        text = "$badgeCount",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) selectedContent else MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
+        AtelierSlidingSegmentedPill(
+            options = listOf("Scanner", "Wishlist"),
+            selectedIndex = selectedIndex,
+            onSelectIndex = { index ->
+                when (index) {
+                    0 -> onSelectTab(StoreScannerTab.SCAN)
+                    1 -> if (wishlistEnabled) onSelectTab(StoreScannerTab.WISHLIST)
                 }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("scanner_tab_bar"),
+            optionTestTag = { index ->
+                if (index == 1) "scanner_tab_wishlist" else "scanner_tab_scan"
+            },
+            darkPill = true,
+        )
+
+        if (wishlistCount > 0) {
+            val wishlistSelected = activeTab == StoreScannerTab.WISHLIST
+            Surface(
+                shape = CircleShape,
+                color = if (wishlistSelected) semantic.bronzeAccent else semantic.bronzeSoft,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (wishlistSelected) {
+                        semantic.onBronzeAccent.copy(alpha = 0.25f)
+                    } else {
+                        semantic.bronzeAccent.copy(alpha = 0.35f)
+                    },
+                ),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp),
+            ) {
+                EditorialRollingCounter(
+                    value = wishlistCount,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (wishlistSelected) {
+                        semantic.onBronzeAccent
+                    } else {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                    },
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
             }
         }
     }
@@ -979,15 +984,151 @@ private fun LiveRackCameraView(
     }
 }
 
+private val SCAN_ANALYZING_CAPTIONS = listOf(
+    "Isolating garment silhouette...",
+    "Snapping CIELAB color tones...",
+    "Checking > 0.90 closet duplicates...",
+)
+
 @Composable
 private fun AnalyzingStage(modifier: Modifier = Modifier) {
+    val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val captionIndex: Int = if (prefersReducedMotion) {
+        0
+    } else {
+        val infinite = rememberInfiniteTransition(label = "scannerAnalyzingSteps")
+        val stepPhase by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = SCAN_ANALYZING_CAPTIONS.size.toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "analyzingStepPhase",
+        )
+        stepPhase.toInt().coerceIn(0, SCAN_ANALYZING_CAPTIONS.lastIndex)
+    }
+
+    val silhouetteContour = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    val silhouetteFill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+    val bronzeSeam = semantic.bronzeAccent.copy(alpha = 0.42f)
+
     Column(
-        modifier = modifier.padding(32.dp),
+        modifier = modifier.padding(28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AtelierPulseIndicator()
-        Spacer(modifier = Modifier.height(22.dp))
+        Box(
+            modifier = Modifier
+                .size(width = 216.dp, height = 228.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AtelierShimmerSurface(
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 24.dp,
+                baseColor = semantic.cutoutStage,
+                highlightColor = semantic.studioCard,
+                borderColor = semantic.cutoutBorder,
+            )
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(26.dp)
+                    .clearAndSetSemantics {},
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                // Minimalist atelier garment silhouette + hanger neckline
+                val garmentPath = Path().apply {
+                    moveTo(w * 0.38f, h * 0.14f)
+                    quadraticTo(w * 0.50f, h * 0.22f, w * 0.62f, h * 0.14f)
+                    lineTo(w * 0.86f, h * 0.28f)
+                    lineTo(w * 0.94f, h * 0.56f)
+                    lineTo(w * 0.78f, h * 0.60f)
+                    lineTo(w * 0.74f, h * 0.42f)
+                    lineTo(w * 0.74f, h * 0.90f)
+                    lineTo(w * 0.26f, h * 0.90f)
+                    lineTo(w * 0.26f, h * 0.42f)
+                    lineTo(w * 0.22f, h * 0.60f)
+                    lineTo(w * 0.06f, h * 0.56f)
+                    lineTo(w * 0.14f, h * 0.28f)
+                    close()
+                }
+                drawPath(path = garmentPath, color = silhouetteFill)
+                drawPath(
+                    path = garmentPath,
+                    color = silhouetteContour,
+                    style = Stroke(
+                        width = 1.75.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+
+                // Subtle studio vertical alignment seam
+                drawLine(
+                    color = bronzeSeam,
+                    start = Offset(w * 0.50f, h * 0.24f),
+                    end = Offset(w * 0.50f, h * 0.86f),
+                    strokeWidth = 1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            AtelierScanVeil(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("scanner_analyzing_scan_veil"),
+                cornerRadius = 24.dp,
+            )
+
+            AtelierPulseIndicator(
+                size = 56.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Surface(
+            shape = CircleShape,
+            color = semantic.bronzeSoft,
+            border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.28f)),
+            modifier = Modifier.testTag("scanner_analyzing_caption"),
+        ) {
+            AnimatedContent(
+                targetState = SCAN_ANALYZING_CAPTIONS[captionIndex],
+                transitionSpec = {
+                    if (prefersReducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (slideInVertically(
+                            animationSpec = tween(260, easing = FitFolioMotion.EditorialEase),
+                        ) { it / 2 } + fadeIn(tween(220))) togetherWith
+                            (slideOutVertically(
+                                animationSpec = tween(220, easing = FitFolioMotion.EditorialEase),
+                            ) { -it / 2 } + fadeOut(tween(180)))
+                    }
+                },
+                label = "scannerAnalyzingCaption",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            ) { caption ->
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = semantic.bronzeAccent,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "Evaluating against your whole closet...",
             style = MaterialTheme.typography.headlineMedium,
@@ -1033,8 +1174,28 @@ private fun ScannerReportStage(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
     val slotPresets = remember(draft.availablePresets, draft.selectedSlot) {
         draft.availablePresets.filter { it.slot == draft.selectedSlot }
+    }
+    val firstComboIndexByGarmentId = remember(report.topComboPreviews, report.redundantMatches) {
+        val redundantIds = report.redundantMatches.mapTo(mutableSetOf()) { it.garment.id }
+        buildMap {
+            report.topComboPreviews.forEachIndexed { comboIndex, outfit ->
+                listOfNotNull(
+                    outfit.onePiece,
+                    outfit.top,
+                    outfit.layer,
+                    outfit.bottom,
+                    outfit.footwear,
+                    outfit.accessory,
+                ).forEach { garment ->
+                    if (garment.id != report.candidate.id && garment.id !in redundantIds) {
+                        putIfAbsent(garment.id, comboIndex)
+                    }
+                }
+            }
+        }
     }
 
     Column(
@@ -1048,6 +1209,7 @@ private fun ScannerReportStage(
             shape = RoundedCornerShape(24.dp),
             containerColor = semantic.studioCard,
             contentPadding = PaddingValues(14.dp),
+            modifier = Modifier.perspectiveTiltCard(maxTiltDeg = 2.5f),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 InMemoryCutoutPreview(
@@ -1085,6 +1247,16 @@ private fun ScannerReportStage(
         }
 
         // 2. Editorial Verdict Hero Card
+        val versatilityTarget = (report.versatilityPct / 100f).coerceIn(0f, 1f)
+        val animatedVersatility by animateFloatAsState(
+            targetValue = versatilityTarget,
+            animationSpec = if (prefersReducedMotion) {
+                snap()
+            } else {
+                tween(durationMillis = 480, easing = FitFolioMotion.EditorialEase)
+            },
+            label = "scannerVersatilityGauge",
+        )
         AtelierStudioCard(
             shape = RoundedCornerShape(24.dp),
             containerColor = semantic.studioCard,
@@ -1096,10 +1268,13 @@ private fun ScannerReportStage(
                     style = FitFolioEditorialText.eyebrow,
                     color = semantic.bronzeAccent,
                 )
-                Text(
-                    text = "Unlocks ${report.unlocked82PlusCount} outfits >= 82",
-                    style = MaterialTheme.typography.headlineLarge,
+                EditorialRollingCounter(
+                    value = report.unlocked82PlusCount,
+                    prefix = "Unlocks ",
+                    suffix = " outfits >= 82",
+                    style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("scanner_unlocked_counter"),
                 )
                 val latencyText = String.format(Locale.US, "%.1f ms", report.elapsedMs)
                 Text(
@@ -1116,11 +1291,14 @@ private fun ScannerReportStage(
                         shape = CircleShape,
                         color = semantic.bronzeSoft,
                     ) {
-                        Text(
-                            text = "${report.versatilityPct}% versatility",
+                        EditorialRollingCounter(
+                            value = report.versatilityPct,
+                            suffix = "% versatility",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("scanner_versatility_counter"),
                         )
                     }
                     if (report.gapFillSummary.isNotBlank()) {
@@ -1143,6 +1321,54 @@ private fun ScannerReportStage(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "VERSATILITY GAUGE",
+                            style = FitFolioEditorialText.eyebrow,
+                            color = semantic.bronzeAccent,
+                        )
+                        Text(
+                            text = "${report.unlocked82PlusCount} of ${report.totalCleanOutfitsCount} combos >= 82",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .testTag("scanner_versatility_gauge")
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(animatedVersatility, 0f..1f)
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(animatedVersatility)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            semantic.bronzeAccent,
+                                            semantic.scorePositiveContent,
+                                        ),
+                                    ),
+                                ),
+                        )
                     }
                 }
 
@@ -1417,7 +1643,20 @@ private fun ScannerReportStage(
                 )
             }
         } else {
-            report.topComboPreviews.forEach { outfit ->
+            report.topComboPreviews.forEachIndexed { comboIndex, outfit ->
+                val sharedIdsForCombo = remember(outfit, firstComboIndexByGarmentId, comboIndex) {
+                    listOfNotNull(
+                        outfit.onePiece,
+                        outfit.top,
+                        outfit.layer,
+                        outfit.bottom,
+                        outfit.footwear,
+                        outfit.accessory,
+                    )
+                        .map { it.id }
+                        .filter { firstComboIndexByGarmentId[it] == comboIndex }
+                        .toSet()
+                }
                 ScannerComboPreviewCard(
                     outfit = outfit,
                     candidateId = report.candidate.id,
@@ -1426,6 +1665,7 @@ private fun ScannerReportStage(
                     wishlistDir = null,
                     laundryGarmentIds = report.laundryGarmentIds,
                     onOpenGarmentDetail = onOpenGarmentDetail,
+                    sharedGarmentIds = sharedIdsForCombo,
                 )
             }
         }
@@ -1728,7 +1968,7 @@ private fun RedundantMatchRow(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .pressableScale(pressedScale = 0.98f),
+            .perspectiveTiltCard(maxTiltDeg = 2.5f),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -1740,6 +1980,7 @@ private fun RedundantMatchRow(
                 contentDescription = match.garment.name,
                 slotFallback = match.garment.slot,
                 cornerRadius = 10.dp,
+                sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
                 modifier = Modifier.size(44.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -1780,6 +2021,7 @@ internal fun ScannerComboPreviewCard(
     wishlistDir: File?,
     laundryGarmentIds: Set<String>,
     onOpenGarmentDetail: (String) -> Unit,
+    sharedGarmentIds: Set<String>? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val pieces = remember(outfit) {
@@ -1820,8 +2062,9 @@ internal fun ScannerComboPreviewCard(
                             MaterialTheme.colorScheme.surfaceContainer
                         },
                     ) {
-                        Text(
-                            text = "${outfit.score.roundToInt()} Match",
+                        EditorialRollingCounter(
+                            value = outfit.score.roundToInt(),
+                            suffix = " Match",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isHighScore) {
                                 semantic.scorePositiveContent
@@ -1859,6 +2102,11 @@ internal fun ScannerComboPreviewCard(
                 pieces.forEach { garment ->
                     val isCandidate = garment.id == candidateId
                     val isLaundry = !isCandidate && garment.id in laundryGarmentIds
+                    val sharedKey = if (!isCandidate && (sharedGarmentIds == null || garment.id in sharedGarmentIds)) {
+                        atelierGarmentSharedKey(garment.id, "garment_hero")
+                    } else {
+                        null
+                    }
                     ScannerPieceTile(
                         garment = garment,
                         isCandidate = isCandidate,
@@ -1866,6 +2114,7 @@ internal fun ScannerComboPreviewCard(
                         candidatePreviewBytes = if (isCandidate) candidatePreviewBytes else null,
                         candidateWishlistItem = if (isCandidate) candidateWishlistItem else null,
                         wishlistDir = wishlistDir,
+                        sharedKey = sharedKey,
                         onClick = if (isCandidate) null else ({ onOpenGarmentDetail(garment.id) }),
                         modifier = Modifier.weight(1f),
                     )
@@ -1883,6 +2132,7 @@ private fun ScannerPieceTile(
     candidatePreviewBytes: ByteArray?,
     candidateWishlistItem: StoreWishlistItem?,
     wishlistDir: File?,
+    sharedKey: String?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -1920,6 +2170,7 @@ private fun ScannerPieceTile(
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
                         cornerRadius = 12.dp,
+                        sharedKey = sharedKey,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp),
@@ -1955,7 +2206,7 @@ private fun ScannerPieceTile(
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            modifier = modifier.pressableScale(pressedScale = 0.96f),
+            modifier = modifier.perspectiveTiltCard(maxTiltDeg = 2.5f, pressedScale = 0.97f),
             color = FitFolioThemeTokens.semantic.studioCard,
             shape = RoundedCornerShape(14.dp),
         ) {
@@ -2005,6 +2256,7 @@ internal fun CutoutPreviewFrame(
     slotFallback: GarmentSlot,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 18.dp,
+    sharedKey: String? = null,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val semantic = FitFolioThemeTokens.semantic
@@ -2017,8 +2269,14 @@ internal fun CutoutPreviewFrame(
         )
     }
 
+    val sharedModifier = if (!sharedKey.isNullOrBlank()) {
+        modifier.atelierSharedGarment(sharedKey = sharedKey)
+    } else {
+        modifier
+    }
+
     Box(
-        modifier = modifier
+        modifier = sharedModifier
             .clip(shape)
             .background(studioGradient)
             .border(1.dp, semantic.cutoutBorder, shape),

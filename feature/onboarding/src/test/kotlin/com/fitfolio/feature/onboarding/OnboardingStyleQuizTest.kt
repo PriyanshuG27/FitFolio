@@ -4,12 +4,17 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
@@ -448,6 +453,75 @@ class OnboardingStyleQuizTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("2-Minute Visual Color Calibration").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun styleQuizLookbookDeckPeeksNextCardSnapsBackOnShortDragAndSwipesToAdvance() {
+        val repo = FakeStyleQuizRepository()
+        val vm = OnboardingViewModel(repo, FakeQuizGateway(), FakeQuizModelManager(), onboardingPrefs)
+        vm.selectStep(OnboardingStep.STYLE_QUIZ)
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onDoneClick = {},
+                    onSelectStep = vm::selectStep,
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onDownloadFaceModel = vm::downloadFaceLandmarkerOnWifi,
+                    onRescan = vm::rescanFace,
+                    onSetColorOverride = vm::setUserColorOverride,
+                    onResetProfiles = vm::resetAllProfiles,
+                    onDismissBanner = vm::dismissBanner,
+                    onDownloadAllModels = vm::downloadAllRecommendedModels,
+                    onConfirmSkipAiSetup = vm::confirmSkipModelDownloads,
+                    onGetStarted = vm::getStartedFromWelcome,
+                    onSkipOnboarding = {},
+                    onQuizRateCard = vm::rateStyleQuizCard,
+                    onQuizSkipCard = vm::skipStyleQuizCard,
+                    onQuizSkipAll = vm::skipStyleQuiz,
+                    onQuizUndoCard = vm::undoLastQuizCard,
+                    onQuizRetake = vm::retakeStyleQuiz,
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Card 1 of 10").assertIsDisplayed()
+        composeRule.onNodeWithTag("quiz_active_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("quiz_next_card_peek").assertExists()
+
+        // Short drag (< 84.dp threshold) snaps back via TactileSpring without advancing
+        composeRule.onNodeWithTag("quiz_active_card").performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Card 1 of 10").assertIsDisplayed()
+        assertEquals(0, vm.uiState.value.quizCurrentIndex)
+
+        // Full right swipe advances with LIKE (GOOD)
+        composeRule.onNodeWithTag("quiz_active_card").performTouchInput { swipeRight() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Card 2 of 10").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Card 2 of 10").assertIsDisplayed()
+        assertEquals(1, vm.uiState.value.quizCurrentIndex)
+        assertEquals(1, vm.uiState.value.quizResponsesCount)
+
+        // Full left swipe advances with PASS
+        composeRule.onNodeWithTag("quiz_active_card").performTouchInput { swipeLeft() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Card 3 of 10").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Card 3 of 10").assertIsDisplayed()
+        assertEquals(2, vm.uiState.value.quizCurrentIndex)
     }
 
     private class FakeQuizModelManager : ModelManager {

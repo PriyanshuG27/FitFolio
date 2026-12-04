@@ -42,7 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,8 +61,11 @@ import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
 import java.io.File
 import kotlin.math.roundToInt
@@ -354,7 +360,7 @@ private fun ComparisonCandidateHeaderColumn(
     val semantic = FitFolioThemeTokens.semantic
     val item = evaluated.item
     Column(
-        modifier = modifier,
+        modifier = modifier.perspectiveTiltCard(maxTiltDeg = 2.5f),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -466,11 +472,13 @@ private fun WishlistCandidateCard(
     onOpenGarmentDetail: (String) -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
     val item = evaluated.item
     val report = evaluated.report
     var showTopCombo by remember(item.id) { mutableStateOf(false) }
 
     AtelierStudioCard(
+        modifier = Modifier.perspectiveTiltCard(maxTiltDeg = 2.5f),
         shape = RoundedCornerShape(22.dp),
         containerColor = semantic.studioCard,
         contentPadding = PaddingValues(14.dp),
@@ -485,6 +493,7 @@ private fun WishlistCandidateCard(
                     item = item,
                     wishlistDir = wishlistDir,
                     cornerRadius = 14.dp,
+                    sharedKey = atelierGarmentSharedKey(item.id, "garment_hero"),
                     modifier = Modifier.size(72.dp),
                 )
                 Column(
@@ -531,8 +540,9 @@ private fun WishlistCandidateCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                WishlistMetricPill(
-                    text = "${evaluated.unlocked82PlusCount} outfits >= 82",
+                WishlistRollingMetricPill(
+                    value = evaluated.unlocked82PlusCount,
+                    suffix = " outfits >= 82",
                     containerColor = if (evaluated.unlocked82PlusCount > 0) {
                         semantic.scorePositiveContainer
                     } else {
@@ -544,8 +554,9 @@ private fun WishlistCandidateCard(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
-                WishlistMetricPill(
-                    text = "${evaluated.versatilityPct}% versatility",
+                WishlistRollingMetricPill(
+                    value = evaluated.versatilityPct,
+                    suffix = "% versatility",
                     containerColor = semantic.bronzeSoft,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
@@ -596,12 +607,18 @@ private fun WishlistCandidateCard(
                     AtelierPillChip(
                         label = if (isCompareA) "A (Selected)" else "Set A",
                         selected = isCompareA,
-                        onClick = onSelectCompareA,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectCompareA()
+                        },
                     )
                     AtelierPillChip(
                         label = if (isCompareB) "B (Selected)" else "Set B",
                         selected = isCompareB,
-                        onClick = onSelectCompareB,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectCompareB()
+                        },
                     )
                 }
             }
@@ -673,7 +690,10 @@ private fun WishlistCandidateCard(
                 }
 
                 Button(
-                    onClick = onBoughtThis,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onBoughtThis()
+                    },
                     enabled = !anyPromoting,
                     shape = CircleShape,
                     modifier = Modifier
@@ -705,10 +725,31 @@ private fun WishlistCandidateCard(
 }
 
 @Composable
+private fun WishlistRollingMetricPill(
+    value: Int,
+    suffix: String,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+    ) {
+        EditorialRollingCounter(
+            value = value,
+            suffix = suffix,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
 private fun WishlistMetricPill(
     text: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color,
+    containerColor: Color,
+    contentColor: Color,
 ) {
     Surface(
         shape = CircleShape,
@@ -732,6 +773,7 @@ internal fun WishlistCutoutPreview(
     wishlistDir: File,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
+    sharedKey: String? = null,
 ) {
     val safeFile = remember(wishlistDir, item.cutoutPath) {
         if (item.cutoutPath.isBlank()) {
@@ -762,5 +804,6 @@ internal fun WishlistCutoutPreview(
         slotFallback = item.slot,
         modifier = modifier,
         cornerRadius = cornerRadius,
+        sharedKey = sharedKey,
     )
 }
