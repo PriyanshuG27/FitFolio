@@ -114,6 +114,7 @@ import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.WarmthTier
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
@@ -274,9 +275,11 @@ fun Modifier.perspectiveTiltCard(
             val scope = rememberCoroutineScope()
             val latestMaxTilt by rememberUpdatedState(maxTiltDeg.coerceIn(0f, 12f))
             val latestPressedScale by rememberUpdatedState(pressedScale.coerceIn(0.85f, 1f))
+            var activeGestureJob by remember { mutableStateOf<Job?>(null) }
 
             LaunchedEffect(enabled) {
                 if (!enabled) {
+                    activeGestureJob?.cancel()
                     launch { rotX.snapTo(0f) }
                     launch { rotY.snapTo(0f) }
                     launch { scale.snapTo(1f) }
@@ -306,32 +309,39 @@ fun Modifier.perspectiveTiltCard(
                             val ny = ((pos.y - halfH) / halfH).coerceIn(-1f, 1f)
                             val targetX = -ny * latestMaxTilt
                             val targetY = nx * latestMaxTilt
-                            if (abs(targetX - rotX.targetValue) > 0.05f) {
-                                scope.launch { rotX.animateTo(targetX, FitFolioMotion.TactileSpring) }
-                            }
-                            if (abs(targetY - rotY.targetValue) > 0.05f) {
-                                scope.launch { rotY.animateTo(targetY, FitFolioMotion.TactileSpring) }
+                            activeGestureJob?.cancel()
+                            activeGestureJob = scope.launch {
+                                if (abs(targetX - rotX.targetValue) > 0.05f) {
+                                    launch { rotX.animateTo(targetX, FitFolioMotion.TactileSpring) }
+                                }
+                                if (abs(targetY - rotY.targetValue) > 0.05f) {
+                                    launch { rotY.animateTo(targetY, FitFolioMotion.TactileSpring) }
+                                }
+                                if (abs(latestPressedScale - scale.targetValue) > 0.001f) {
+                                    launch { scale.animateTo(latestPressedScale, FitFolioMotion.TactileSpring) }
+                                }
                             }
                         }
 
-                        animateTiltToward(down.position)
-                        scope.launch {
-                            scale.animateTo(latestPressedScale, FitFolioMotion.TactileSpring)
-                        }
-
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val pointer = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            if (pointer == null || !pointer.pressed) {
-                                break
+                        try {
+                            animateTiltToward(down.position)
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val pointer = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                if (pointer == null || !pointer.pressed) {
+                                    break
+                                }
+                                animateTiltToward(pointer.position)
                             }
-                            animateTiltToward(pointer.position)
+                        } finally {
+                            activeGestureJob?.cancel()
+                            activeGestureJob = scope.launch {
+                                launch { rotX.animateTo(0f, FitFolioMotion.TactileSpring) }
+                                launch { rotY.animateTo(0f, FitFolioMotion.TactileSpring) }
+                                launch { scale.animateTo(1f, FitFolioMotion.TactileSpring) }
+                            }
                         }
-
-                        scope.launch { rotX.animateTo(0f, FitFolioMotion.TactileSpring) }
-                        scope.launch { rotY.animateTo(0f, FitFolioMotion.TactileSpring) }
-                        scope.launch { scale.animateTo(1f, FitFolioMotion.TactileSpring) }
                     }
                 }
         }

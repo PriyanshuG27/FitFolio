@@ -1,20 +1,16 @@
 package com.fitfolio.core.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -306,42 +302,43 @@ fun OutfitCandidateCard(
                         }
                     }
 
-                    AnimatedContent(
+                    Crossfade(
                         targetState = displayStageMode,
-                        contentAlignment = Alignment.Center,
-                        transitionSpec = {
-                            val transform = if (prefersReducedMotion) {
-                                EnterTransition.None togetherWith ExitTransition.None
-                            } else {
-                                (fadeIn(tween(durationMillis = 240, easing = FitFolioMotion.EditorialEase)) +
-                                    scaleIn(
-                                        initialScale = 0.96f,
-                                        animationSpec = tween(
-                                            durationMillis = 240,
-                                            easing = FitFolioMotion.EditorialEase,
-                                        ),
-                                    )) togetherWith
-                                    fadeOut(tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase))
-                            }
-                            transform.using(SizeTransform(clip = false))
+                        animationSpec = if (prefersReducedMotion) {
+                            snap()
+                        } else {
+                            tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)
                         },
                         label = "stageModeSwitch",
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(
+                                animationSpec = if (prefersReducedMotion) {
+                                    snap()
+                                } else {
+                                    tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)
+                                },
+                            ),
                     ) { mode ->
-                        when (mode) {
-                            DisplayStageMode.FLAT_LAY -> EditorialFlatLayCollage(
-                                outfit = outfit,
-                                onGarmentClick = onGarmentClick,
-                                enableSharedGarments = enableSharedGarments,
-                                sharedKeyPrefix = sharedKeyPrefix,
-                            )
-                            DisplayStageMode.MANNEQUIN -> MannequinStage(
-                                outfit = outfit,
-                                onGarmentClick = onGarmentClick,
-                                enableSharedGarments = enableSharedGarments,
-                                sharedKeyPrefix = sharedKeyPrefix,
-                                modifier = Modifier.height(216.dp),
-                            )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            when (mode) {
+                                DisplayStageMode.FLAT_LAY -> EditorialFlatLayCollage(
+                                    outfit = outfit,
+                                    onGarmentClick = onGarmentClick,
+                                    enableSharedGarments = enableSharedGarments,
+                                    sharedKeyPrefix = sharedKeyPrefix,
+                                )
+                                DisplayStageMode.MANNEQUIN -> MannequinStage(
+                                    outfit = outfit,
+                                    onGarmentClick = onGarmentClick,
+                                    enableSharedGarments = enableSharedGarments,
+                                    sharedKeyPrefix = sharedKeyPrefix,
+                                    modifier = Modifier.height(216.dp),
+                                )
+                            }
                         }
                     }
 
