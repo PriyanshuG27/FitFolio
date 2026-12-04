@@ -5,6 +5,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -463,5 +465,124 @@ class StoreScannerScreenTest {
         assertNull(vm.uiState.value.errorMessage)
         assertTrue(vm.uiState.value.wishlistItems.isEmpty())
         assertFalse(File(storagePaths.wishlistDir, "wish_dress.webp").exists())
+    }
+
+    @Test
+    fun analyzingStageRendersScanVeilAndCaptionsWithoutBlockingTestClock() {
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = StoreScannerUiState(
+                        activeTab = StoreScannerTab.SCAN,
+                        stage = StoreScannerStage.ANALYZING,
+                        closetSize = 10,
+                    ),
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectLane = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateCustomSubCategory = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateFabric = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleMoreAttributes = {},
+                    onDownloadModelsOnWifi = {},
+                    onCancelDownloads = {},
+                    onResetScan = {},
+                    onOpenGarmentDetail = {},
+                    onDismissError = {},
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scanner_analyzing_scan_veil").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_analyzing_caption").assertIsDisplayed()
+        composeRule.onNodeWithText("Evaluating against your whole closet...").assertIsDisplayed()
+    }
+
+    @Test
+    fun scannerTabPillDisplaysScannerWishlistBadgeCountAndSelectionState() {
+        val wishA = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_tab_a",
+            slot = GarmentSlot.LAYER,
+            primaryColor = ColorBucket.OLIVE,
+        )
+        val wishB = StoreScannerFixtures.makeWishlistItem(
+            id = "wish_tab_b",
+            slot = GarmentSlot.TOP,
+            primaryColor = ColorBucket.WHITE,
+        )
+        val repo = FakeScannerRepository(
+            initialGarments = StoreScannerFixtures.largeClosetWithLaundry(),
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            initialWishlistItems = listOf(wishA, wishB),
+            storagePaths = storagePaths,
+        )
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = FakeStoreScannerGateway(),
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            ioDispatcher = Dispatchers.Unconfined,
+            clockMs = { 30_000L },
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = state,
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectTab = vm::selectTab,
+                    onSelectLane = vm::selectLane,
+                    onSelectPrimaryColor = vm::selectPrimaryColor,
+                    onSelectSecondaryColor = vm::selectSecondaryColor,
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectCategoryPreset = vm::selectCategoryPreset,
+                    onUpdateCustomSubCategory = vm::updateCustomSubCategory,
+                    onUpdateFit = vm::updateFit,
+                    onUpdatePattern = vm::updatePattern,
+                    onUpdateFabric = vm::updateFabric,
+                    onUpdateWarmth = vm::updateWarmth,
+                    onUpdateFormality = vm::updateFormality,
+                    onToggleOccasion = vm::toggleOccasion,
+                    onToggleMoreAttributes = vm::toggleShowMoreAttributes,
+                    onDownloadModelsOnWifi = vm::downloadModelsOnWifi,
+                    onCancelDownloads = vm::cancelModelDownloads,
+                    onResetScan = vm::resetScan,
+                    onOpenGarmentDetail = {},
+                    onDismissError = vm::dismissError,
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.wishlistItems.size == 2 &&
+                composeRule.onAllNodesWithText("2").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Scanner").assertIsDisplayed()
+        composeRule.onNodeWithText("Wishlist").assertIsDisplayed()
+        composeRule.onNodeWithText("2").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_tab_scan").assertIsSelected()
+        composeRule.onNodeWithTag("scanner_tab_wishlist").assertIsNotSelected()
+
+        composeRule.onNodeWithTag("scanner_tab_wishlist").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scanner_tab_wishlist").assertIsSelected()
+        composeRule.onNodeWithTag("scanner_tab_scan").assertIsNotSelected()
     }
 }
