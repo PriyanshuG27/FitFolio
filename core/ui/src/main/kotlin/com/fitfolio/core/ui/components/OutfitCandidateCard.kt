@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -309,7 +310,7 @@ fun OutfitCandidateCard(
                         targetState = displayStageMode,
                         contentAlignment = Alignment.Center,
                         transitionSpec = {
-                            if (prefersReducedMotion) {
+                            val transform = if (prefersReducedMotion) {
                                 EnterTransition.None togetherWith ExitTransition.None
                             } else {
                                 (fadeIn(tween(durationMillis = 240, easing = FitFolioMotion.EditorialEase)) +
@@ -322,6 +323,7 @@ fun OutfitCandidateCard(
                                     )) togetherWith
                                     fadeOut(tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase))
                             }
+                            transform.using(SizeTransform(clip = false))
                         },
                         label = "stageModeSwitch",
                         modifier = Modifier.fillMaxWidth(),
