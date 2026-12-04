@@ -1085,8 +1085,11 @@ class Wardrobe1DScreensTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Pending Review (2)").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Pending Review (2)").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("batch_scan_veil").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pending Review (2)").assertIsDisplayed()
         composeRule.onNodeWithTag("batch_scan_veil").assertIsDisplayed()
         composeRule.onNodeWithText("Draft 1 of 2").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Next draft").performClick()

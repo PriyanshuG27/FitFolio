@@ -3,11 +3,10 @@ package com.fitfolio.feature.wardrobe.grid
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -487,21 +486,10 @@ private fun PendingDraftReviewBanner(
         borderColor = bannerBorderColor,
         contentPadding = PaddingValues(14.dp),
     ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = if (prefersReducedMotion) {
-                            snap()
-                        } else {
-                            spring(
-                                dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
-                                stiffness = FitFolioMotion.WeightedSpring.stiffness,
-                            )
-                        },
-                    ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -575,12 +563,12 @@ private fun PendingDraftReviewBanner(
                         Box(modifier = Modifier.size(56.dp)) {
                             AtelierShimmerSurface(
                                 cornerRadius = 12.dp,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.size(56.dp),
                             )
                             AtelierScanVeil(
                                 cornerRadius = 12.dp,
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .size(56.dp)
                                     .testTag("batch_scan_veil"),
                             )
                         }
@@ -599,7 +587,8 @@ private fun PendingDraftReviewBanner(
                         contentKey = { it.id },
                         transitionSpec = {
                             if (prefersReducedMotion) {
-                                EnterTransition.None togetherWith ExitTransition.None
+                                (EnterTransition.None togetherWith ExitTransition.None)
+                                    .using(SizeTransform(clip = false))
                             } else {
                                 val enter = slideInHorizontally(
                                     animationSpec = tween(
@@ -623,7 +612,7 @@ private fun PendingDraftReviewBanner(
                                         easing = FitFolioMotion.EditorialEase,
                                     ),
                                 )
-                                enter togetherWith exit
+                                (enter togetherWith exit).using(SizeTransform(clip = false))
                             }
                         },
                         label = "activeDraftBannerTransition",
@@ -646,7 +635,7 @@ private fun PendingDraftReviewBanner(
                                     if (batchProgress.isActive) {
                                         AtelierShimmerSurface(
                                             cornerRadius = 12.dp,
-                                            modifier = Modifier.fillMaxSize(),
+                                            modifier = Modifier.size(56.dp),
                                         )
                                     }
                                     CutoutImage(
@@ -654,13 +643,13 @@ private fun PendingDraftReviewBanner(
                                         contentDescription = shownDraft.name,
                                         slotFallback = shownDraft.slot,
                                         cornerRadius = 12.dp,
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.size(56.dp),
                                     )
                                     if (batchProgress.isActive) {
                                         AtelierScanVeil(
                                             cornerRadius = 12.dp,
                                             modifier = Modifier
-                                                .fillMaxSize()
+                                                .size(56.dp)
                                                 .testTag("batch_scan_veil"),
                                         )
                                     }
@@ -862,7 +851,8 @@ private fun DraftReviewDeckSheet(
                 contentKey = { it.id },
                 transitionSpec = {
                     if (prefersReducedMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
+                        (EnterTransition.None togetherWith ExitTransition.None)
+                            .using(SizeTransform(clip = false))
                     } else {
                         val enter = slideInHorizontally(
                             animationSpec = tween(
@@ -886,7 +876,7 @@ private fun DraftReviewDeckSheet(
                                 easing = FitFolioMotion.EditorialEase,
                             ),
                         )
-                        enter togetherWith exit
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
                     }
                 },
                 label = "draftDeckPreviewTransition",
