@@ -747,7 +747,12 @@ internal fun WishlistCutoutPreview(
             null
         } else {
             runCatching {
-                BitmapFactory.decodeFile(safeFile.absolutePath)?.asImageBitmap()
+                val bytes = safeFile.readBytes()
+                if (bytes.isEmpty()) {
+                    null
+                } else {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }
             }.getOrNull()
         }
     }

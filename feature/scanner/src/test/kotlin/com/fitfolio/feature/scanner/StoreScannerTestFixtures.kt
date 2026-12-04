@@ -197,7 +197,10 @@ internal class FakeScannerRepository(
             }
             if (!src.renameTo(dst)) {
                 src.copyTo(dst, overwrite = true)
-                check(src.delete()) { "Failed to delete source wishlist cutout $fileName" }
+                if (!src.delete()) {
+                    dst.delete()
+                    throw IllegalStateException("Failed to delete source wishlist cutout $fileName")
+                }
             }
             fileName
         } else {
