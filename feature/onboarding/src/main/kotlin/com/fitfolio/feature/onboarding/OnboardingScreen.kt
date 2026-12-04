@@ -978,7 +978,7 @@ private fun StyleQuizStepContent(
                                         if (!prefersReducedMotion) {
                                             rotationZ = (offset / 32f).coerceIn(-9f, 9f)
                                             rotationY = ((offset / swipeThresholdPx) * 4.5f).coerceIn(-4.5f, 4.5f)
-                                            cameraDistance = 14f * density
+                                            cameraDistance = 14f * this.density
                                         }
                                     }
                                     .pointerInput(card.id, swipeThresholdPx, prefersReducedMotion) {
