@@ -307,6 +307,7 @@ fun OutfitCandidateCard(
 
                     AnimatedContent(
                         targetState = displayStageMode,
+                        contentAlignment = Alignment.Center,
                         transitionSpec = {
                             if (prefersReducedMotion) {
                                 EnterTransition.None togetherWith ExitTransition.None

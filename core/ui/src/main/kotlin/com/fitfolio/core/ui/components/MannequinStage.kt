@@ -4,9 +4,7 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
@@ -17,10 +15,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -53,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -543,8 +538,9 @@ fun MannequinStage(
     enableSharedGarments: Boolean = false,
     sharedKeyPrefix: String? = null,
 ) {
-    val prefersReducedMotion = rememberPrefersReducedMotion()
     val shouldShare = enableSharedGarments || !sharedKeyPrefix.isNullOrBlank()
+    fun sharedKeyFor(garment: Garment): String? =
+        if (shouldShare) atelierGarmentSharedKey(garment.id, sharedKeyPrefix) else null
 
     BoxWithConstraints(
         modifier = modifier
@@ -567,128 +563,97 @@ fun MannequinStage(
         )
 
         // z = 1: FOOTWEAR
-        AnimatedMannequinSlot(
+        MannequinGarmentLayer(
             garment = outfit.footwear,
-            zIndex = 1f,
             stageW = stageW,
             stageH = stageH,
             stageWPx = stageWPx,
             stageHPx = stageHPx,
             openLayerOverlay = false,
-            prefersReducedMotion = prefersReducedMotion,
-            shouldShare = shouldShare,
-            sharedKeyPrefix = sharedKeyPrefix,
-            onGarmentClick = onGarmentClick,
+            exposeContentDescription = true,
+            onClick = onGarmentClick?.let { cb -> { cb(outfit.footwear) } },
+            sharedKey = sharedKeyFor(outfit.footwear),
+            animateSlotEntrance = true,
         )
 
         val onePiece = outfit.onePiece
-        // z = 2: BOTTOM (absent when ONE_PIECE is worn)
-        AnimatedMannequinSlot(
-            garment = if (onePiece == null) outfit.bottom else null,
-            zIndex = 2f,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-            prefersReducedMotion = prefersReducedMotion,
-            shouldShare = shouldShare,
-            sharedKeyPrefix = sharedKeyPrefix,
-            onGarmentClick = onGarmentClick,
-        )
+        if (onePiece != null) {
+            // z = 3: ONE_PIECE (spans torso + legs 0.17H..0.85H)
+            MannequinGarmentLayer(
+                garment = onePiece,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+                exposeContentDescription = true,
+                onClick = onGarmentClick?.let { cb -> { cb(onePiece) } },
+                sharedKey = sharedKeyFor(onePiece),
+                animateSlotEntrance = true,
+            )
+        } else {
+            // z = 2: BOTTOM
+            outfit.bottom?.let { bottom ->
+                MannequinGarmentLayer(
+                    garment = bottom,
+                    stageW = stageW,
+                    stageH = stageH,
+                    stageWPx = stageWPx,
+                    stageHPx = stageHPx,
+                    openLayerOverlay = false,
+                    exposeContentDescription = true,
+                    onClick = onGarmentClick?.let { cb -> { cb(bottom) } },
+                    sharedKey = sharedKeyFor(bottom),
+                    animateSlotEntrance = true,
+                )
+            }
 
-        // z = 3: ONE_PIECE or TOP
-        AnimatedMannequinSlot(
-            garment = onePiece ?: outfit.top,
-            zIndex = 3f,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-            prefersReducedMotion = prefersReducedMotion,
-            shouldShare = shouldShare,
-            sharedKeyPrefix = sharedKeyPrefix,
-            onGarmentClick = onGarmentClick,
-        )
+            // z = 3: TOP
+            outfit.top?.let { top ->
+                MannequinGarmentLayer(
+                    garment = top,
+                    stageW = stageW,
+                    stageH = stageH,
+                    stageWPx = stageWPx,
+                    stageHPx = stageHPx,
+                    openLayerOverlay = false,
+                    exposeContentDescription = true,
+                    onClick = onGarmentClick?.let { cb -> { cb(top) } },
+                    sharedKey = sharedKeyFor(top),
+                    animateSlotEntrance = true,
+                )
+            }
+        }
 
         // z = 4: LAYER (optional)
-        AnimatedMannequinSlot(
-            garment = outfit.layer,
-            zIndex = 4f,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = openLayerOverlay,
-            prefersReducedMotion = prefersReducedMotion,
-            shouldShare = shouldShare,
-            sharedKeyPrefix = sharedKeyPrefix,
-            onGarmentClick = onGarmentClick,
-        )
-
-        // z = 5: ACCESSORY (optional neck/hip/wrist accent overlay)
-        AnimatedMannequinSlot(
-            garment = outfit.accessory,
-            zIndex = 5f,
-            stageW = stageW,
-            stageH = stageH,
-            stageWPx = stageWPx,
-            stageHPx = stageHPx,
-            openLayerOverlay = false,
-            prefersReducedMotion = prefersReducedMotion,
-            shouldShare = shouldShare,
-            sharedKeyPrefix = sharedKeyPrefix,
-            onGarmentClick = onGarmentClick,
-        )
-    }
-}
-
-@Composable
-private fun AnimatedMannequinSlot(
-    garment: Garment?,
-    zIndex: Float,
-    stageW: Dp,
-    stageH: Dp,
-    stageWPx: Float,
-    stageHPx: Float,
-    openLayerOverlay: Boolean,
-    prefersReducedMotion: Boolean,
-    shouldShare: Boolean,
-    sharedKeyPrefix: String?,
-    onGarmentClick: ((Garment) -> Unit)?,
-) {
-    AnimatedContent(
-        targetState = garment,
-        contentKey = { it?.id },
-        transitionSpec = {
-            if (prefersReducedMotion) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
-                (fadeIn(tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)) +
-                    scaleIn(
-                        initialScale = 0.95f,
-                        animationSpec = tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase),
-                    )) togetherWith
-                    fadeOut(tween(durationMillis = 160, easing = FitFolioMotion.EditorialEase))
-            }
-        },
-        label = "mannequinSlot_${zIndex}",
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(zIndex),
-    ) { target ->
-        if (target != null) {
+        outfit.layer?.let { layer ->
             MannequinGarmentLayer(
-                garment = target,
+                garment = layer,
                 stageW = stageW,
                 stageH = stageH,
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
                 exposeContentDescription = true,
-                sharedKey = if (shouldShare) atelierGarmentSharedKey(target.id, sharedKeyPrefix) else null,
-                onClick = onGarmentClick?.let { cb -> { cb(target) } },
+                onClick = onGarmentClick?.let { cb -> { cb(layer) } },
+                sharedKey = sharedKeyFor(layer),
+                animateSlotEntrance = true,
+            )
+        }
+
+        // z = 5: ACCESSORY (optional neck/hip/wrist accent overlay)
+        outfit.accessory?.let { accessory ->
+            MannequinGarmentLayer(
+                garment = accessory,
+                stageW = stageW,
+                stageH = stageH,
+                stageWPx = stageWPx,
+                stageHPx = stageHPx,
+                openLayerOverlay = false,
+                exposeContentDescription = true,
+                onClick = onGarmentClick?.let { cb -> { cb(accessory) } },
+                sharedKey = sharedKeyFor(accessory),
+                animateSlotEntrance = true,
             )
         }
     }
@@ -992,8 +957,23 @@ fun MannequinGarmentLayer(
     zIndexOverride: Float? = null,
     onClick: (() -> Unit)? = null,
     sharedKey: String? = null,
+    animateSlotEntrance: Boolean = false,
 ) {
     val prefersReducedMotion = rememberPrefersReducedMotion()
+    val shouldAnimateEntrance = animateSlotEntrance && !prefersReducedMotion
+    val slotEntranceScale = remember(garment.id, shouldAnimateEntrance) {
+        Animatable(if (shouldAnimateEntrance) 0.95f else 1f)
+    }
+    LaunchedEffect(garment.id, shouldAnimateEntrance) {
+        if (shouldAnimateEntrance) {
+            slotEntranceScale.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase),
+            )
+        } else {
+            slotEntranceScale.snapTo(1f)
+        }
+    }
     val anchor = mannequinSlotAnchorFor(garment.slot, garment.fit, garment.subCategory)
     val slotWidth = stageW * anchor.widthFraction
     val slotHeight = stageH * (anchor.yBottom - anchor.yTop)
@@ -1047,8 +1027,9 @@ fun MannequinGarmentLayer(
                     dragTranslationXProvider()
                 translationY = (resolved.slotOffsetY * slotHeightPx) +
                     (resolved.stageOffsetY * stageHPx)
-                scaleX = resolved.scale
-                scaleY = resolved.scale
+                val finalScale = resolved.scale * slotEntranceScale.value
+                scaleX = finalScale
+                scaleY = finalScale
                 rotationZ = resolved.rotationDegrees
                 alpha = (layerAlpha * dragAlphaProvider()).coerceIn(0f, 1f)
             }
