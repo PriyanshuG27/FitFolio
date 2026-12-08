@@ -256,7 +256,7 @@ class OnboardingStyleQuizTest {
     }
 
     @Test
-    fun welcomeScreenShowsPrivacyPledgeWifiDownloadAndSkipCompletesOnboarding() {
+    fun welcomeScreenShowsMonographSpreadWifiDownloadAndSkipCompletesOnboarding() {
         val repo = FakeStyleQuizRepository()
         val modelManager = FakeQuizModelManager()
         val vm = OnboardingViewModel(repo, FakeQuizGateway(), modelManager, onboardingPrefs)
@@ -297,12 +297,17 @@ class OnboardingStyleQuizTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Private Wardrobe AI").assertIsDisplayed()
-        composeRule.onNodeWithText("$0").assertIsDisplayed()
-        composeRule.onNodeWithText("Offline").assertIsDisplayed()
-        composeRule.onNodeWithText("Zero Uploads").assertIsDisplayed()
-        composeRule.onNodeWithText("Get Started").assertIsDisplayed()
+        composeRule.onNodeWithText("01 / 03").assertIsDisplayed()
+        composeRule.onNodeWithText("Your closet, organized.").assertIsDisplayed()
+        composeRule.onNodeWithText("Photograph garments").assertIsDisplayed()
+        composeRule.onNodeWithText("Build daily looks").assertIsDisplayed()
+        composeRule.onNodeWithText("Audit store buys").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue").assertIsDisplayed()
         composeRule.onNodeWithText("Skip").assertIsDisplayed()
+        composeRule.onNodeWithText("Private Wardrobe AI").assertDoesNotExist()
+        composeRule.onNodeWithText("OFFLINE PRIVACY PLEDGE").assertDoesNotExist()
+        composeRule.onNodeWithText("$0").assertDoesNotExist()
+        composeRule.onNodeWithText("Get Started").assertDoesNotExist()
 
         composeRule.onNodeWithText("Download Local AI on Wi-Fi").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -357,7 +362,7 @@ class OnboardingStyleQuizTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Get Started").performClick()
+        composeRule.onNodeWithText("Continue").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Card 1 of 10").fetchSemanticsNodes().isNotEmpty()
         }
