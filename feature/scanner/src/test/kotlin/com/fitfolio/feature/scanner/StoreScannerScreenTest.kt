@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -125,6 +126,7 @@ class StoreScannerScreenTest {
             }
         }
 
+        composeRule.onNodeWithText("BUY CHECK").assertIsDisplayed()
         composeRule.onNodeWithText("Should I Buy This?").assertIsDisplayed()
         composeRule.onNodeWithText("Scan a store rack item").assertIsDisplayed()
         composeRule.onNodeWithText("Download AI Models").performClick()
@@ -139,7 +141,14 @@ class StoreScannerScreenTest {
     @Test
     fun reportStageRendersHeadlineRedundancyLaneSwitchAndZeroDiskLeaks() {
         val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
-        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val closet = StoreScannerFixtures.largeClosetWithLaundry() + StoreScannerFixtures.makeGarment(
+            id = "t_oxford_f3",
+            name = "White Oxford Shirt",
+            slot = GarmentSlot.TOP,
+            subCategory = "Casual Solid Shirt",
+            primaryColor = ColorBucket.WHITE,
+            formality = 3,
+        )
         val embeddings = listOf(
             GarmentEmbedding("t_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.97f))),
             GarmentEmbedding("t_black_2", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.93f))),
@@ -233,7 +242,16 @@ class StoreScannerScreenTest {
         }
 
         val initialCount = vm.uiState.value.report!!.unlocked82PlusCount
+        val totalCleanCount = vm.uiState.value.report!!.totalCleanOutfitsCount
         assertTrue(initialCount > 15)
+        composeRule.onNodeWithTag("scanner_verdict_headline").assertTextEquals("SKIP").assertIsDisplayed()
+        composeRule.onNodeWithText("STORE PIECE").assertIsDisplayed()
+        composeRule.onNodeWithText("OWNED MATCH").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_blunt_ledger")
+            .assertTextEquals("+$totalCleanCount Clean Outfits · 97% Twin · Rain Safe")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_versatility_gauge").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_versatility_counter").assertIsDisplayed()
         composeRule.onNodeWithText("Unlocks $initialCount outfits >= 82").assertIsDisplayed()
         composeRule.onNodeWithText("Skip unless replacing").assertIsDisplayed()
         composeRule.onNodeWithText("97% match").assertIsDisplayed()
@@ -248,6 +266,7 @@ class StoreScannerScreenTest {
             composeRule.onAllNodesWithText("Unlocks 0 outfits >= 82").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Unlocks 0 outfits >= 82").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_verdict_headline").assertTextEquals("SKIP").assertIsDisplayed()
 
         // Zero files written to cutouts/
         assertTrue(storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
@@ -369,6 +388,10 @@ class StoreScannerScreenTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Save to Wishlist").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("scanner_verdict_headline").assertTextEquals("BUY").assertIsDisplayed()
+        composeRule.onNodeWithText("STORE PIECE").assertIsDisplayed()
+        composeRule.onNodeWithText("OWNED MATCH").assertIsDisplayed()
+        composeRule.onNodeWithText("Beige Linen Overshirt").assertIsDisplayed()
         composeRule.onNodeWithTag("scanner_brand_note_input")
             .performScrollTo()
             .performTextReplacement("COS")
@@ -393,7 +416,7 @@ class StoreScannerScreenTest {
                 state.errorMessage != null || (
                     state.wishlistItems.size == 2 &&
                         state.savedWishlistItemId != null &&
-                        composeRule.onAllNodesWithText("Saved • View Wishlist").fetchSemanticsNodes().isNotEmpty()
+                        composeRule.onAllNodesWithText("Saved · View Wishlist").fetchSemanticsNodes().isNotEmpty()
                     )
             }
         } catch (t: Throwable) {
@@ -415,7 +438,7 @@ class StoreScannerScreenTest {
         assertTrue("cutoutsDir must still be empty", storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
 
         // Switch to Wishlist tab and verify 2-up Side-by-Side Comparison card
-        composeRule.onNodeWithText("Wishlist").assertIsDisplayed()
+        composeRule.onNodeWithText("Wishlist (2)").assertIsDisplayed()
         composeRule.onNodeWithTag("scanner_tab_wishlist").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             vm.uiState.value.activeTab == StoreScannerTab.WISHLIST &&
@@ -572,11 +595,10 @@ class StoreScannerScreenTest {
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             vm.uiState.value.wishlistItems.size == 2 &&
-                composeRule.onAllNodesWithText("2").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Wishlist (2)").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Scanner").assertIsDisplayed()
-        composeRule.onNodeWithText("Wishlist").assertIsDisplayed()
-        composeRule.onNodeWithText("2").assertIsDisplayed()
+        composeRule.onNodeWithText("Wishlist (2)").assertIsDisplayed()
         composeRule.onNodeWithTag("scanner_tab_scan").assertIsSelected()
         composeRule.onNodeWithTag("scanner_tab_wishlist").assertIsNotSelected()
 
@@ -584,5 +606,102 @@ class StoreScannerScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scanner_tab_wishlist").assertIsSelected()
         composeRule.onNodeWithTag("scanner_tab_scan").assertIsNotSelected()
+    }
+
+    @Test
+    fun reportStageDisplaysSleepOnItVerdictAndRainRiskForSingleMatchSuedeFootwear() {
+        val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
+        val closet = StoreScannerFixtures.largeClosetWithLaundry() + StoreScannerFixtures.makeGarment(
+            id = "t_oxford_f3",
+            name = "White Oxford Shirt",
+            slot = GarmentSlot.TOP,
+            subCategory = "Casual Solid Shirt",
+            primaryColor = ColorBucket.WHITE,
+            formality = 3,
+        )
+        val embeddings = listOf(
+            GarmentEmbedding("s_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.93f))),
+        )
+        val repo = FakeScannerRepository(
+            initialGarments = closet,
+            initialEmbeddings = embeddings,
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            storagePaths = storagePaths,
+        )
+        val gateway = FakeStoreScannerGateway()
+        val uri = Uri.parse("content://picker/black_suede_boot")
+        gateway.analysisByUri[uri] = Result.success(
+            EphemeralGarmentAnalysis(
+                primaryColor = ColorBucket.BLACK,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.BLACK, ColorBucket.CHARCOAL),
+                lightnessTier = LightnessTier.DARK,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Chelsea/Leather Boots")!!,
+                embeddingFp16 = Float16Codec.encodeEmbedding(candidateVec),
+                normalizedEmbedding = candidateVec,
+                suggestedPattern = GarmentPattern.SOLID,
+                suggestedFabric = FabricClass.LEATHER_SUEDE,
+                suggestedFit = GarmentFit.REGULAR,
+                suggestedSlot = GarmentSlot.FOOTWEAR,
+                suggestedRainSensitive = true,
+                autoTagged = true,
+                previewCutoutWebpBytes = StoreScannerFixtures.inMemoryWebpBytes(),
+            ),
+        )
+
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = state,
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectLane = vm::selectLane,
+                    onSelectPrimaryColor = vm::selectPrimaryColor,
+                    onSelectSecondaryColor = vm::selectSecondaryColor,
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectCategoryPreset = vm::selectCategoryPreset,
+                    onUpdateCustomSubCategory = vm::updateCustomSubCategory,
+                    onUpdateFit = vm::updateFit,
+                    onUpdatePattern = vm::updatePattern,
+                    onUpdateFabric = vm::updateFabric,
+                    onUpdateWarmth = vm::updateWarmth,
+                    onUpdateFormality = vm::updateFormality,
+                    onToggleOccasion = vm::toggleOccasion,
+                    onToggleMoreAttributes = vm::toggleShowMoreAttributes,
+                    onDownloadModelsOnWifi = vm::downloadModelsOnWifi,
+                    onCancelDownloads = vm::cancelModelDownloads,
+                    onResetScan = vm::resetScan,
+                    onOpenGarmentDetail = {},
+                    onDismissError = vm::dismissError,
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.runOnUiThread {
+            vm.onImageSelected(uri)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("SLEEP ON IT").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val totalCleanCount = vm.uiState.value.report!!.totalCleanOutfitsCount
+        composeRule.onNodeWithTag("scanner_verdict_headline").assertTextEquals("SLEEP ON IT").assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_blunt_ledger")
+            .assertTextEquals("+$totalCleanCount Clean Outfits · 93% Twin · Rain Risk")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("1 similar item already in closet").assertIsDisplayed()
     }
 }

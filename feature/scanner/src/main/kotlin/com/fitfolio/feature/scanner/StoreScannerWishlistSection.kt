@@ -17,16 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,30 +36,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.database.storage.CutoutPathValidator
-import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.StoreWishlistItem
-import com.fitfolio.core.ui.components.AtelierPillChip
-import com.fitfolio.core.ui.components.AtelierStudioCard
+import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.ColorDot
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
-import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
 import java.io.File
 import kotlin.math.roundToInt
@@ -87,16 +79,14 @@ internal fun WishlistStage(
     val evaluated = uiState.evaluatedWishlist
 
     Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
         // 1. Live closet context & lane selector
-        AtelierStudioCard(
-            shape = RoundedCornerShape(22.dp),
+        EditorialSection(
             containerColor = semantic.studioCard,
-            contentPadding = PaddingValues(16.dp),
+            showTopDivider = false,
+            showBottomDivider = true,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -105,8 +95,8 @@ internal fun WishlistStage(
                     color = semantic.bronzeAccent,
                 )
                 Text(
-                    text = "Re-scored live against ${uiState.closetSize} confirmed closet item${if (uiState.closetSize == 1) "" else "s"} • ${uiState.weather.tempC.roundToInt()}°C",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Re-scored live against ${uiState.closetSize} confirmed closet item${if (uiState.closetSize == 1) "" else "s"} · ${uiState.weather.tempC.roundToInt()}°C",
+                    style = FitFolioEditorialText.tabularSpec,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OccasionLaneSelector(
@@ -117,30 +107,41 @@ internal fun WishlistStage(
         }
 
         if (evaluated.isEmpty()) {
-            AtelierStudioCard(
-                shape = RoundedCornerShape(24.dp),
+            EditorialSection(
                 containerColor = semantic.studioCard,
-                contentPadding = PaddingValues(24.dp),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
+                        text = "WISHLIST",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                    )
+                    Text(
                         text = "No wishlist items yet",
-                        style = MaterialTheme.typography.headlineMedium,
-                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.displaySmall,
+                        textAlign = TextAlign.Start,
                     )
                     Text(
                         text = "Scan a store item and tap \"Save to Wishlist\" to keep it isolated from your closet, compare any two picks side by side, and promote with \"Bought This\".",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                        textAlign = TextAlign.Start,
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Button(
                         onClick = onSwitchToScanner,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
@@ -151,17 +152,18 @@ internal fun WishlistStage(
                 }
             }
         } else {
-            // 2. 2-up Side-by-Side Comparison card
+            // 2. 2-up Side-by-Side Comparison Band
             if (evaluated.size >= 2 && uiState.comparison != null) {
                 WishlistComparisonCard(
                     comparison = uiState.comparison,
                     wishlistDir = wishlistDir,
                 )
             } else {
-                AtelierStudioCard(
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = semantic.studioCard,
-                    contentPadding = PaddingValues(14.dp),
+                EditorialSection(
+                    containerColor = semantic.cutoutStage,
+                    showTopDivider = false,
+                    showBottomDivider = true,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -177,11 +179,25 @@ internal fun WishlistStage(
                 }
             }
 
-            // 3. Saved Wishlist Items
-            Text(
-                text = "Saved Candidates (${evaluated.size})",
-                style = MaterialTheme.typography.headlineMedium,
-            )
+            // 3. Saved Wishlist Items Header
+            EditorialSection(
+                containerColor = semantic.cutoutStage,
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "SAVED LIST",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                    )
+                    Text(
+                        text = "Saved Candidates (${evaluated.size})",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
+            }
 
             evaluated.forEach { evalItem ->
                 WishlistCandidateCard(
@@ -216,35 +232,29 @@ private fun WishlistComparisonCard(
     val evalA = metricsA.evaluated
     val evalB = metricsB.evaluated
 
-    AtelierStudioCard(
+    EditorialSection(
         modifier = Modifier.testTag("wishlist_comparison_card"),
-        shape = RoundedCornerShape(24.dp),
         containerColor = semantic.studioCard,
-        borderColor = semantic.bronzeAccent.copy(alpha = 0.35f),
-        contentPadding = PaddingValues(16.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "SIDE-BY-SIDE COMPARISON",
-                        style = FitFolioEditorialText.eyebrow,
-                        color = semantic.bronzeAccent,
-                    )
-                    Text(
-                        text = "Compare A vs B",
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "SIDE-BY-SIDE COMPARISON",
+                    style = FitFolioEditorialText.eyebrow,
+                    color = semantic.bronzeAccent,
+                )
+                Text(
+                    text = "Compare A vs B",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ComparisonCandidateHeaderColumn(
                     badgeLabel = "Candidate A",
@@ -310,9 +320,10 @@ private fun WishlistComparisonCard(
             )
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(4.dp),
                 color = semantic.scorePositiveContainer,
-                border = BorderStroke(1.dp, semantic.scorePositiveContent.copy(alpha = 0.2f)),
+                border = BorderStroke(1.dp, semantic.scorePositiveContent.copy(alpha = 0.25f)),
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -321,10 +332,10 @@ private fun WishlistComparisonCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Star,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
                         contentDescription = null,
                         tint = semantic.scorePositiveContent,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -360,27 +371,32 @@ private fun ComparisonCandidateHeaderColumn(
     val semantic = FitFolioThemeTokens.semantic
     val item = evaluated.item
     Column(
-        modifier = modifier.perspectiveTiltCard(maxTiltDeg = 2.5f),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier,
+        horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Surface(
-            shape = CircleShape,
-            color = if (isWinner) semantic.scorePositiveContainer else MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(4.dp),
+            color = if (isWinner) semantic.scorePositiveContainer else semantic.cutoutStage,
+            border = BorderStroke(
+                1.dp,
+                if (isWinner) semantic.scorePositiveContent.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            shadowElevation = 0.dp,
         ) {
             Text(
-                text = if (isWinner) "$badgeLabel • Top Pick" else badgeLabel,
-                style = MaterialTheme.typography.labelSmall,
+                text = if (isWinner) "$badgeLabel · Top Pick" else badgeLabel,
+                style = FitFolioEditorialText.tabularSpec,
                 color = if (isWinner) semantic.scorePositiveContent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
         WishlistCutoutPreview(
             item = item,
             wishlistDir = wishlistDir,
-            cornerRadius = 14.dp,
+            cornerRadius = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(92.dp),
@@ -388,17 +404,17 @@ private fun ComparisonCandidateHeaderColumn(
         Text(
             text = evaluated.report.candidate.name,
             style = MaterialTheme.typography.titleSmall,
-            textAlign = TextAlign.Center,
+            textAlign = TextAlign.Start,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         val meta = listOfNotNull(
             item.slot.displayName(),
             item.priceNote?.takeIf { it.isNotBlank() },
-        ).joinToString(" • ")
+        ).joinToString(" · ")
         Text(
             text = meta,
-            style = MaterialTheme.typography.labelSmall,
+            style = FitFolioEditorialText.tabularSpec,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -417,8 +433,8 @@ private fun ComparisonMetricRow(
     val semantic = FitFolioThemeTokens.semantic
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = metricLabel,
-            style = MaterialTheme.typography.labelMedium,
+            text = metricLabel.uppercase(),
+            style = FitFolioEditorialText.eyebrow,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(
@@ -426,27 +442,39 @@ private fun ComparisonMetricRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (highlightA) semantic.scorePositiveContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(2.dp),
+                color = if (highlightA) semantic.scorePositiveContainer else semantic.cutoutStage,
+                border = BorderStroke(
+                    1.dp,
+                    if (highlightA) semantic.scorePositiveContent.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                shadowElevation = 0.dp,
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
                     text = valueA,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (highlightA) FontWeight.SemiBold else FontWeight.Normal,
+                    style = FitFolioEditorialText.tabularSpec.copy(
+                        fontWeight = if (highlightA) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
                     color = if (highlightA) semantic.scorePositiveContent else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (highlightB) semantic.scorePositiveContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(2.dp),
+                color = if (highlightB) semantic.scorePositiveContainer else semantic.cutoutStage,
+                border = BorderStroke(
+                    1.dp,
+                    if (highlightB) semantic.scorePositiveContent.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                shadowElevation = 0.dp,
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
                     text = valueB,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (highlightB) FontWeight.SemiBold else FontWeight.Normal,
+                    style = FitFolioEditorialText.tabularSpec.copy(
+                        fontWeight = if (highlightB) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
                     color = if (highlightB) semantic.scorePositiveContent else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
@@ -477,11 +505,11 @@ private fun WishlistCandidateCard(
     val report = evaluated.report
     var showTopCombo by remember(item.id) { mutableStateOf(false) }
 
-    AtelierStudioCard(
-        modifier = Modifier.perspectiveTiltCard(maxTiltDeg = 2.5f),
-        shape = RoundedCornerShape(22.dp),
+    EditorialSection(
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(14.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -492,7 +520,7 @@ private fun WishlistCandidateCard(
                 WishlistCutoutPreview(
                     item = item,
                     wishlistDir = wishlistDir,
-                    cornerRadius = 14.dp,
+                    cornerRadius = 2.dp,
                     sharedKey = atelierGarmentSharedKey(item.id, "garment_hero"),
                     modifier = Modifier.size(72.dp),
                 )
@@ -515,10 +543,10 @@ private fun WishlistCandidateCard(
                             item.primaryColor.displayName(),
                             item.slot.displayName(),
                             item.priceNote?.takeIf { it.isNotBlank() },
-                        ).joinToString(" • ")
+                        ).joinToString(" · ")
                         Text(
                             text = meta,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = FitFolioEditorialText.tabularSpec,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -527,7 +555,7 @@ private fun WishlistCandidateCard(
                     if (!item.brandNote.isNullOrBlank()) {
                         Text(
                             text = "Brand: ${item.brandNote}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = FitFolioEditorialText.tabularSpec,
                             color = semantic.bronzeAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -536,61 +564,77 @@ private fun WishlistCandidateCard(
                 }
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                WishlistRollingMetricPill(
-                    value = evaluated.unlocked82PlusCount,
-                    suffix = " outfits >= 82",
-                    containerColor = if (evaluated.unlocked82PlusCount > 0) {
-                        semantic.scorePositiveContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    },
-                    contentColor = if (evaluated.unlocked82PlusCount > 0) {
-                        semantic.scorePositiveContent
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                WishlistRollingMetricPill(
-                    value = evaluated.versatilityPct,
-                    suffix = "% versatility",
-                    containerColor = semantic.bronzeSoft,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                WishlistMetricPill(
-                    text = "${evaluated.supportedLaneCount}/5 lanes",
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                )
-                if (evaluated.gapFillSummary.isNotBlank()) {
-                    WishlistMetricPill(
-                        text = evaluated.gapFillSummary,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Tabular ·-separated spec ledger replacing floating pills
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    EditorialRollingCounter(
+                        value = evaluated.unlocked82PlusCount,
+                        suffix = " outfits >= 82",
+                        style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (evaluated.unlocked82PlusCount > 0) {
+                            semantic.scorePositiveContent
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Text(
+                        text = " · ",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    EditorialRollingCounter(
+                        value = evaluated.versatilityPct,
+                        suffix = "% versatility",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = " · ${evaluated.supportedLaneCount}/5 lanes",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (evaluated.report.hasCandidateEmbedding) {
-                    val redundancyText = when {
-                        evaluated.isStrongSkipWarning -> "Skip (${evaluated.redundantMatches.size} >90%)"
-                        evaluated.redundantMatches.size == 1 -> "1 similar in closet"
-                        else -> "Unique addition"
+
+                if (evaluated.gapFillSummary.isNotBlank() || evaluated.report.hasCandidateEmbedding) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (evaluated.gapFillSummary.isNotBlank()) {
+                            Text(
+                                text = evaluated.gapFillSummary,
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (evaluated.report.hasCandidateEmbedding) {
+                            if (evaluated.gapFillSummary.isNotBlank()) {
+                                Text(
+                                    text = " · ",
+                                    style = FitFolioEditorialText.tabularSpec,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            val redundancyText = when {
+                                evaluated.isStrongSkipWarning -> "Skip (${evaluated.redundantMatches.size} >90%)"
+                                evaluated.redundantMatches.size == 1 -> "1 similar in closet"
+                                else -> "Unique addition"
+                            }
+                            val redundancyColor = when {
+                                evaluated.isStrongSkipWarning -> MaterialTheme.colorScheme.error
+                                evaluated.redundantMatches.size == 1 -> semantic.laundryContent
+                                else -> semantic.scorePositiveContent
+                            }
+                            Text(
+                                text = redundancyText,
+                                style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                                color = redundancyColor,
+                            )
+                        }
                     }
-                    WishlistMetricPill(
-                        text = redundancyText,
-                        containerColor = when {
-                            evaluated.isStrongSkipWarning -> MaterialTheme.colorScheme.errorContainer
-                            evaluated.redundantMatches.size == 1 -> semantic.laundryContainer
-                            else -> semantic.scorePositiveContainer
-                        },
-                        contentColor = when {
-                            evaluated.isStrongSkipWarning -> MaterialTheme.colorScheme.onErrorContainer
-                            evaluated.redundantMatches.size == 1 -> semantic.laundryContent
-                            else -> semantic.scorePositiveContent
-                        },
-                    )
                 }
             }
 
@@ -601,10 +645,10 @@ private fun WishlistCandidateCard(
                 ) {
                     Text(
                         text = "Compare:",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    AtelierPillChip(
+                    EditorialOptionButton(
                         label = if (isCompareA) "A (Selected)" else "Set A",
                         selected = isCompareA,
                         onClick = {
@@ -612,7 +656,7 @@ private fun WishlistCandidateCard(
                             onSelectCompareA()
                         },
                     )
-                    AtelierPillChip(
+                    EditorialOptionButton(
                         label = if (isCompareB) "B (Selected)" else "Set B",
                         selected = isCompareB,
                         onClick = {
@@ -640,11 +684,13 @@ private fun WishlistCandidateCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
-                            imageVector = if (showTopCombo) {
-                                Icons.Rounded.KeyboardArrowUp
-                            } else {
-                                Icons.Rounded.KeyboardArrowDown
-                            },
+                            painter = painterResource(
+                                if (showTopCombo) {
+                                    CoreUiR.drawable.ic_fitfolio_chevron_up
+                                } else {
+                                    CoreUiR.drawable.ic_fitfolio_chevron_down
+                                },
+                            ),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -659,6 +705,7 @@ private fun WishlistCandidateCard(
                         wishlistDir = wishlistDir,
                         laundryGarmentIds = report.laundryGarmentIds,
                         onOpenGarmentDetail = onOpenGarmentDetail,
+                        inline = true,
                     )
                 }
             }
@@ -673,7 +720,7 @@ private fun WishlistCandidateCard(
                 OutlinedButton(
                     onClick = onDelete,
                     enabled = !anyPromoting,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 44.dp)
@@ -681,7 +728,7 @@ private fun WishlistCandidateCard(
                         .pressableScale(enabled = !anyPromoting),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Delete,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_delete),
                         contentDescription = "Remove from wishlist",
                         modifier = Modifier.size(16.dp),
                     )
@@ -695,7 +742,11 @@ private fun WishlistCandidateCard(
                         onBoughtThis()
                     },
                     enabled = !anyPromoting,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 44.dp)
@@ -711,7 +762,7 @@ private fun WishlistCandidateCard(
                         Spacer(modifier = Modifier.width(8.dp))
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -724,46 +775,6 @@ private fun WishlistCandidateCard(
     }
 }
 
-@Composable
-private fun WishlistRollingMetricPill(
-    value: Int,
-    suffix: String,
-    containerColor: Color,
-    contentColor: Color,
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-    ) {
-        EditorialRollingCounter(
-            value = value,
-            suffix = suffix,
-            style = MaterialTheme.typography.labelMedium,
-            color = contentColor,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-    }
-}
-
-@Composable
-private fun WishlistMetricPill(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = contentColor,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-    }
-}
-
 /**
  * Decodes a persisted wishlist cutout WebP strictly inside [wishlistDir] via [CutoutPathValidator].
  */
@@ -772,7 +783,7 @@ internal fun WishlistCutoutPreview(
     item: StoreWishlistItem,
     wishlistDir: File,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 2.dp,
     sharedKey: String? = null,
 ) {
     val safeFile = remember(wishlistDir, item.cutoutPath) {

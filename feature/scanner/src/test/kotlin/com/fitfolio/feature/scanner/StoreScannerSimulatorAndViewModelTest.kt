@@ -1084,4 +1084,79 @@ class StoreScannerSimulatorAndViewModelTest {
         assertTrue(report.topComboPreviews.isNotEmpty())
         assertEquals(88.0, report.topComboPreviews.first().neuralScore ?: -1.0, 1e-6)
     }
+
+    @Test
+    fun `simulator resolves StoreCheckVerdict and closestOwnedMatch accurately`() {
+        val simulator = StoreScannerSimulator()
+        val closet = StoreScannerFixtures.largeClosetWithLaundry()
+        val candidateVec = StoreScannerFixtures.vectorAtCosineFromBasis0(1.0f)
+        val candidate = StoreScannerFixtures.makeGarment(
+            id = CandidateScanDraft.CANDIDATE_GARMENT_ID,
+            name = "Black Solid Crewneck Tee",
+            slot = GarmentSlot.TOP,
+            primaryColor = ColorBucket.BLACK,
+            formality = 2,
+        )
+        val baseContext = ScoringContext.fromProfiles(
+            lane = OccasionLane.COLLEGE,
+            weather = WeatherContext(tempC = 21.0, precipProb = 0.0),
+            nowEpochMs = 1_000L,
+            profiles = StoreScannerFixtures.defaultColorProfiles(),
+        )
+
+        // 1. Unique addition unlocking > 15 high-score outfits -> BUY
+        val uniqueVec = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS).apply { this[7] = 1f }
+        val uniqueEmbeddings = listOf(
+            GarmentEmbedding("t_white_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.80f))),
+        )
+        val buyReport = simulator.simulate(
+            candidate = candidate.copy(primaryColor = ColorBucket.WHITE),
+            candidateNormalizedEmbedding = candidateVec,
+            closet = closet,
+            closetEmbeddings = uniqueEmbeddings,
+            scoringContext = baseContext,
+        )
+        assertEquals(StoreCheckVerdict.BUY, buyReport.verdict)
+        assertEquals("t_white_1", buyReport.closestOwnedMatch?.garment?.id)
+        assertEquals(0.80f, buyReport.closestOwnedMatch?.cosineSimilarity ?: 0f, 0.01f)
+
+        // 2. Single > 90% redundant match -> SLEEP_ON_IT
+        val singleMatchReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = candidateVec,
+            closet = closet,
+            closetEmbeddings = listOf(
+                GarmentEmbedding("t_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.94f))),
+            ),
+            scoringContext = baseContext,
+        )
+        assertEquals(StoreCheckVerdict.SLEEP_ON_IT, singleMatchReport.verdict)
+        assertEquals("t_black_1", singleMatchReport.closestOwnedMatch?.garment?.id)
+
+        // 3. Two > 90% redundant matches -> SKIP
+        val strongSkipReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = candidateVec,
+            closet = closet,
+            closetEmbeddings = listOf(
+                GarmentEmbedding("t_black_1", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.97f))),
+                GarmentEmbedding("t_black_2", Float16Codec.encodeEmbedding(StoreScannerFixtures.vectorAtCosineFromBasis0(0.92f))),
+            ),
+            scoringContext = baseContext,
+        )
+        assertEquals(StoreCheckVerdict.SKIP, strongSkipReport.verdict)
+        assertEquals("t_black_1", strongSkipReport.closestOwnedMatch?.garment?.id)
+
+        // 4. Zero clean outfits in lane -> SKIP
+        val blockedLaneReport = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = uniqueVec,
+            closet = closet,
+            closetEmbeddings = emptyList(),
+            scoringContext = baseContext.copy(lane = OccasionLane.GYM),
+        )
+        assertEquals(0, blockedLaneReport.totalCleanOutfitsCount)
+        assertEquals(StoreCheckVerdict.SKIP, blockedLaneReport.verdict)
+        assertEquals("t_black_1", blockedLaneReport.closestSameSlotGarment?.id)
+    }
 }

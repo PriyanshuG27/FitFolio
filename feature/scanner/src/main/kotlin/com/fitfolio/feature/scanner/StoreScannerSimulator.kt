@@ -20,12 +20,22 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Existing wardrobe item flagged by the > 0.90 Marqo-FashionSigLIP cosine redundancy check.
+ * Existing wardrobe item flagged by the > 0.90 Marqo-FashionSigLIP cosine redundancy check,
+ * or surfaced as the closest same-slot visual twin in the Store Check comparison.
  */
 data class RedundantClosetMatch(
     val garment: Garment,
     val cosineSimilarity: Float,
 )
+
+/**
+ * Blunt Store Check editorial purchase verdict derived deterministically from [StoreScanSimulationReport].
+ */
+enum class StoreCheckVerdict(val headline: String) {
+    BUY("BUY"),
+    SLEEP_ON_IT("SLEEP ON IT"),
+    SKIP("SKIP"),
+}
 
 /**
  * Deterministic whole-closet simulation & redundancy verdict for an ephemeral store candidate
@@ -51,12 +61,27 @@ data class StoreScanSimulationReport(
     val supportedLaneCount: Int = candidate.occasions.size,
     val gapFillSummary: String = "",
     val isGapFill: Boolean = false,
+    val closestOwnedMatch: RedundantClosetMatch? = null,
+    val closestSameSlotGarment: Garment? = null,
 ) {
     val laundryIncludedCount: Int
         get() = laundryGarmentIds.size
 
     val elapsedMs: Double
         get() = elapsedNanos / 1_000_000.0
+
+    val verdict: StoreCheckVerdict
+        get() = resolveStoreCheckVerdict(this)
+}
+
+fun resolveStoreCheckVerdict(report: StoreScanSimulationReport): StoreCheckVerdict = when {
+    report.isStrongSkipWarning -> StoreCheckVerdict.SKIP
+    report.totalCleanOutfitsCount == 0 -> StoreCheckVerdict.SKIP
+    report.redundantMatches.isNotEmpty() && report.unlocked82PlusCount == 0 -> StoreCheckVerdict.SKIP
+    report.redundantMatches.isNotEmpty() -> StoreCheckVerdict.SLEEP_ON_IT
+    report.unlocked82PlusCount == 0 -> StoreCheckVerdict.SLEEP_ON_IT
+    report.unlocked82PlusCount < 3 && !report.isGapFill && report.versatilityPct < 40 -> StoreCheckVerdict.SLEEP_ON_IT
+    else -> StoreCheckVerdict.BUY
 }
 
 /**
@@ -179,12 +204,17 @@ class StoreScannerSimulator(
             }
         }
 
-        val (hasCandidateEmbedding, redundantMatches) = findRedundantMatches(
+        val similarityAnalysis = analyzeClosetSimilarity(
             candidate = candidate,
             candidateNormalizedEmbedding = candidateNormalizedEmbedding,
             availableCloset = availableCloset,
             closetEmbeddings = closetEmbeddings,
         )
+        val hasCandidateEmbedding = similarityAnalysis.hasCandidateEmbedding
+        val redundantMatches = similarityAnalysis.redundantMatches
+        val closestOwnedMatch = redundantMatches.firstOrNull() ?: similarityAnalysis.closestSameSlotMatch
+        val closestSameSlotGarment = closestOwnedMatch?.garment
+            ?: findFallbackSameSlotGarment(candidate, availableCloset)
 
         val emptyReason = if (allOutfits.isEmpty()) {
             explainEmptySimulation(
@@ -233,6 +263,8 @@ class StoreScannerSimulator(
             supportedLaneCount = candidate.occasions.size,
             gapFillSummary = gapFillSummary,
             isGapFill = isGapFill,
+            closestOwnedMatch = closestOwnedMatch,
+            closestSameSlotGarment = closestSameSlotGarment,
         )
     }
 
@@ -394,9 +426,9 @@ class StoreScannerSimulator(
         val laneFitLabel = buildString {
             append("${eval.supportedLaneCount}/${OccasionLane.entries.size} lanes")
             if (!activeLaneFits) {
-                append(" • Blocked in ${selectedLane.displayName}")
+                append(" · Blocked in ${selectedLane.displayName}")
             } else if (activeLanesWithOutfits > 0) {
-                append(" • $activeLanesWithOutfits active")
+                append(" · $activeLanesWithOutfits active")
             }
         }
         val redundancyLabel = when {
@@ -589,30 +621,45 @@ class StoreScannerSimulator(
         return OutfitActionHelper.explainDominantVeto(vetoCounts)
     }
 
-    private fun findRedundantMatches(
+    private data class ClosetSimilarityAnalysis(
+        val hasCandidateEmbedding: Boolean,
+        val redundantMatches: List<RedundantClosetMatch>,
+        val closestSameSlotMatch: RedundantClosetMatch?,
+    )
+
+    private fun analyzeClosetSimilarity(
         candidate: Garment,
         candidateNormalizedEmbedding: FloatArray?,
         availableCloset: List<Garment>,
         closetEmbeddings: List<GarmentEmbedding>,
-    ): Pair<Boolean, List<RedundantClosetMatch>> {
+    ): ClosetSimilarityAnalysis {
         if (candidateNormalizedEmbedding == null ||
             candidateNormalizedEmbedding.size != Float16Codec.EMBEDDING_DIMENSIONS ||
             candidateNormalizedEmbedding.any { !it.isFinite() }
         ) {
-            return false to emptyList()
+            return ClosetSimilarityAnalysis(
+                hasCandidateEmbedding = false,
+                redundantMatches = emptyList(),
+                closestSameSlotMatch = null,
+            )
         }
 
         val candidateUnit = Float16Codec.l2Normalize(candidateNormalizedEmbedding)
         if (candidateUnit.all { it == 0f }) {
-            return false to emptyList()
+            return ClosetSimilarityAnalysis(
+                hasCandidateEmbedding = false,
+                redundantMatches = emptyList(),
+                closestSameSlotMatch = null,
+            )
         }
 
         val closetById = availableCloset.associateBy { it.id }
         val matches = ArrayList<RedundantClosetMatch>()
+        var bestSameSlotMatch: RedundantClosetMatch? = null
 
         for (entry in closetEmbeddings) {
             val garment = closetById[entry.garmentId] ?: continue
-            if (garment.slot != candidate.slot || garment.primaryColor != candidate.primaryColor) {
+            if (garment.slot != candidate.slot) {
                 continue
             }
             if (entry.vectorFp16.size != Float16Codec.EMBEDDING_BYTE_SIZE) {
@@ -625,13 +672,17 @@ class StoreScannerSimulator(
             }
             val normalized = Float16Codec.l2Normalize(decoded)
             val similarity = Float16Codec.cosineSimilarity(candidateUnit, normalized)
-            if (similarity > REDUNDANCY_COSINE_THRESHOLD) {
-                matches.add(
-                    RedundantClosetMatch(
-                        garment = garment,
-                        cosineSimilarity = similarity,
-                    ),
-                )
+
+            val candidateMatch = RedundantClosetMatch(
+                garment = garment,
+                cosineSimilarity = similarity,
+            )
+            if (bestSameSlotMatch == null || isBetterMatch(candidateMatch, bestSameSlotMatch, candidate.primaryColor)) {
+                bestSameSlotMatch = candidateMatch
+            }
+
+            if (garment.primaryColor == candidate.primaryColor && similarity > REDUNDANCY_COSINE_THRESHOLD) {
+                matches.add(candidateMatch)
             }
         }
 
@@ -640,8 +691,42 @@ class StoreScannerSimulator(
                 .thenBy { it.garment.name }
                 .thenBy { it.garment.id },
         )
-        return true to matches
+        return ClosetSimilarityAnalysis(
+            hasCandidateEmbedding = true,
+            redundantMatches = matches,
+            closestSameSlotMatch = bestSameSlotMatch,
+        )
     }
+
+    private fun isBetterMatch(
+        candidateMatch: RedundantClosetMatch,
+        currentBest: RedundantClosetMatch,
+        candidateColor: ColorBucket,
+    ): Boolean {
+        val simDiff = candidateMatch.cosineSimilarity - currentBest.cosineSimilarity
+        if (simDiff > 1e-5f) return true
+        if (simDiff < -1e-5f) return false
+        val candSameColor = candidateMatch.garment.primaryColor == candidateColor
+        val bestSameColor = currentBest.garment.primaryColor == candidateColor
+        if (candSameColor != bestSameColor) return candSameColor
+        val nameCmp = candidateMatch.garment.name.compareTo(currentBest.garment.name)
+        if (nameCmp != 0) return nameCmp < 0
+        return candidateMatch.garment.id < currentBest.garment.id
+    }
+
+    private fun findFallbackSameSlotGarment(
+        candidate: Garment,
+        availableCloset: List<Garment>,
+    ): Garment? = availableCloset
+        .filter { it.slot == candidate.slot }
+        .minWithOrNull(
+            compareByDescending<Garment> { it.primaryColor == candidate.primaryColor }
+                .thenByDescending { it.subCategory.equals(candidate.subCategory, ignoreCase = true) }
+                .thenByDescending { it.lightnessTier == candidate.lightnessTier }
+                .thenByDescending { it.totalWears }
+                .thenBy { it.name }
+                .thenBy { it.id },
+        )
 
     private fun buildEffectiveScoringContext(
         candidate: Garment,
