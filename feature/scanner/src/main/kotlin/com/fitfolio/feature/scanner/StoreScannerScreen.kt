@@ -54,19 +54,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -89,8 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -105,6 +95,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -135,12 +126,12 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierCameraPreview
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierPillChip
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialLedgerRow
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.Top3ColorOverrideBar
@@ -149,14 +140,13 @@ import com.fitfolio.core.ui.components.openAppSettings
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierScanVeil
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
-import com.fitfolio.core.ui.theme.AtelierSlidingSegmentedPill
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
+import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.atelierSharedGarment
-import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import java.io.File
@@ -362,15 +352,15 @@ fun StoreScannerScreen(
         topBar = {
             val subtitle = when (uiState.activeTab) {
                 StoreScannerTab.WISHLIST ->
-                    "${uiState.wishlistItems.size} saved • Live ${uiState.closetSize}-item closet check"
+                    "${uiState.wishlistItems.size} saved · Live ${uiState.closetSize}-item closet check"
                 StoreScannerTab.SCAN -> when (uiState.stage) {
-                    StoreScannerStage.CAPTURE -> "${uiState.closetSize} closet items • Zero saved cutouts"
-                    StoreScannerStage.ANALYZING -> "Running ephemeral scan..."
-                    StoreScannerStage.REPORT -> "${uiState.selectedLane.displayName} • Whole closet simulation"
+                    StoreScannerStage.CAPTURE -> "${uiState.closetSize} closet items · Zero saved cutouts"
+                    StoreScannerStage.ANALYZING -> "Evaluating garment..."
+                    StoreScannerStage.REPORT -> "${uiState.selectedLane.displayName} · Whole closet check"
                 }
             }
             AtelierTopHeader(
-                eyebrow = "PURCHASE SIMULATOR",
+                eyebrow = "BUY CHECK",
                 title = "Should I Buy This?",
                 subtitle = subtitle,
                 actions = {
@@ -378,9 +368,10 @@ fun StoreScannerScreen(
                         StoreScannerTab.WISHLIST -> {
                             Surface(
                                 onClick = { onSelectTab(StoreScannerTab.SCAN) },
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
                                 color = semantic.studioCard,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 38.dp)
                                     .pressableScale(pressedScale = 0.95f),
@@ -405,9 +396,10 @@ fun StoreScannerScreen(
                             StoreScannerStage.CAPTURE -> {
                                 Surface(
                                     onClick = onPickFromGallery,
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(4.dp),
                                     color = semantic.studioCard,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 0.dp,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 38.dp)
                                         .pressableScale(pressedScale = 0.95f),
@@ -431,9 +423,10 @@ fun StoreScannerScreen(
                             StoreScannerStage.REPORT -> {
                                 Surface(
                                     onClick = onResetScan,
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(4.dp),
                                     color = semantic.bronzeSoft,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 0.dp,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 38.dp)
                                         .pressableScale(pressedScale = 0.95f),
@@ -444,7 +437,7 @@ fun StoreScannerScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Refresh,
+                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_refresh),
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                             modifier = Modifier.size(16.dp),
@@ -595,61 +588,26 @@ private fun ScannerTabBar(
     wishlistEnabled: Boolean,
     onSelectTab: (StoreScannerTab) -> Unit,
 ) {
-    val semantic = FitFolioThemeTokens.semantic
     val selectedIndex = if (activeTab == StoreScannerTab.SCAN) 0 else 1
-    Box(
+    val wishlistLabel = if (wishlistCount > 0) "Wishlist ($wishlistCount)" else "Wishlist"
+    EditorialUnderlinedTabs(
+        options = listOf("Scanner", wishlistLabel),
+        selectedIndex = selectedIndex,
+        onSelectIndex = { index ->
+            when (index) {
+                0 -> onSelectTab(StoreScannerTab.SCAN)
+                1 -> if (wishlistEnabled) onSelectTab(StoreScannerTab.WISHLIST)
+            }
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        AtelierSlidingSegmentedPill(
-            options = listOf("Scanner", "Wishlist"),
-            selectedIndex = selectedIndex,
-            onSelectIndex = { index ->
-                when (index) {
-                    0 -> onSelectTab(StoreScannerTab.SCAN)
-                    1 -> if (wishlistEnabled) onSelectTab(StoreScannerTab.WISHLIST)
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("scanner_tab_bar"),
-            optionTestTag = { index ->
-                if (index == 1) "scanner_tab_wishlist" else "scanner_tab_scan"
-            },
-            darkPill = true,
-        )
-
-        if (wishlistCount > 0) {
-            val wishlistSelected = activeTab == StoreScannerTab.WISHLIST
-            Surface(
-                shape = CircleShape,
-                color = if (wishlistSelected) semantic.bronzeAccent else semantic.bronzeSoft,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (wishlistSelected) {
-                        semantic.onBronzeAccent.copy(alpha = 0.25f)
-                    } else {
-                        semantic.bronzeAccent.copy(alpha = 0.35f)
-                    },
-                ),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp),
-            ) {
-                EditorialRollingCounter(
-                    value = wishlistCount,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (wishlistSelected) {
-                        semantic.onBronzeAccent
-                    } else {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    },
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                )
-            }
-        }
-    }
+            .padding(horizontal = 20.dp)
+            .testTag("scanner_tab_bar"),
+        optionTestTag = { index ->
+            if (index == 1) "scanner_tab_wishlist" else "scanner_tab_scan"
+        },
+        scrollable = false,
+    )
 }
 
 @Composable
@@ -667,13 +625,10 @@ private fun CaptureRackStage(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxSize(),
     ) {
         if (!modelsStatus.visionReady) {
-            VisionModelDownloadCard(
+            VisionModelDownloadSection(
                 modelsStatus = modelsStatus,
                 onDownloadModelsOnWifi = onDownloadModelsOnWifi,
                 onCancelDownloads = onCancelDownloads,
@@ -691,7 +646,9 @@ private fun CaptureRackStage(
                         isCapturingPhoto = isCapturingPhoto,
                         onCapturePhoto = onCapturePhoto,
                         onPickFromGallery = onPickFromGallery,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                     )
                 }
 
@@ -712,45 +669,58 @@ private fun CaptureRackStage(
                 }
 
                 ScannerCameraPermissionState.NOT_REQUESTED -> {
-                    AtelierStudioCard(
+                    EditorialSection(
                         modifier = Modifier.align(Alignment.Center),
-                        shape = RoundedCornerShape(28.dp),
                         containerColor = semantic.studioCard,
-                        contentPadding = PaddingValues(24.dp),
+                        showTopDivider = true,
+                        showBottomDivider = true,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
                     ) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.Start,
                         ) {
                             Surface(
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
                                 color = semantic.cutoutStage,
                                 border = BorderStroke(1.dp, semantic.cutoutBorder),
-                                modifier = Modifier.size(64.dp),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.size(52.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         painter = painterResource(CoreUiR.drawable.ic_fitfolio_garment),
                                         contentDescription = null,
                                         tint = semantic.bronzeAccent,
-                                        modifier = Modifier.size(30.dp),
+                                        modifier = Modifier.size(24.dp),
                                     )
                                 }
                             }
                             Text(
+                                text = "STORE RACK CHECK",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.bronzeAccent,
+                            )
+                            Text(
                                 text = "Scan a store rack item",
-                                style = MaterialTheme.typography.headlineMedium,
-                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.displaySmall,
+                                textAlign = TextAlign.Start,
                             )
                             Text(
                                 text = "See how many outfits >= 82 this piece unlocks across your whole closet (including laundry) and check for > 0.90 duplicates before buying.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                                textAlign = TextAlign.Start,
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
                             Button(
                                 onClick = onPickFromGallery,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
@@ -766,7 +736,7 @@ private fun CaptureRackStage(
                             }
                             OutlinedButton(
                                 onClick = onRequestCameraPermission,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -790,15 +760,17 @@ private fun CaptureRackStage(
 }
 
 @Composable
-private fun VisionModelDownloadCard(
+private fun VisionModelDownloadSection(
     modelsStatus: MlModelsStatus,
     onDownloadModelsOnWifi: () -> Unit,
     onCancelDownloads: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    AtelierStudioCard(
-        containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(14.dp),
+    EditorialSection(
+        containerColor = semantic.cutoutStage,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -806,7 +778,7 @@ private fun VisionModelDownloadCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Info,
+                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_info),
                     contentDescription = null,
                     tint = semantic.bronzeAccent,
                     modifier = Modifier.size(18.dp),
@@ -842,7 +814,7 @@ private fun VisionModelDownloadCard(
                 else -> {
                     FilledTonalButton(
                         onClick = onDownloadModelsOnWifi,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Download AI Models")
@@ -872,9 +844,9 @@ private fun LiveRackCameraView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .background(semantic.cutoutStage)
-                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(28.dp)),
+                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(4.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (!cameraBindFailed) {
@@ -889,22 +861,24 @@ private fun LiveRackCameraView(
                         .fillMaxSize()
                         .padding(24.dp)
                         .border(
-                            width = 1.5.dp,
-                            color = semantic.studioCard.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(20.dp),
+                            width = 1.dp,
+                            color = semantic.studioCard.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(2.dp),
                         ),
                 )
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 14.dp),
-                    shape = CircleShape,
-                    color = semantic.studioCard.copy(alpha = 0.9f),
+                    shape = RoundedCornerShape(4.dp),
+                    color = semantic.studioCard.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
                 ) {
                     Text(
                         text = "Frame rack garment clearly",
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             } else {
@@ -918,7 +892,14 @@ private fun LiveRackCameraView(
                         style = MaterialTheme.typography.titleMedium,
                         textAlign = TextAlign.Center,
                     )
-                    Button(onClick = onPickFromGallery, shape = CircleShape) {
+                    Button(
+                        onClick = onPickFromGallery,
+                        shape = RoundedCornerShape(4.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                        ),
+                    ) {
                         Text("Import via Photo Picker")
                     }
                 }
@@ -934,7 +915,7 @@ private fun LiveRackCameraView(
         ) {
             FilledTonalButton(
                 onClick = onPickFromGallery,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.pressableScale(),
             ) {
                 Icon(
@@ -947,14 +928,14 @@ private fun LiveRackCameraView(
             }
 
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 color = semantic.bronzeAccent,
-                border = BorderStroke(4.dp, semantic.bronzeSoft),
-                shadowElevation = 6.dp,
+                border = BorderStroke(2.dp, semantic.bronzeSoft),
+                shadowElevation = 0.dp,
                 modifier = Modifier
-                    .size(74.dp)
-                    .clip(CircleShape)
-                    .pressableScale(enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed, pressedScale = 0.9f)
+                    .size(width = 88.dp, height = 52.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .pressableScale(enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed, pressedScale = 0.92f)
                     .clickable(
                         enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed,
                     ) {
@@ -964,8 +945,8 @@ private fun LiveRackCameraView(
                 Box(contentAlignment = Alignment.Center) {
                     if (isCapturingPhoto) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
                             color = semantic.onBronzeAccent,
                         )
                     } else {
@@ -973,7 +954,7 @@ private fun LiveRackCameraView(
                             painter = painterResource(CoreUiR.drawable.ic_fitfolio_camera),
                             contentDescription = "Scan garment photo",
                             tint = semantic.onBronzeAccent,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
@@ -1012,7 +993,6 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
 
     val silhouetteContour = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
     val silhouetteFill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
-    val bronzeSeam = semantic.bronzeAccent.copy(alpha = 0.42f)
 
     Column(
         modifier = modifier.padding(28.dp),
@@ -1026,7 +1006,7 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
         ) {
             AtelierShimmerSurface(
                 modifier = Modifier.fillMaxSize(),
-                cornerRadius = 24.dp,
+                cornerRadius = 4.dp,
                 baseColor = semantic.cutoutStage,
                 highlightColor = semantic.studioCard,
                 borderColor = semantic.cutoutBorder,
@@ -1068,22 +1048,13 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
                         join = StrokeJoin.Round,
                     ),
                 )
-
-                // Subtle studio vertical alignment seam
-                drawLine(
-                    color = bronzeSeam,
-                    start = Offset(w * 0.50f, h * 0.24f),
-                    end = Offset(w * 0.50f, h * 0.86f),
-                    strokeWidth = 1.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
             }
 
             AtelierScanVeil(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("scanner_analyzing_scan_veil"),
-                cornerRadius = 24.dp,
+                cornerRadius = 4.dp,
             )
 
             AtelierPulseIndicator(
@@ -1097,9 +1068,10 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(18.dp))
 
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(4.dp),
             color = semantic.bronzeSoft,
             border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.28f)),
+            shadowElevation = 0.dp,
             modifier = Modifier.testTag("scanner_analyzing_caption"),
         ) {
             AnimatedContent(
@@ -1121,7 +1093,7 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
             ) { caption ->
                 Text(
                     text = caption,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = FitFolioEditorialText.tabularSpec,
                     color = semantic.bronzeAccent,
                     maxLines = 1,
                 )
@@ -1198,135 +1170,277 @@ private fun ScannerReportStage(
         }
     }
 
+    val versatilityTarget = (report.versatilityPct / 100f).coerceIn(0f, 1f)
+    val animatedVersatility by animateFloatAsState(
+        targetValue = versatilityTarget,
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 480, easing = FitFolioMotion.EditorialEase)
+        },
+        label = "scannerVersatilityGauge",
+    )
+    val verdict = report.verdict
+    val verdictColor = when (verdict) {
+        StoreCheckVerdict.BUY -> semantic.scorePositiveContent
+        StoreCheckVerdict.SLEEP_ON_IT -> semantic.bronzeAccent
+        StoreCheckVerdict.SKIP -> MaterialTheme.colorScheme.error
+    }
+    val latencyText = String.format(Locale.US, "%.1f ms", report.elapsedMs)
+    val confPct = (draft.subcategoryConfidence * 100f).toInt().coerceIn(0, 99)
+    val twinStat = when {
+        report.closestOwnedMatch != null ->
+            "${(report.closestOwnedMatch.cosineSimilarity.coerceIn(0f, 1f) * 100f).roundToInt()}% Twin"
+        report.hasCandidateEmbedding -> "0% Twin"
+        else -> "Twin Offline"
+    }
+    val rainStat = if (report.candidate.rainSensitive) "Rain Risk" else "Rain Safe"
+    val bluntStatsLine = "+${report.totalCleanOutfitsCount} Clean Outfits · $twinStat · $rainStat"
+    val weatherText = buildString {
+        append("${uiState.weather.tempC.roundToInt()}°C · ")
+        if (uiState.weather.precipProb > 50.0) {
+            append("Rain ${uiState.weather.precipProb.roundToInt()}%")
+        } else {
+            append("Dry")
+        }
+    }
+
     Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
-        // 1. Ephemeral studio preview card
-        AtelierStudioCard(
-            shape = RoundedCornerShape(24.dp),
+        // 1. Editorial Verdict + Asymmetric Store Piece vs Owned Match Comparison
+        EditorialSection(
             containerColor = semantic.studioCard,
-            contentPadding = PaddingValues(14.dp),
-            modifier = Modifier.perspectiveTiltCard(maxTiltDeg = 2.5f),
+            showTopDivider = false,
+            showBottomDivider = true,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                InMemoryCutoutPreview(
-                    webpBytes = draft.previewCutoutWebpBytes,
-                    contentDescription = report.candidate.name,
-                    slotFallback = draft.selectedSlot,
-                    cornerRadius = 18.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(198.dp),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = report.candidate.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "STORE CHECK VERDICT",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
                     )
-                    val confPct = (draft.subcategoryConfidence * 100f).toInt().coerceIn(0, 99)
+                    Text(
+                        text = "${uiState.selectedLane.displayName} · $latencyText",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = verdict.headline,
+                        style = MaterialTheme.typography.displayMedium,
+                        color = verdictColor,
+                        modifier = Modifier.testTag("scanner_verdict_headline"),
+                    )
+                    EditorialRollingCounter(
+                        value = report.unlocked82PlusCount,
+                        prefix = "Unlocks ",
+                        suffix = " outfits >= 82",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("scanner_unlocked_counter"),
+                    )
                     Text(
                         text = when {
                             draft.autoTagged && draft.subcategoryConfidence > 0f ->
-                                "Auto-tagged via FashionSigLIP ($confPct%) • Ephemeral (not saved)"
+                                "Auto-tagged via FashionSigLIP ($confPct%) · In-memory only"
                             draft.autoTagged ->
-                                "Auto-tagged via FashionSigLIP • Ephemeral (not saved)"
+                                "Auto-tagged via FashionSigLIP · In-memory only"
                             else ->
-                                "Ephemeral preview • Not saved to closet"
+                                "Ephemeral preview · Not saved to closet"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        }
 
-        // 2. Editorial Verdict Hero Card
-        val versatilityTarget = (report.versatilityPct / 100f).coerceIn(0f, 1f)
-        val animatedVersatility by animateFloatAsState(
-            targetValue = versatilityTarget,
-            animationSpec = if (prefersReducedMotion) {
-                snap()
-            } else {
-                tween(durationMillis = 480, easing = FitFolioMotion.EditorialEase)
-            },
-            label = "scannerVersatilityGauge",
-        )
-        AtelierStudioCard(
-            shape = RoundedCornerShape(24.dp),
-            containerColor = semantic.studioCard,
-            contentPadding = PaddingValues(18.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "WARDROBE IMPACT VERDICT",
-                    style = FitFolioEditorialText.eyebrow,
-                    color = semantic.bronzeAccent,
-                )
-                EditorialRollingCounter(
-                    value = report.unlocked82PlusCount,
-                    prefix = "Unlocks ",
-                    suffix = " outfits >= 82",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag("scanner_unlocked_counter"),
-                )
-                val latencyText = String.format(Locale.US, "%.1f ms", report.elapsedMs)
-                Text(
-                    text = "${report.totalCleanOutfitsCount} total clean outfits across your whole closet ($latencyText)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                // Asymmetric Side-by-Side Comparison: Store Piece vs Closest Owned Match
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = semantic.bronzeSoft,
+                    Column(
+                        modifier = Modifier.weight(1.35f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        EditorialRollingCounter(
-                            value = report.versatilityPct,
-                            suffix = "% versatility",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        Text(
+                            text = "STORE PIECE",
+                            style = FitFolioEditorialText.eyebrow,
+                            color = semantic.bronzeAccent,
+                        )
+                        InMemoryCutoutPreview(
+                            webpBytes = draft.previewCutoutWebpBytes,
+                            contentDescription = report.candidate.name,
+                            slotFallback = draft.selectedSlot,
+                            cornerRadius = 2.dp,
                             modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                .testTag("scanner_versatility_counter"),
+                                .fillMaxWidth()
+                                .height(188.dp),
+                        )
+                        Text(
+                            text = report.candidate.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${draft.selectedSlot.displayName()} · ${draft.selectedWarmth.displayName()} · F${draft.selectedFormality}",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (report.gapFillSummary.isNotBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (report.isGapFill) {
-                                semantic.scorePositiveContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                        ) {
-                            Text(
-                                text = report.gapFillSummary,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (report.isGapFill) {
-                                    semantic.scorePositiveContent
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
+
+                    Column(
+                        modifier = Modifier.weight(0.85f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "OWNED MATCH",
+                            style = FitFolioEditorialText.eyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val closestEmbeddingMatch = report.closestOwnedMatch
+                        val fallbackOwned = report.closestSameSlotGarment
+                        when {
+                            closestEmbeddingMatch != null -> {
+                                val twinPct = (closestEmbeddingMatch.cosineSimilarity.coerceIn(0f, 1f) * 100f).roundToInt()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenGarmentDetail(closestEmbeddingMatch.garment.id) },
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    CutoutImage(
+                                        imageCutoutPath = closestEmbeddingMatch.garment.imageCutoutPath,
+                                        contentDescription = closestEmbeddingMatch.garment.name,
+                                        slotFallback = closestEmbeddingMatch.garment.slot,
+                                        cornerRadius = 2.dp,
+                                        sharedKey = atelierGarmentSharedKey(closestEmbeddingMatch.garment.id, "garment_hero"),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(136.dp),
+                                    )
+                                    Text(
+                                        text = closestEmbeddingMatch.garment.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "$twinPct% Twin · ${closestEmbeddingMatch.garment.totalWears} wears",
+                                        style = FitFolioEditorialText.tabularSpec,
+                                        color = if (twinPct > 90) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            fallbackOwned != null -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenGarmentDetail(fallbackOwned.id) },
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    CutoutImage(
+                                        imageCutoutPath = fallbackOwned.imageCutoutPath,
+                                        contentDescription = fallbackOwned.name,
+                                        slotFallback = fallbackOwned.slot,
+                                        cornerRadius = 2.dp,
+                                        sharedKey = atelierGarmentSharedKey(fallbackOwned.id, "garment_hero"),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(136.dp),
+                                    )
+                                    Text(
+                                        text = fallbackOwned.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (report.hasCandidateEmbedding) {
+                                            "0% Twin · Same slot"
+                                        } else {
+                                            "Same slot · Twin off"
+                                        },
+                                        style = FitFolioEditorialText.tabularSpec,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                val slotLabel = draft.selectedSlot.displayName().lowercase()
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(136.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(semantic.cutoutStage)
+                                        .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(2.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_garment),
+                                        contentDescription = null,
+                                        tint = semantic.bronzeAccent.copy(alpha = 0.55f),
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "No owned $slotLabel",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "0% Twin · First in slot",
+                                    style = FitFolioEditorialText.tabularSpec,
+                                    color = semantic.scorePositiveContent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
 
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+
+                // Blunt tabular ledger summary
+                Text(
+                    text = bluntStatsLine,
+                    style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("scanner_blunt_ledger"),
+                )
+
+                // Flat solid 2.dp versatility bar
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1334,22 +1448,23 @@ private fun ScannerReportStage(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "VERSATILITY GAUGE",
+                            text = "VERSATILITY",
                             style = FitFolioEditorialText.eyebrow,
                             color = semantic.bronzeAccent,
                         )
-                        Text(
-                            text = "${report.unlocked82PlusCount} of ${report.totalCleanOutfitsCount} combos >= 82",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        EditorialRollingCounter(
+                            value = report.versatilityPct,
+                            suffix = "% versatility",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("scanner_versatility_counter"),
                         )
                     }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .height(2.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
                             .testTag("scanner_versatility_gauge")
                             .semantics {
                                 progressBarRangeInfo = ProgressBarRangeInfo(animatedVersatility, 0f..1f)
@@ -1359,47 +1474,48 @@ private fun ScannerReportStage(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(animatedVersatility)
-                                .clip(CircleShape)
                                 .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            semantic.bronzeAccent,
-                                            semantic.scorePositiveContent,
-                                        ),
-                                    ),
+                                    if (report.versatilityPct >= 60) {
+                                        semantic.scorePositiveContent
+                                    } else {
+                                        semantic.bronzeAccent
+                                    },
                                 ),
                         )
                     }
                 }
 
-                if (report.laundryIncludedCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = semantic.laundryContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Includes ${report.laundryIncludedOutfitsCount} combos using ${report.laundryIncludedCount} owned item${if (report.laundryIncludedCount == 1) "" else "s"} currently in laundry",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantic.laundryContent,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (report.gapFillSummary.isNotBlank()) {
+                        EditorialLedgerRow(
+                            label = "Wardrobe Gap",
+                            value = report.gapFillSummary,
+                            valueColor = if (report.isGapFill) {
+                                semantic.scorePositiveContent
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                    EditorialLedgerRow(
+                        label = "Combos >= 82",
+                        value = "${report.unlocked82PlusCount} of ${report.totalCleanOutfitsCount}",
+                    )
+                    EditorialLedgerRow(
+                        label = "Weather",
+                        value = weatherText,
+                        showBottomDivider = report.laundryIncludedCount > 0,
+                    )
+                    if (report.laundryIncludedCount > 0) {
+                        val itemWord = if (report.laundryIncludedCount == 1) "item" else "items"
+                        EditorialLedgerRow(
+                            label = "Laundry",
+                            value = "${report.laundryIncludedOutfitsCount} combos use ${report.laundryIncludedCount} $itemWord in laundry",
+                            valueColor = semantic.laundryContent,
+                            showBottomDivider = false,
                         )
                     }
                 }
-
-                val weatherText = buildString {
-                    append("Weather context: ${uiState.weather.tempC.roundToInt()}°C • ")
-                    if (uiState.weather.precipProb > 50.0) {
-                        append("Rain ${uiState.weather.precipProb.roundToInt()}%")
-                    } else {
-                        append("Dry")
-                    }
-                }
-                Text(
-                    text = weatherText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 OccasionLaneSelector(
                     selectedLane = uiState.selectedLane,
@@ -1408,8 +1524,8 @@ private fun ScannerReportStage(
             }
         }
 
-        // 3. Redundancy Check Card
-        RedundancyCheckCard(
+        // 2. Redundancy Check Band
+        RedundancyCheckSection(
             draft = draft,
             report = report,
             modelsStatus = uiState.modelsStatus,
@@ -1418,8 +1534,8 @@ private fun ScannerReportStage(
             onOpenGarmentDetail = onOpenGarmentDetail,
         )
 
-        // 4. Save to Wishlist Card
-        SaveToWishlistCard(
+        // 3. Save to Wishlist Band
+        SaveToWishlistSection(
             brandNoteInput = uiState.brandNoteInput,
             priceNoteInput = uiState.priceNoteInput,
             isSaving = uiState.isSavingToWishlist,
@@ -1430,12 +1546,19 @@ private fun ScannerReportStage(
             onOpenWishlist = onOpenWishlist,
         )
 
-        // 5. Quick Tag Overrides
-        AtelierStudioCard(
-            shape = RoundedCornerShape(22.dp),
-            containerColor = semantic.studioCard,
+        // 4. Quick Tag Overrides Band
+        EditorialSection(
+            containerColor = semantic.cutoutStage,
+            showTopDivider = false,
+            showBottomDivider = true,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "TAG OVERRIDES",
+                    style = FitFolioEditorialText.eyebrow,
+                    color = semantic.bronzeAccent,
+                )
                 Text(
                     text = "Quick Tag Overrides",
                     style = MaterialTheme.typography.titleMedium,
@@ -1457,11 +1580,11 @@ private fun ScannerReportStage(
                         text = "Secondary Color",
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    AtelierPillChip(
+                    EditorialOptionButton(
                         label = draft.selectedSecondaryColor?.displayName() ?: "None",
                         selected = draft.selectedSecondaryColor != null,
                         onClick = onOpenSecondaryPalette,
-                        leadingIcon = draft.selectedSecondaryColor?.let { color ->
+                        leadingContent = draft.selectedSecondaryColor?.let { color ->
                             { ColorDot(colorBucket = color, size = 14.dp) }
                         },
                     )
@@ -1473,7 +1596,7 @@ private fun ScannerReportStage(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     GarmentSlot.entries.forEach { slot ->
-                        AtelierPillChip(
+                        EditorialOptionButton(
                             label = slot.displayName(),
                             selected = draft.selectedSlot == slot,
                             onClick = { onSelectSlotFilter(slot) },
@@ -1489,7 +1612,7 @@ private fun ScannerReportStage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     slotPresets.forEach { preset ->
-                        AtelierPillChip(
+                        EditorialOptionButton(
                             label = preset.subCategory,
                             selected = preset.subCategory == draft.selectedPreset.subCategory,
                             onClick = { onSelectCategoryPreset(preset) },
@@ -1502,7 +1625,7 @@ private fun ScannerReportStage(
                     onValueChange = onUpdateCustomSubCategory,
                     label = { Text("Custom Subcategory") },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -1512,7 +1635,7 @@ private fun ScannerReportStage(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     GarmentFit.entries.forEach { fit ->
-                        AtelierPillChip(
+                        EditorialOptionButton(
                             label = fit.displayName(),
                             selected = draft.selectedFit == fit,
                             onClick = { onUpdateFit(fit) },
@@ -1526,7 +1649,7 @@ private fun ScannerReportStage(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     GarmentPattern.entries.forEach { pattern ->
-                        AtelierPillChip(
+                        EditorialOptionButton(
                             label = pattern.displayName(),
                             selected = draft.selectedPattern == pattern,
                             onClick = { onUpdatePattern(pattern) },
@@ -1549,18 +1672,21 @@ private fun ScannerReportStage(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(
-                            text = "${draft.selectedFabric.displayName()} • ${draft.selectedWarmth.displayName()} • F${draft.selectedFormality}",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${draft.selectedFabric.displayName()} · ${draft.selectedWarmth.displayName()} · F${draft.selectedFormality}",
+                            style = FitFolioEditorialText.tabularSpec,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Icon(
-                        imageVector = if (uiState.showMoreAttributes) {
-                            Icons.Rounded.KeyboardArrowUp
-                        } else {
-                            Icons.Rounded.KeyboardArrowDown
-                        },
+                        painter = painterResource(
+                            if (uiState.showMoreAttributes) {
+                                CoreUiR.drawable.ic_fitfolio_chevron_up
+                            } else {
+                                CoreUiR.drawable.ic_fitfolio_chevron_down
+                            },
+                        ),
                         contentDescription = if (uiState.showMoreAttributes) "Collapse attributes" else "Expand attributes",
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 
@@ -1577,7 +1703,7 @@ private fun ScannerReportStage(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FabricClass.entries.forEach { fabric ->
-                                AtelierPillChip(
+                                EditorialOptionButton(
                                     label = fabric.displayName(),
                                     selected = draft.selectedFabric == fabric,
                                     onClick = { onUpdateFabric(fabric) },
@@ -1591,7 +1717,7 @@ private fun ScannerReportStage(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             WarmthTier.entries.forEach { warmth ->
-                                AtelierPillChip(
+                                EditorialOptionButton(
                                     label = warmth.displayName(),
                                     selected = draft.selectedWarmth == warmth,
                                     onClick = { onUpdateWarmth(warmth) },
@@ -1602,7 +1728,7 @@ private fun ScannerReportStage(
                         Text("Formality (1–5)", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             (1..5).forEach { level ->
-                                AtelierPillChip(
+                                EditorialOptionButton(
                                     label = "$level",
                                     selected = draft.selectedFormality == level,
                                     onClick = { onUpdateFormality(level) },
@@ -1616,7 +1742,7 @@ private fun ScannerReportStage(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             OccasionLane.entries.forEach { lane ->
-                                AtelierPillChip(
+                                EditorialOptionButton(
                                     label = lane.displayName,
                                     selected = lane in draft.selectedOccasions,
                                     onClick = { onToggleOccasion(lane) },
@@ -1628,14 +1754,44 @@ private fun ScannerReportStage(
             }
         }
 
-        // 6. Top Combo Previews
-        Text(
-            text = "Top Combo Previews",
-            style = MaterialTheme.typography.headlineMedium,
-        )
+        // 5. Top Combo Previews
+        EditorialSection(
+            containerColor = semantic.studioCard,
+            showTopDivider = false,
+            showBottomDivider = true,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "OUTFIT PROOFS",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                    )
+                    Text(
+                        text = "Top Combo Previews",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
+                Text(
+                    text = "${report.topComboPreviews.size} shown",
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         if (report.topComboPreviews.isEmpty()) {
-            AtelierStudioCard(containerColor = semantic.studioCard) {
+            EditorialSection(
+                containerColor = semantic.studioCard,
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            ) {
                 Text(
                     text = report.emptyReason ?: "No clean outfit combinations matched this lane and weather.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1675,7 +1831,49 @@ private fun ScannerReportStage(
 }
 
 @Composable
-private fun SaveToWishlistCard(
+internal fun EditorialOptionButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingContent: (@Composable () -> Unit)? = null,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(4.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else semantic.studioCard,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .semantics { this.selected = selected }
+            .pressableScale(pressedScale = 0.96f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingContent != null) {
+                leadingContent()
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SaveToWishlistSection(
     brandNoteInput: String,
     priceNoteInput: String,
     isSaving: Boolean,
@@ -1687,10 +1885,11 @@ private fun SaveToWishlistCard(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val focusManager = LocalFocusManager.current
-    AtelierStudioCard(
-        shape = RoundedCornerShape(22.dp),
+    EditorialSection(
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(16.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -1712,7 +1911,7 @@ private fun SaveToWishlistCard(
                     onValueChange = onUpdateBrandNote,
                     label = { Text("Brand (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("scanner_brand_note_input"),
@@ -1722,7 +1921,7 @@ private fun SaveToWishlistCard(
                     onValueChange = onUpdatePriceNote,
                     label = { Text("Price (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .weight(0.75f)
                         .testTag("scanner_price_note_input"),
@@ -1735,19 +1934,19 @@ private fun SaveToWishlistCard(
                 ) {
                     FilledTonalButton(
                         onClick = onOpenWishlist,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 46.dp)
                             .testTag("scanner_saved_view_wishlist_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Saved • View Wishlist")
+                        Text("Saved · View Wishlist")
                     }
                 }
             } else {
@@ -1757,7 +1956,11 @@ private fun SaveToWishlistCard(
                         onSaveToWishlist()
                     },
                     enabled = !isSaving,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 46.dp)
@@ -1773,9 +1976,9 @@ private fun SaveToWishlistCard(
                         Spacer(modifier = Modifier.width(8.dp))
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_plus),
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
@@ -1787,7 +1990,7 @@ private fun SaveToWishlistCard(
 }
 
 @Composable
-private fun RedundancyCheckCard(
+private fun RedundancyCheckSection(
     draft: CandidateScanDraft,
     report: StoreScanSimulationReport,
     modelsStatus: MlModelsStatus,
@@ -1802,16 +2005,22 @@ private fun RedundancyCheckCard(
 
     when {
         !report.hasCandidateEmbedding -> {
-            AtelierStudioCard(containerColor = semantic.studioCard) {
+            EditorialSection(
+                containerColor = semantic.cutoutStage,
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Info,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_info),
                             contentDescription = null,
                             tint = semantic.bronzeAccent,
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = "Redundancy Check Offline",
@@ -1839,7 +2048,7 @@ private fun RedundancyCheckCard(
                             else -> {
                                 FilledTonalButton(
                                     onClick = onDownloadModelsOnWifi,
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(4.dp),
                                 ) {
                                     Text("Download AI Models")
                                 }
@@ -1851,9 +2060,11 @@ private fun RedundancyCheckCard(
         }
 
         report.isStrongSkipWarning -> {
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
-                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.25f),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1861,9 +2072,10 @@ private fun RedundancyCheckCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Warning,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_warning),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = "Skip unless replacing",
@@ -1889,9 +2101,11 @@ private fun RedundancyCheckCard(
 
         report.redundantMatches.size == 1 -> {
             val match = report.redundantMatches.single()
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = semantic.laundryContainer,
-                borderColor = semantic.laundryContent.copy(alpha = 0.2f),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1899,9 +2113,10 @@ private fun RedundancyCheckCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Warning,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_warning),
                             contentDescription = null,
                             tint = semantic.laundryContent,
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = "1 similar item already in closet",
@@ -1924,18 +2139,21 @@ private fun RedundancyCheckCard(
         }
 
         else -> {
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = semantic.scorePositiveContainer,
-                borderColor = semantic.scorePositiveContent.copy(alpha = 0.2f),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
                         contentDescription = null,
                         tint = semantic.scorePositiveContent,
+                        modifier = Modifier.size(18.dp),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -1963,12 +2181,13 @@ private fun RedundantMatchRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = FitFolioThemeTokens.semantic.studioCard.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(4.dp),
+        color = FitFolioThemeTokens.semantic.studioCard,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .perspectiveTiltCard(maxTiltDeg = 2.5f),
+            .pressableScale(pressedScale = 0.98f),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -1979,7 +2198,7 @@ private fun RedundantMatchRow(
                 imageCutoutPath = match.garment.imageCutoutPath,
                 contentDescription = match.garment.name,
                 slotFallback = match.garment.slot,
-                cornerRadius = 10.dp,
+                cornerRadius = 2.dp,
                 sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
                 modifier = Modifier.size(44.dp),
             )
@@ -1998,16 +2217,11 @@ private fun RedundantMatchRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Text(
-                    text = "${(match.cosineSimilarity * 100f).roundToInt()}% match",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
+            Text(
+                text = "${(match.cosineSimilarity * 100f).roundToInt()}% match",
+                style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }
@@ -2022,6 +2236,7 @@ internal fun ScannerComboPreviewCard(
     laundryGarmentIds: Set<String>,
     onOpenGarmentDetail: (String) -> Unit,
     sharedGarmentIds: Set<String>? = null,
+    inline: Boolean = false,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val pieces = remember(outfit) {
@@ -2039,11 +2254,7 @@ internal fun ScannerComboPreviewCard(
     }
     val isHighScore = outfit.score >= StoreScannerSimulator.HIGH_SCORE_THRESHOLD
 
-    AtelierStudioCard(
-        shape = RoundedCornerShape(20.dp),
-        containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(14.dp),
-    ) {
+    val comboBody: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2051,46 +2262,36 @@ internal fun ScannerComboPreviewCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Surface(
-                        shape = CircleShape,
+                    EditorialRollingCounter(
+                        value = outfit.score.roundToInt(),
+                        suffix = " Match",
+                        style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
                         color = if (isHighScore) {
-                            semantic.scorePositiveContainer
+                            semantic.scorePositiveContent
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainer
+                            MaterialTheme.colorScheme.onSurface
                         },
-                    ) {
-                        EditorialRollingCounter(
-                            value = outfit.score.roundToInt(),
-                            suffix = " Match",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isHighScore) {
-                                semantic.scorePositiveContent
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    }
+                    )
                     if (usesLaundry) {
-                        Surface(
-                            shape = CircleShape,
-                            color = semantic.laundryContainer,
-                        ) {
-                            Text(
-                                text = "Includes Laundry",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.laundryContent,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
+                        Text(
+                            text = " · ",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Includes Laundry",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = semantic.laundryContent,
+                            maxLines = 1,
+                        )
                     }
                 }
                 Text(
                     text = "${pieces.size} pieces",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = FitFolioEditorialText.tabularSpec,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -2122,6 +2323,29 @@ internal fun ScannerComboPreviewCard(
             }
         }
     }
+
+    if (inline) {
+        Surface(
+            shape = RoundedCornerShape(2.dp),
+            color = semantic.cutoutStage,
+            border = BorderStroke(1.dp, semantic.cutoutBorder),
+            shadowElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(12.dp)) {
+                comboBody()
+            }
+        }
+    } else {
+        EditorialSection(
+            containerColor = semantic.studioCard,
+            showTopDivider = false,
+            showBottomDivider = true,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        ) {
+            comboBody()
+        }
+    }
 }
 
 @Composable
@@ -2139,15 +2363,15 @@ private fun ScannerPieceTile(
     val content: @Composable () -> Unit = {
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(4.dp),
+            horizontalAlignment = Alignment.Start,
+            modifier = Modifier.padding(2.dp),
         ) {
             when {
                 isCandidate && candidateWishlistItem != null && wishlistDir != null -> {
                     WishlistCutoutPreview(
                         item = candidateWishlistItem,
                         wishlistDir = wishlistDir,
-                        cornerRadius = 12.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp),
@@ -2158,7 +2382,7 @@ private fun ScannerPieceTile(
                         webpBytes = candidatePreviewBytes,
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
-                        cornerRadius = 12.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp),
@@ -2169,7 +2393,7 @@ private fun ScannerPieceTile(
                         imageCutoutPath = garment.imageCutoutPath,
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
-                        cornerRadius = 12.dp,
+                        cornerRadius = 2.dp,
                         sharedKey = sharedKey,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2179,11 +2403,11 @@ private fun ScannerPieceTile(
             }
             Text(
                 text = when {
-                    isCandidate -> "New • ${garment.slot.displayName()}"
+                    isCandidate -> "New · ${garment.slot.displayName()}"
                     isLaundry -> "Laundry"
                     else -> garment.slot.displayName()
                 },
-                style = MaterialTheme.typography.labelSmall,
+                style = FitFolioEditorialText.tabularSpec,
                 color = if (isCandidate) {
                     FitFolioThemeTokens.semantic.bronzeAccent
                 } else if (isLaundry) {
@@ -2206,9 +2430,10 @@ private fun ScannerPieceTile(
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            modifier = modifier.perspectiveTiltCard(maxTiltDeg = 2.5f, pressedScale = 0.97f),
-            color = FitFolioThemeTokens.semantic.studioCard,
-            shape = RoundedCornerShape(14.dp),
+            modifier = modifier.pressableScale(pressedScale = 0.97f),
+            color = Color.Transparent,
+            shape = RoundedCornerShape(2.dp),
+            shadowElevation = 0.dp,
         ) {
             content()
         }
@@ -2229,7 +2454,7 @@ private fun InMemoryCutoutPreview(
     contentDescription: String?,
     slotFallback: GarmentSlot,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 2.dp,
 ) {
     val imageBitmap = remember(webpBytes) {
         if (webpBytes == null || webpBytes.isEmpty()) {
@@ -2255,19 +2480,11 @@ internal fun CutoutPreviewFrame(
     contentDescription: String?,
     slotFallback: GarmentSlot,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 2.dp,
     sharedKey: String? = null,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val semantic = FitFolioThemeTokens.semantic
-    val studioGradient = remember(semantic.studioCard, semantic.cutoutStage) {
-        Brush.verticalGradient(
-            colors = listOf(
-                semantic.studioCard.copy(alpha = 0.72f),
-                semantic.cutoutStage,
-            ),
-        )
-    }
 
     val sharedModifier = if (!sharedKey.isNullOrBlank()) {
         modifier.atelierSharedGarment(sharedKey = sharedKey)
@@ -2278,7 +2495,7 @@ internal fun CutoutPreviewFrame(
     Box(
         modifier = sharedModifier
             .clip(shape)
-            .background(studioGradient)
+            .background(semantic.cutoutStage)
             .border(1.dp, semantic.cutoutBorder, shape),
         contentAlignment = Alignment.Center,
     ) {
