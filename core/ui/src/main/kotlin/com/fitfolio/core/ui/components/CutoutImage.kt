@@ -19,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,7 +64,7 @@ fun CutoutImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     slotFallback: GarmentSlot = GarmentSlot.TOP,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 2.dp,
     contentScale: ContentScale = ContentScale.Fit,
     showFrame: Boolean = true,
     alignment: Alignment = Alignment.Center,
@@ -80,14 +79,6 @@ fun CutoutImage(
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val shape = RoundedCornerShape(cornerRadius)
     val semantic = FitFolioThemeTokens.semantic
-    val studioGradient = remember(semantic.studioCard, semantic.cutoutStage) {
-        Brush.verticalGradient(
-            colors = listOf(
-                semantic.studioCard.copy(alpha = 0.72f),
-                semantic.cutoutStage,
-            ),
-        )
-    }
 
     val sharedModifier = if (!sharedKey.isNullOrBlank()) {
         modifier.atelierSharedGarment(sharedKey = sharedKey)
@@ -98,7 +89,7 @@ fun CutoutImage(
     val containerModifier = if (showFrame) {
         sharedModifier
             .clip(shape)
-            .background(studioGradient)
+            .background(semantic.cutoutStage)
             .border(1.dp, semantic.cutoutBorder, shape)
     } else {
         sharedModifier.clip(shape)

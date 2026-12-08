@@ -27,6 +27,7 @@ import com.fitfolio.core.model.WeakestPieceDiagnosis
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.OutfitCandidateCard
+import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.SwapPreference
 import com.fitfolio.core.ui.components.SwappedLookPin
 import com.fitfolio.core.ui.theme.DisplayStageMode
@@ -93,8 +94,35 @@ class OutfitCandidateCardTest {
         assertEquals("s_wht", swappedId)
 
         composeRule.onNodeWithText("Swap: Black Derby").assertIsDisplayed()
-        composeRule.onNodeWithText("Edge-AI Styling Tip").performClick()
+        composeRule.onNodeWithText("Untried Match").assertIsDisplayed()
+        composeRule.onNodeWithText("3 pieces").assertIsDisplayed()
+        composeRule.onNodeWithText("Styling Note").performClick()
         assertTrue(tipRequested)
+    }
+
+    @Test
+    fun swapOnePieceBottomSheetDisplaysSwapOptionsHeadingAndCandidates() {
+        val original = sampleOutfit(neuralScore = null, diagnosis = null)
+        val swappedShoe = original.footwear.copy(id = "f2", name = "Brown Leather Loafer")
+        val altCandidate = original.copy(footwear = swappedShoe, score = 88.0)
+        var pickedCandidate: OutfitCandidate? = null
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                SwapOnePieceBottomSheet(
+                    slot = GarmentSlot.FOOTWEAR,
+                    candidates = listOf(altCandidate),
+                    onSelectCandidate = { pickedCandidate = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("SWAP OPTIONS").assertIsDisplayed()
+        composeRule.onNodeWithText("Swap Footwear").assertIsDisplayed()
+        composeRule.onNodeWithText("88 Match").assertIsDisplayed()
+        composeRule.onNodeWithText("Brown Leather Loafer").assertIsDisplayed().performClick()
+        assertEquals(altCandidate, pickedCandidate)
     }
 
     @Test

@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,11 +45,12 @@ fun CameraPermissionDeniedCard(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    AtelierStudioCard(
+    EditorialSection(
         modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(22.dp),
+        showTopDivider = true,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(20.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -61,9 +60,10 @@ fun CameraPermissionDeniedCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     color = semantic.cutoutStage,
                     border = BorderStroke(1.dp, semantic.cutoutBorder),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -97,7 +97,11 @@ fun CameraPermissionDeniedCard(
 
             Button(
                 onClick = onPickFromGallery,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 0.dp,
+                    pressedElevation = 0.dp,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
@@ -114,7 +118,7 @@ fun CameraPermissionDeniedCard(
 
             OutlinedButton(
                 onClick = if (isPermanentlyDenied) onOpenAppSettings else onRequestPermissionAgain,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,7 +127,7 @@ fun CameraPermissionDeniedCard(
             ) {
                 if (isPermanentlyDenied) {
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
+                        painter = painterResource(R.drawable.ic_fitfolio_settings),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )

@@ -17,11 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -47,8 +46,8 @@ import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 
 /**
- * Crisp perceptual swatch dot with hairline stone border so white/cream/black remain distinct
- * against warm alabaster and espresso surfaces.
+ * Crisp perceptual ink swatch sample (`4.dp` radius) with hairline border so white/cream/black
+ * remain distinct against warm alabaster and obsidian surfaces.
  */
 @Composable
 fun ColorDot(
@@ -56,17 +55,18 @@ fun ColorDot(
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
 ) {
+    val swatchShape = RoundedCornerShape(4.dp)
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(swatchShape)
             .background(Color(colorBucket.argbHex))
-            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            .border(1.dp, MaterialTheme.colorScheme.outline, swatchShape),
     )
 }
 
 /**
- * 1-tap swatch capsule representing one bucket in the 20-Color Fashion Vocabulary.
+ * 1-tap `4.dp` architectural swatch selector representing one bucket in the 20-Color Fashion Vocabulary.
  */
 @Composable
 fun ColorSwatchChip(
@@ -77,7 +77,7 @@ fun ColorSwatchChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = CircleShape,
+        shape = RoundedCornerShape(4.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
@@ -87,12 +87,13 @@ fun ColorSwatchChip(
             1.dp,
             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
         ),
+        shadowElevation = 0.dp,
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .pressableScale(pressedScale = 0.95f),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -109,7 +110,7 @@ fun ColorSwatchChip(
             )
             if (selected) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    painter = painterResource(R.drawable.ic_fitfolio_check),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(14.dp),
@@ -198,6 +199,7 @@ fun FullColorPaletteBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
@@ -230,12 +232,14 @@ fun FullColorPaletteBottomSheet(
                             onSelectColor(null)
                             onDismiss()
                         },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                     ) {
                         Text("Clear")
                     }
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             ColorGroup.entries.forEach { group ->
                 val buckets = remember(group) {

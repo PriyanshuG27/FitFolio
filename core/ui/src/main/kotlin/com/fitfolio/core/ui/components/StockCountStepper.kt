@@ -3,15 +3,12 @@ package com.fitfolio.core.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -19,8 +16,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 
@@ -39,9 +39,12 @@ fun StockCountStepper(
 ) {
     val clamped = stockCount.coerceIn(min, max)
     val semantic = FitFolioThemeTokens.semantic
-    AtelierStudioCard(
+    EditorialSection(
         modifier = modifier,
         containerColor = semantic.studioCard,
+        showTopDivider = true,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 14.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -58,8 +61,8 @@ fun StockCountStepper(
                 )
                 val rotationText = when {
                     wearLimit <= 0 -> "Unlimited clean wears"
-                    clamped == 1 -> "1 item • $wearLimit clean wear${if (wearLimit == 1) "" else "s"} before wash"
-                    else -> "${clamped}x duplicates • ${clamped * wearLimit} clean wears before laundry"
+                    clamped == 1 -> "1 item · $wearLimit clean wear${if (wearLimit == 1) "" else "s"} before wash"
+                    else -> "${clamped}x duplicates · ${clamped * wearLimit} clean wears before laundry"
                 }
                 Text(
                     text = rotationText,
@@ -75,9 +78,10 @@ fun StockCountStepper(
                 Surface(
                     onClick = { onStockCountChange((clamped - 1).coerceIn(min, max)) },
                     enabled = clamped > min,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     color = semantic.cutoutStage,
                     border = BorderStroke(1.dp, semantic.cutoutBorder),
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .size(38.dp)
                         .pressableScale(enabled = clamped > min, pressedScale = 0.9f),
@@ -89,21 +93,26 @@ fun StockCountStepper(
                         Text(
                             text = "-",
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (clamped > min) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            color = if (clamped > min) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
                         )
                     }
                 }
                 Text(
                     text = "${clamped}x",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = FitFolioEditorialText.tabularSpec,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(min = 36.dp),
                 )
                 Surface(
                     onClick = { onStockCountChange((clamped + 1).coerceIn(min, max)) },
                     enabled = clamped < max,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .size(38.dp)
                         .pressableScale(enabled = clamped < max, pressedScale = 0.9f),
@@ -113,7 +122,7 @@ fun StockCountStepper(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            painter = painterResource(R.drawable.ic_fitfolio_plus),
                             contentDescription = "Increase stock count",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp),

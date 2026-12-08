@@ -44,22 +44,34 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.WarmthTier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierTopHeader
+import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
+import com.fitfolio.core.ui.components.ColorSwatchChip
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialLedgerRow
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.MannequinStage
+import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.OutfitCandidateCard
-import com.fitfolio.core.ui.theme.AtelierElasticPagerIndicator
+import com.fitfolio.core.ui.components.StockCountStepper
+import com.fitfolio.core.ui.components.WeatherPill
 import com.fitfolio.core.ui.theme.AtelierHeartBurstButton
 import com.fitfolio.core.ui.theme.AtelierScanVeil
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
-import com.fitfolio.core.ui.theme.AtelierSlidingSegmentedPill
+import com.fitfolio.core.ui.theme.EditorialPageCounter
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
+import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
+import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioShapes
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.core.ui.theme.FitFolioTypography
 import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
 import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
+import com.fitfolio.core.ui.theme.LookArchetypeNamer
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
-import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -125,7 +137,7 @@ class AtelierMotionComponentsTest {
     }
 
     @Test
-    fun atelierSlidingSegmentedPillUpdatesSelectionAndSupportsLightAndDarkPills() {
+    fun editorialUnderlinedTabsUpdateSelectionAcrossFixedAndScrollableModes() {
         var stageIndex by mutableIntStateOf(0)
         var periodIndex by mutableIntStateOf(1)
         val stageSelections = mutableListOf<Int>()
@@ -134,7 +146,7 @@ class AtelierMotionComponentsTest {
         composeRule.setContent {
             FitFolioTheme(darkTheme = false) {
                 Column {
-                    AtelierSlidingSegmentedPill(
+                    EditorialUnderlinedTabs(
                         options = listOf("Flat-Lay", "Mannequin"),
                         selectedIndex = stageIndex,
                         onSelectIndex = { idx ->
@@ -142,9 +154,8 @@ class AtelierMotionComponentsTest {
                             stageSelections.add(idx)
                         },
                         optionTestTag = { "stage_tab_$it" },
-                        darkPill = true,
                     )
-                    AtelierSlidingSegmentedPill(
+                    EditorialUnderlinedTabs(
                         options = listOf("Week", "Month", "Quarter"),
                         selectedIndex = periodIndex,
                         onSelectIndex = { idx ->
@@ -153,7 +164,7 @@ class AtelierMotionComponentsTest {
                         },
                         modifier = Modifier.fillMaxWidth(),
                         optionTestTag = { "period_tab_$it" },
-                        darkPill = false,
+                        scrollable = true,
                     )
                 }
             }
@@ -210,35 +221,36 @@ class AtelierMotionComponentsTest {
     }
 
     @Test
-    fun atelierElasticPagerIndicatorTracksPageAndDragOffsetCleanly() {
+    fun editorialPageCounterTracksPageAndHidesWhenSinglePage() {
         var page by mutableIntStateOf(0)
         var offsetFraction by mutableStateOf(0f)
         var pageCount by mutableIntStateOf(5)
 
         composeRule.setContent {
             FitFolioTheme(darkTheme = true) {
-                AtelierElasticPagerIndicator(
+                EditorialPageCounter(
                     pageCount = pageCount,
                     currentPage = page,
                     currentPageOffsetFraction = offsetFraction,
-                    maxDots = 8,
-                    modifier = Modifier.testTag("elastic_pager"),
+                    modifier = Modifier.testTag("editorial_page_counter"),
                 )
             }
         }
 
-        composeRule.onNodeWithTag("elastic_pager").assertIsDisplayed()
+        composeRule.onNodeWithTag("editorial_page_counter").assertIsDisplayed()
+        composeRule.onNodeWithText("01 / 05").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Page 1 of 5").assertIsDisplayed()
 
         composeRule.runOnIdle { offsetFraction = 0.45f }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("elastic_pager").assertIsDisplayed()
+        composeRule.onNodeWithTag("editorial_page_counter").assertIsDisplayed()
 
         composeRule.runOnIdle {
             page = 2
             offsetFraction = -0.35f
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("03 / 05").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Page 3 of 5").assertIsDisplayed()
 
         composeRule.runOnIdle {
@@ -247,11 +259,12 @@ class AtelierMotionComponentsTest {
             offsetFraction = 0.25f
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("11 / 12").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Page 11 of 12").assertIsDisplayed()
 
         composeRule.runOnIdle { pageCount = 1 }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("elastic_pager").assertDoesNotExist()
+        composeRule.onNodeWithTag("editorial_page_counter").assertDoesNotExist()
     }
 
     @Test
@@ -327,11 +340,14 @@ class AtelierMotionComponentsTest {
 
     @OptIn(ExperimentalSharedTransitionApi::class)
     @Test
-    fun sharedGarmentModifierAndPerspectiveTiltCardPreserveClicksAndRenderInSharedScope() {
+    fun sharedGarmentModifierAndEditorialSectionRenderCleanlyInSharedScope() {
         var childClicks = 0
         var swappedLayer by mutableStateOf(false)
         val outfitA = sampleOutfit(withLayer = false)
         val outfitB = sampleOutfit(withLayer = true)
+        val archetypeA = LookArchetypeNamer.describe(outfitA, OccasionLane.REGULAR)
+        assertFalse(archetypeA.title.contains("Luxury", ignoreCase = true))
+        assertFalse(archetypeA.subtitle.contains("refined drape", ignoreCase = true))
 
         composeRule.setContent {
             FitFolioTheme(darkTheme = false) {
@@ -344,11 +360,8 @@ class AtelierMotionComponentsTest {
                             Column(
                                 modifier = Modifier.verticalScroll(rememberScrollState()),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 240.dp, height = 80.dp)
-                                        .perspectiveTiltCard(maxTiltDeg = 2.5f),
-                                ) {
+                                EditorialSection {
+                                    EditorialLedgerRow(label = "Material", value = "100% Cotton")
                                     Button(onClick = { childClicks++ }) {
                                         Text("Inspect Piece")
                                     }
@@ -379,6 +392,8 @@ class AtelierMotionComponentsTest {
             }
         }
 
+        composeRule.onNodeWithText("MATERIAL").assertIsDisplayed()
+        composeRule.onNodeWithText("100% Cotton").assertIsDisplayed()
         composeRule.onNodeWithText("Inspect Piece").assertIsDisplayed().performClick()
         assertEquals(1, childClicks)
 
@@ -389,6 +404,69 @@ class AtelierMotionComponentsTest {
         composeRule.runOnIdle { swappedLayer = true }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("86 Match").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun editorialTokensAndComponentPrimitivesRenderAndRespondToInteractions() {
+        assertEquals(RoundedCornerShape(2.dp), FitFolioShapes.extraSmall)
+        assertEquals(RoundedCornerShape(4.dp), FitFolioShapes.small)
+        assertEquals(RoundedCornerShape(4.dp), FitFolioShapes.medium)
+        assertEquals(RoundedCornerShape(6.dp), FitFolioShapes.large)
+        assertEquals(RoundedCornerShape(0.dp), FitFolioShapes.extraLarge)
+        assertEquals("tnum", FitFolioEditorialText.tabularSpec.fontFeatureSettings)
+        assertEquals("tnum", FitFolioTypography.labelLarge.fontFeatureSettings)
+        assertEquals(23, FitFolioTypography.bodyLarge.lineHeight.value.toInt())
+
+        var selectedLane by mutableStateOf(OccasionLane.COLLEGE)
+        var stockCount by mutableIntStateOf(2)
+        var selectedColor by mutableStateOf(ColorBucket.NAVY)
+        var weatherClicks = 0
+        var pickerClicks = 0
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    WeatherPill(
+                        weather = WeatherContext(tempC = 21.0, apparentTempC = 21.0, precipProb = 10.0),
+                        onClick = { weatherClicks++ },
+                    )
+                    OccasionLaneSelector(
+                        selectedLane = selectedLane,
+                        onSelectLane = { selectedLane = it },
+                    )
+                    ColorSwatchChip(
+                        colorBucket = ColorBucket.OLIVE,
+                        selected = selectedColor == ColorBucket.OLIVE,
+                        onClick = { selectedColor = ColorBucket.OLIVE },
+                    )
+                    StockCountStepper(
+                        stockCount = stockCount,
+                        onStockCountChange = { stockCount = it },
+                    )
+                    CameraPermissionDeniedCard(
+                        isPermanentlyDenied = true,
+                        onRequestPermissionAgain = {},
+                        onPickFromGallery = { pickerClicks++ },
+                        onOpenAppSettings = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("21°C · Dry").assertIsDisplayed().performClick()
+        assertEquals(1, weatherClicks)
+
+        composeRule.onNodeWithText(OccasionLane.DATE.displayName).performClick()
+        assertEquals(OccasionLane.DATE, selectedLane)
+
+        composeRule.onNodeWithText("Olive").performClick()
+        assertEquals(ColorBucket.OLIVE, selectedColor)
+
+        composeRule.onNodeWithContentDescription("Increase stock count").performClick()
+        assertEquals(3, stockCount)
+
+        composeRule.onNodeWithText("Import via Photo Picker").performScrollTo().performClick()
+        assertEquals(1, pickerClicks)
     }
 
     private fun sampleOutfit(withLayer: Boolean): OutfitCandidate {

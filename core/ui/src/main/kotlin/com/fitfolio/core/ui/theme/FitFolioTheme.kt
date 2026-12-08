@@ -139,16 +139,16 @@ private val FitFolioDarkColors = darkColorScheme(
     onTertiary = Color(0xFF281C12),
     tertiaryContainer = Color(0xFF3E3024),
     onTertiaryContainer = Color(0xFFF2E3D3),
-    background = Color(0xFF191613),
+    background = Color(0xFF171412),
     onBackground = Color(0xFFF3ECE2),
-    surface = Color(0xFF191613),
+    surface = Color(0xFF171412),
     onSurface = Color(0xFFF3ECE2),
     surfaceContainerLowest = Color(0xFF13100E),
-    surfaceContainerLow = Color(0xFF221D19),
-    surfaceContainer = Color(0xFF29241F),
-    surfaceContainerHigh = Color(0xFF332D27),
-    surfaceContainerHighest = Color(0xFF3D362F),
-    surfaceVariant = Color(0xFF29241F),
+    surfaceContainerLow = Color(0xFF1D1916),
+    surfaceContainer = Color(0xFF221E1A),
+    surfaceContainerHigh = Color(0xFF2D2721),
+    surfaceContainerHighest = Color(0xFF37302A),
+    surfaceVariant = Color(0xFF221E1A),
     onSurfaceVariant = Color(0xFFBBAFA2),
     outline = Color(0xFF574D43),
     outlineVariant = Color(0xFF38312A),
@@ -159,16 +159,16 @@ private val FitFolioDarkColors = darkColorScheme(
 )
 
 val FitFolioShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(2.dp),
+    small = RoundedCornerShape(4.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(6.dp),
+    extraLarge = RoundedCornerShape(0.dp),
 )
 
 /**
- * Semantic wardrobe tokens designed around warm neutral oat/espresso cutout stages
- * (`#EFEAE2` / `#26201B`) so garment colors remain perceptually true without color cast.
+ * Semantic wardrobe tokens designed around warm neutral oat/obsidian cutout stages
+ * (`#EFEAE2` / `#221E1A`) so garment colors remain perceptually true without color cast.
  */
 @Immutable
 data class FitFolioSemanticColors(
@@ -189,7 +189,7 @@ data class FitFolioSemanticColors(
 private val LightSemanticColors = FitFolioSemanticColors(
     cutoutStage = Color(0xFFEFEAE2),
     cutoutBorder = Color(0xFFE3DCD0),
-    studioCard = Color(0xFFFDFBF8),
+    studioCard = Color(0xFFF7F3EE),
     bronzeAccent = Color(0xFF8C6F56),
     onBronzeAccent = Color(0xFFFDFBF8),
     bronzeSoft = Color(0xFFEFE4D7),
@@ -202,9 +202,9 @@ private val LightSemanticColors = FitFolioSemanticColors(
 )
 
 private val DarkSemanticColors = FitFolioSemanticColors(
-    cutoutStage = Color(0xFF26201B),
+    cutoutStage = Color(0xFF221E1A),
     cutoutBorder = Color(0xFF3A322A),
-    studioCard = Color(0xFF221D19),
+    studioCard = Color(0xFF171412),
     bronzeAccent = Color(0xFFC7A88B),
     onBronzeAccent = Color(0xFF1F1812),
     bronzeSoft = Color(0xFF3A2E23),
