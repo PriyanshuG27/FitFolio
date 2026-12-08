@@ -8,6 +8,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,15 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -61,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -80,10 +75,10 @@ import com.fitfolio.core.model.TripPackPlan
 import com.fitfolio.core.scoring.SetCoverPackingSolver
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
@@ -162,9 +157,7 @@ fun PackingScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .navigationBarsPadding(),
         ) {
             AtelierNoticeBanner(
                 text = uiState.statusMessage,
@@ -178,7 +171,7 @@ fun PackingScreen(
             )
 
             if (uiState.edgeAiAvailable) {
-                EdgeAiWildcardCard(
+                EdgeAiWildcardSection(
                     prompt = uiState.wildcardPrompt,
                     isParsing = uiState.isParsingWildcard,
                     onPromptChange = onWildcardPromptChange,
@@ -186,7 +179,7 @@ fun PackingScreen(
                 )
             }
 
-            TripInputsCard(
+            TripInputsSection(
                 uiState = uiState,
                 onTitleChange = onTitleChange,
                 onDaysChange = onDaysChange,
@@ -222,7 +215,7 @@ fun PackingScreen(
 }
 
 @Composable
-private fun EdgeAiWildcardCard(
+private fun EdgeAiWildcardSection(
     prompt: String,
     isParsing: Boolean,
     onPromptChange: (String) -> Unit,
@@ -230,30 +223,24 @@ private fun EdgeAiWildcardCard(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
-    AtelierStudioCard(containerColor = semantic.studioCard) {
+    EditorialSection(
+        containerColor = semantic.studioCard,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
-                    contentDescription = null,
-                    tint = semantic.bronzeAccent,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Edge-AI Trip Parser",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
+            Text(
+                text = "Edge-AI Trip Parser",
+                style = MaterialTheme.typography.titleSmall,
+            )
             OutlinedTextField(
                 value = prompt,
                 onValueChange = onPromptChange,
                 label = { Text("Describe your trip") },
                 placeholder = { Text("e.g., 4 days in chilly Tokyo, 2 college, 1 date, 1 gym") },
                 maxLines = 2,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
             FilledTonalButton(
@@ -262,7 +249,11 @@ private fun EdgeAiWildcardCard(
                     onParse()
                 },
                 enabled = !isParsing && prompt.isNotBlank(),
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 0.dp,
+                    pressedElevation = 0.dp,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (isParsing) {
@@ -278,7 +269,7 @@ private fun EdgeAiWildcardCard(
 }
 
 @Composable
-private fun TripInputsCard(
+private fun TripInputsSection(
     uiState: PackingUiState,
     onTitleChange: (String) -> Unit,
     onDaysChange: (Int) -> Unit,
@@ -289,7 +280,12 @@ private fun TripInputsCard(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
-    AtelierStudioCard(containerColor = semantic.studioCard) {
+    EditorialSection(
+        containerColor = semantic.studioCard,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(
                 text = "ITINERARY PARAMETERS",
@@ -301,7 +297,7 @@ private fun TripInputsCard(
                 onValueChange = onTitleChange,
                 label = { Text("Trip title") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -326,7 +322,7 @@ private fun TripInputsCard(
                     EditorialRollingCounter(
                         value = uiState.targetTempC.roundToInt(),
                         suffix = "°C",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                     )
                 }
                 Slider(
@@ -338,9 +334,22 @@ private fun TripInputsCard(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AssistChip(onClick = { onTargetTempChange(12.0) }, label = { Text("Cool 12°C") })
-                    AssistChip(onClick = { onTargetTempChange(21.0) }, label = { Text("Mild 21°C") })
-                    AssistChip(onClick = { onTargetTempChange(29.0) }, label = { Text("Warm 29°C") })
+                    val tempInt = uiState.targetTempC.roundToInt()
+                    TemperaturePresetButton(
+                        label = "Cool 12°C",
+                        selected = tempInt == 12,
+                        onClick = { onTargetTempChange(12.0) },
+                    )
+                    TemperaturePresetButton(
+                        label = "Mild 21°C",
+                        selected = tempInt == 21,
+                        onClick = { onTargetTempChange(21.0) },
+                    )
+                    TemperaturePresetButton(
+                        label = "Warm 29°C",
+                        selected = tempInt == 29,
+                        onClick = { onTargetTempChange(29.0) },
+                    )
                 }
             }
 
@@ -353,7 +362,7 @@ private fun TripInputsCard(
                     Text("Expect Rain (>50%)", style = MaterialTheme.typography.labelLarge)
                     Text(
                         text = "Excludes suede/canvas footwear (${uiState.precipProb.roundToInt()}%)",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -393,7 +402,11 @@ private fun TripInputsCard(
                     onSolvePlan()
                 },
                 enabled = !uiState.isSolving,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 0.dp,
+                    pressedElevation = 0.dp,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
@@ -422,6 +435,40 @@ private fun TripInputsCard(
 }
 
 @Composable
+private fun TemperaturePresetButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(4.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else semantic.studioCard,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .pressableScale(pressedScale = 0.95f),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = FitFolioEditorialText.tabularSpec,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun StepperRow(
     title: String,
     subtitle: String?,
@@ -445,7 +492,7 @@ private fun StepperRow(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = FitFolioEditorialText.tabularSpec,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -460,9 +507,10 @@ private fun StepperRow(
                     onDecrement()
                 },
                 enabled = value > min,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 color = semantic.cutoutStage,
                 border = BorderStroke(1.dp, semantic.cutoutBorder),
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .size(34.dp)
                     .pressableScale(enabled = value > min, pressedScale = 0.9f),
@@ -485,7 +533,7 @@ private fun StepperRow(
                 EditorialRollingCounter(
                     value = value,
                     suffix = unitSuffix,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = FitFolioEditorialText.tabularSpec,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -495,8 +543,9 @@ private fun StepperRow(
                     onIncrement()
                 },
                 enabled = value < max,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .size(34.dp)
                     .pressableScale(enabled = value < max, pressedScale = 0.9f),
@@ -506,7 +555,7 @@ private fun StepperRow(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_plus),
                         contentDescription = "Increase $title",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(16.dp),
@@ -543,7 +592,12 @@ private fun PackingPlanSection(
         label = "packingChecklistProgress",
     )
 
-    AtelierStudioCard(containerColor = semantic.studioCard) {
+    EditorialSection(
+        containerColor = semantic.studioCard,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -570,8 +624,8 @@ private fun PackingPlanSection(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "${plan.totalUniqueOutfits} unique outfits • ~${plan.estimatedBagSlots} bag slots",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "${plan.totalUniqueOutfits} unique outfits · ~${plan.estimatedBagSlots} bag slots",
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -581,11 +635,15 @@ private fun PackingPlanSection(
                         onSavePlan()
                     },
                     enabled = !isSaving && plan.garments.isNotEmpty(),
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
                     modifier = Modifier.pressableScale(enabled = !isSaving && plan.garments.isNotEmpty()),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -596,15 +654,16 @@ private fun PackingPlanSection(
 
             if (totalItems > 0) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(2.dp),
                     color = semantic.cutoutStage,
                     border = BorderStroke(1.dp, semantic.cutoutBorder),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -616,14 +675,14 @@ private fun PackingPlanSection(
                                 value = checkedCount,
                                 prefix = "Packed ",
                                 suffix = " of $totalItems",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = FitFolioEditorialText.tabularSpec,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.testTag("packing_checked_counter"),
                             )
                             EditorialRollingCounter(
                                 value = (checkedFraction * 100f).roundToInt(),
                                 suffix = "% ready",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = FitFolioEditorialText.tabularSpec,
                                 color = if (checkedCount == totalItems) {
                                     semantic.scorePositiveContent
                                 } else {
@@ -634,8 +693,7 @@ private fun PackingPlanSection(
                         }
 
                         val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        val fillStart = semantic.bronzeAccent
-                        val fillEnd = if (checkedCount == totalItems) {
+                        val fillColor = if (checkedCount == totalItems) {
                             semantic.scorePositiveContent
                         } else {
                             MaterialTheme.colorScheme.primary
@@ -643,19 +701,14 @@ private fun PackingPlanSection(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(CircleShape)
+                                .height(2.dp)
                                 .testTag("packing_progress_bar")
                                 .drawBehind {
                                     drawRect(color = trackColor)
                                     val fillW = size.width * animatedCheckedFraction.coerceIn(0f, 1f)
                                     if (fillW > 0f) {
                                         drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                colors = listOf(fillStart, fillEnd),
-                                                startX = 0f,
-                                                endX = fillW,
-                                            ),
+                                            color = fillColor,
                                             size = Size(fillW, size.height),
                                         )
                                     }
@@ -664,66 +717,51 @@ private fun PackingPlanSection(
 
                         val looksPerItem = plan.totalUniqueOutfits.toFloat() / totalItems.toFloat()
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = semantic.studioCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                EditorialRollingCounter(
-                                    value = plan.garments.size,
-                                    suffix = " items",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        .testTag("packing_capsule_items"),
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = semantic.studioCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                EditorialRollingCounter(
-                                    value = plan.totalUniqueOutfits,
-                                    suffix = " looks",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        .testTag("packing_capsule_outfits"),
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = semantic.studioCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                EditorialRollingCounter(
-                                    value = plan.estimatedBagSlots,
-                                    prefix = "~",
-                                    suffix = " slots",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        .testTag("packing_capsule_slots"),
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = semantic.bronzeSoft.copy(alpha = 0.72f),
-                            ) {
-                                Text(
-                                    text = String.format(Locale.US, "%.1fx efficiency", looksPerItem),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                )
-                            }
+                            EditorialRollingCounter(
+                                value = plan.garments.size,
+                                suffix = " items",
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("packing_capsule_items"),
+                            )
+                            Text(
+                                text = " · ",
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            EditorialRollingCounter(
+                                value = plan.totalUniqueOutfits,
+                                suffix = " looks",
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("packing_capsule_outfits"),
+                            )
+                            Text(
+                                text = " · ",
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            EditorialRollingCounter(
+                                value = plan.estimatedBagSlots,
+                                prefix = "~",
+                                suffix = " slots",
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("packing_capsule_slots"),
+                            )
+                            Text(
+                                text = " · ",
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.1fx efficiency", looksPerItem),
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = semantic.bronzeAccent,
+                            )
                         }
                     }
                 }
@@ -731,8 +769,9 @@ private fun PackingPlanSection(
 
             if (!plan.isFullyCovered && plan.uncoveredDemands.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     color = semantic.laundryContainer,
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     val shortfallSummary = plan.uncoveredDemands.entries.joinToString { (lane, missing) ->
@@ -845,9 +884,10 @@ private fun PackingGarmentRow(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(4.dp),
         color = rowContainerColor,
         border = BorderStroke(1.dp, rowBorderColor),
+        shadowElevation = 0.dp,
         modifier = Modifier
             .testTag("packing_row_${garment.id}")
             .pressableScale(pressedScale = 0.975f)
@@ -874,14 +914,22 @@ private fun PackingGarmentRow(
                 },
                 modifier = Modifier.testTag("packing_checkbox_${garment.id}"),
             )
-            CutoutImage(
-                imageCutoutPath = garment.imageCutoutPath,
-                contentDescription = garment.name,
-                slotFallback = garment.slot,
-                cornerRadius = 10.dp,
-                sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
-                modifier = Modifier.size(44.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(semantic.cutoutStage),
+            ) {
+                CutoutImage(
+                    imageCutoutPath = garment.imageCutoutPath,
+                    contentDescription = garment.name,
+                    slotFallback = garment.slot,
+                    cornerRadius = 2.dp,
+                    showFrame = false,
+                    sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -899,8 +947,8 @@ private fun PackingGarmentRow(
                 ) {
                     ColorDot(colorBucket = garment.primaryColor, size = 10.dp)
                     Text(
-                        text = "${garment.subCategory} • ${SetCoverPackingSolver.bagSlotCost(garment)} slot",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "${garment.subCategory} · ${SetCoverPackingSolver.bagSlotCost(garment)} slot",
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -918,9 +966,10 @@ private fun LaneCoverageCard(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.background,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -936,22 +985,16 @@ private fun LaneCoverageCard(
                     text = lane.displayName,
                     style = MaterialTheme.typography.labelLarge,
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = semantic.scorePositiveContainer,
-                ) {
-                    Text(
-                        text = "${outfits.size} look${if (outfits.size == 1) "" else "s"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semantic.scorePositiveContent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
+                Text(
+                    text = "${outfits.size} look${if (outfits.size == 1) "" else "s"}",
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = semantic.scorePositiveContent,
+                )
             }
             outfits.take(6).forEachIndexed { idx, outfit ->
                 Text(
                     text = "Day ${idx + 1}: ${outfit.label()} (${outfit.score.roundToInt()})",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = FitFolioEditorialText.tabularSpec,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -970,31 +1013,39 @@ private fun SavedPacksSection(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val prefersReducedMotion = rememberPrefersReducedMotion()
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "Saved Trip Packs",
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        savedPacks.forEach { pack ->
-            val packCardBg by animateColorAsState(
-                targetValue = if (pack.id == loadedPackId) {
-                    semantic.bronzeSoft
-                } else {
-                    semantic.studioCard
-                },
-                animationSpec = if (prefersReducedMotion) {
-                    snap()
-                } else {
-                    tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)
-                },
-                label = "savedPackBg_${pack.id}",
+    EditorialSection(
+        containerColor = semantic.studioCard,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Saved Trip Packs",
+                style = MaterialTheme.typography.headlineMedium,
             )
-            AtelierStudioCard(
-                containerColor = packCardBg,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            ) {
+            savedPacks.forEachIndexed { index, pack ->
+                if (index > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                val packRowBg by animateColorAsState(
+                    targetValue = if (pack.id == loadedPackId) {
+                        semantic.bronzeSoft.copy(alpha = 0.55f)
+                    } else {
+                        semantic.studioCard
+                    },
+                    animationSpec = if (prefersReducedMotion) {
+                        snap()
+                    } else {
+                        tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)
+                    },
+                    label = "savedPackBg_${pack.id}",
+                )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(packRowBg)
+                        .padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1006,8 +1057,8 @@ private fun SavedPacksSection(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${pack.days}d • ${pack.targetTempC.roundToInt()}°C • ${pack.garmentIds.size} items",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${pack.days}d · ${pack.targetTempC.roundToInt()}°C · ${pack.garmentIds.size} items",
+                            style = FitFolioEditorialText.tabularSpec,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1016,8 +1067,9 @@ private fun SavedPacksSection(
                     }
                     IconButton(onClick = { onDeletePack(pack.id) }) {
                         Icon(
-                            imageVector = Icons.Rounded.Delete,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_delete),
                             contentDescription = "Delete ${pack.title}",
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

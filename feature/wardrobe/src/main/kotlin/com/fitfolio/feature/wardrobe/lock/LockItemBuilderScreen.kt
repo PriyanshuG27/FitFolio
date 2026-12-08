@@ -1,6 +1,6 @@
 package com.fitfolio.feature.wardrobe.lock
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -29,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,11 +42,10 @@ import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierPillChip
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.OutfitActionHelper
@@ -58,6 +59,7 @@ import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.feature.wardrobe.components.EditorialChoiceButton
 import java.util.Locale
 
 @Composable
@@ -173,7 +175,14 @@ fun LockItemBuilderScreen(
                 ) {
                     Text("Garment not found", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = onBackClick) {
+                    Button(
+                        onClick = onBackClick,
+                        shape = RoundedCornerShape(4.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                        ),
+                    ) {
                         Text("Back")
                     }
                 }
@@ -191,25 +200,32 @@ fun LockItemBuilderScreen(
                         onDismiss = onDismissBanner,
                     )
 
-                    AtelierStudioCard(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(20.dp),
+                    EditorialSection(
                         containerColor = semantic.studioCard,
-                        borderColor = MaterialTheme.colorScheme.outlineVariant,
-                        contentPadding = PaddingValues(12.dp),
+                        showTopDivider = false,
+                        showBottomDivider = true,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            CutoutImage(
-                                imageCutoutPath = locked.imageCutoutPath,
-                                contentDescription = locked.name,
-                                slotFallback = locked.slot,
-                                cornerRadius = 14.dp,
-                                modifier = Modifier.size(66.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(66.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(semantic.cutoutStage),
+                            ) {
+                                CutoutImage(
+                                    imageCutoutPath = locked.imageCutoutPath,
+                                    contentDescription = locked.name,
+                                    slotFallback = locked.slot,
+                                    cornerRadius = 2.dp,
+                                    showFrame = false,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -231,8 +247,8 @@ fun LockItemBuilderScreen(
                                 ) {
                                     ColorDot(colorBucket = locked.primaryColor, size = 11.dp)
                                     Text(
-                                        text = "${locked.primaryColor.displayName()} • ${locked.fit.displayName()} • F${locked.formality}",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "${locked.primaryColor.displayName()} · ${locked.fit.displayName()} · F${locked.formality}",
+                                        style = FitFolioEditorialText.tabularSpec,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -244,15 +260,19 @@ fun LockItemBuilderScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                             FilledTonalButton(
                                 onClick = onOpenMannequinStudio,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 36.dp)
+                                    .defaultMinSize(minHeight = 38.dp)
                                     .pressableScale(),
                             ) {
                                 Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_layers),
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp),
                                 )
@@ -270,13 +290,13 @@ fun LockItemBuilderScreen(
                     OccasionLaneSelector(
                         selectedLane = uiState.selectedLane,
                         onSelectLane = onSelectLane,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp),
                     )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -284,18 +304,24 @@ fun LockItemBuilderScreen(
                             val latencyLabel = String.format(Locale.US, "%.1f ms", stats.elapsedMs)
                             Text(
                                 text = "${stats.passed} clean outfits in $latencyLabel",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = FitFolioEditorialText.tabularSpec,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         if (uiState.lockedInLaundry) {
-                            AtelierPillChip(
+                            EditorialChoiceButton(
                                 label = "Include in laundry",
                                 selected = uiState.ignoreLockedCooldown,
                                 onClick = onToggleIgnoreCooldown,
+                                textStyle = MaterialTheme.typography.labelMedium,
                             )
                         }
                     }
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
 
                     if (uiState.outfits.isEmpty()) {
                         Box(
@@ -314,8 +340,8 @@ fun LockItemBuilderScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             itemsIndexed(

@@ -107,6 +107,7 @@ class Wardrobe1DScreensTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Black Tee Pack").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText("WARDROBE").assertIsDisplayed()
         composeRule.onNodeWithText("Closet").assertIsDisplayed()
         composeRule.onNodeWithText("3x").assertIsDisplayed()
         composeRule.onNodeWithText("Did Laundry (1)").assertIsDisplayed()
@@ -257,7 +258,8 @@ class Wardrobe1DScreensTest {
         composeRule.onNodeWithText("+0.25").assertIsDisplayed()
         composeRule.onNodeWithText("-0.15").assertIsDisplayed()
         composeRule.onNodeWithText("1.20x").assertIsDisplayed()
-        composeRule.onNodeWithText("+12°").assertIsDisplayed()
+        composeRule.onNodeWithTag("mannequin_slider_rotation_value").assertIsDisplayed()
+        composeRule.onAllNodesWithText("+12°").onLast().assertIsDisplayed()
 
         composeRule.onNodeWithText("Reset Fit").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -407,6 +409,7 @@ class Wardrobe1DScreensTest {
             }
         }
 
+        composeRule.onNodeWithText("LOCAL BACKUP").assertIsDisplayed()
         composeRule.onNodeWithText("Local Backup & Restore").assertIsDisplayed()
         composeRule.onNodeWithText("Export Local Backup (.zip)").assertIsDisplayed()
         composeRule.onNodeWithText("Choose Backup ZIP to Restore").assertIsDisplayed()
@@ -574,12 +577,14 @@ class Wardrobe1DScreensTest {
             }
         }
 
+        composeRule.onNodeWithText("PREFERENCES").assertIsDisplayed()
+        composeRule.onNodeWithText("APPEARANCE").assertIsDisplayed()
         composeRule.onNodeWithText("Phase 3 Tools & Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Face Re-scan").performClick()
         assertTrue(faceClicked)
-        composeRule.onNodeWithText("Open Trip Packing").performClick()
+        composeRule.onNodeWithText("Open Trip Packing").performScrollTo().performClick()
         assertTrue(packClicked)
-        composeRule.onNodeWithText("Encrypted Vault Backup & Restore").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Local Backup & Restore").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Open Backup & Restore").performScrollTo().performClick()
         assertTrue(backupClicked)
         composeRule.onNodeWithText("Lumen Cutout High-Res").performScrollTo().assertIsDisplayed()
@@ -1200,5 +1205,6 @@ class Wardrobe1DScreensTest {
         }
         composeRule.onNodeWithTag("processing_scan_veil").assertIsDisplayed()
         composeRule.onNodeWithText("Removing background & snapping CIELAB colors...").assertIsDisplayed()
+        composeRule.onNodeWithText("Processing locally on-device.").assertIsDisplayed()
     }
 }
