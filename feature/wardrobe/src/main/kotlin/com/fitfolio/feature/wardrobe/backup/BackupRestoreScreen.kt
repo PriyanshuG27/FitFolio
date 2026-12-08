@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,8 +41,9 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
+import com.fitfolio.core.ui.components.EditorialLedgerRow
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
@@ -108,7 +109,7 @@ fun BackupRestoreScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             AtelierTopHeader(
-                eyebrow = "ZERO-CLOUD VAULT",
+                eyebrow = "LOCAL BACKUP",
                 title = "Local Backup & Restore",
                 onBackClick = onBackClick,
                 backEnabled = !uiState.isBusy,
@@ -119,9 +120,7 @@ fun BackupRestoreScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
             AtelierNoticeBanner(
                 text = uiState.statusMessage,
@@ -134,19 +133,22 @@ fun BackupRestoreScreen(
                 onDismiss = onDismissMessages,
             )
 
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = semantic.studioCard,
-                contentPadding = PaddingValues(18.dp),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Surface(
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(4.dp),
                             color = semantic.cutoutStage,
                             border = BorderStroke(1.dp, semantic.cutoutBorder),
+                            shadowElevation = 0.dp,
                             modifier = Modifier.size(42.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -160,38 +162,34 @@ fun BackupRestoreScreen(
                         }
                         Column {
                             Text(
-                                text = "PRIVACY GUARANTEE",
+                                text = "LOCAL STORAGE",
                                 style = FitFolioEditorialText.eyebrow,
                                 color = semantic.bronzeAccent,
                             )
                             Text(
-                                text = "100% On-Device Privacy",
+                                text = "Device-Only Archive",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
                     }
                     Text(
-                        text = "Android Auto Backup cloud sync is disabled so your garment photos, wear history, and taste graph never leave this device. Use 1-tap local ZIP backups to migrate or keep an offline copy.",
+                        text = "Cloud auto-backup is disabled so garment photos, wear history, and pair preferences stay in app storage. Export a local ZIP copy anytime.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = semantic.bronzeSoft,
-                    ) {
-                        Text(
-                            text = "Current closet: ${uiState.garmentCount} garments • ${uiState.totalLoggedWears} logged wears",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
+                    EditorialLedgerRow(
+                        label = "CLOSET SNAPSHOT",
+                        value = "${uiState.garmentCount} garments · ${uiState.totalLoggedWears} logged wears",
+                        showBottomDivider = false,
+                    )
                 }
             }
 
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = semantic.studioCard,
-                contentPadding = PaddingValues(18.dp),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -199,14 +197,18 @@ fun BackupRestoreScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Creates a verified snapshot of your wardrobe database, taste graph, and WebP cutouts using Android's system file picker.",
+                        text = "Creates a verified snapshot of your wardrobe database, pair logs, and WebP cutouts using Android's system file picker.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
                         onClick = onExportClick,
                         enabled = !uiState.isBusy,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
@@ -227,9 +229,11 @@ fun BackupRestoreScreen(
                 }
             }
 
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = semantic.studioCard,
-                contentPadding = PaddingValues(18.dp),
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -237,14 +241,14 @@ fun BackupRestoreScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Every backup archive is staged privately and checked for SHA-256 checksums and database integrity before replacing your current closet.",
+                        text = "Every backup archive is staged locally and checked for SHA-256 checksums and database integrity before replacing your current closet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedButton(
                         onClick = onRestoreClick,
                         enabled = !uiState.isBusy,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -272,6 +276,7 @@ fun BackupRestoreScreen(
     if (uiState.pendingRestoreUri != null) {
         AlertDialog(
             onDismissRequest = onDismissRestoreConfirm,
+            shape = MaterialTheme.shapes.large,
             containerColor = MaterialTheme.colorScheme.background,
             title = {
                 Text(
@@ -281,13 +286,17 @@ fun BackupRestoreScreen(
             },
             text = {
                 Text(
-                    "Restoring this ZIP backup will verify its checksums and replace your current garments, cutouts, wear logs, and taste graph.",
+                    "Restoring this ZIP backup will verify its checksums and replace your current garments, cutouts, wear logs, and pair preferences.",
                 )
             },
             confirmButton = {
                 Button(
                     onClick = onConfirmRestore,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,

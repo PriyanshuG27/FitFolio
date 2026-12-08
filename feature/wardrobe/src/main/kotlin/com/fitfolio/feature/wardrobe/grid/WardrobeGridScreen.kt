@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,19 +36,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,25 +83,25 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierPillChip
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierScanVeil
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
+import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
-import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
+import com.fitfolio.feature.wardrobe.components.EditorialChoiceButton
 
 @Composable
 fun WardrobeGridRoute(
@@ -188,15 +183,16 @@ fun WardrobeGridScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             AtelierTopHeader(
-                eyebrow = "PRIVATE ARCHIVE",
+                eyebrow = "WARDROBE",
                 title = "Closet",
-                subtitle = "${uiState.allItems.size} items • ${uiState.totalStockUnits} total units",
+                subtitle = "${uiState.allItems.size} items · ${uiState.totalStockUnits} total units",
                 actions = {
                     Surface(
                         onClick = onOpenStoreScanner,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         color = semantic.studioCard,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 36.dp)
                             .pressableScale(pressedScale = 0.95f),
@@ -216,7 +212,11 @@ fun WardrobeGridScreen(
                     FilledTonalButton(
                         onClick = onDidLaundry,
                         enabled = !uiState.isUpdatingLaundry && uiState.allItems.isNotEmpty(),
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                        ),
                         contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                     ) {
@@ -238,16 +238,17 @@ fun WardrobeGridScreen(
                     }
                     Surface(
                         onClick = onOpenSettings,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         color = semantic.studioCard,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .size(38.dp)
                             .pressableScale(pressedScale = 0.92f),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Settings,
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_settings),
                                 contentDescription = "Settings",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(19.dp),
@@ -268,27 +269,38 @@ fun WardrobeGridScreen(
                 onDismiss = onDismissStatus,
             )
 
-            // Primary slot & laundry capsules
+            // Primary slot underlined tabs
+            val slotTabs = remember { listOf("All") + GarmentSlot.entries.map { it.displayName() } }
+            val selectedSlotIndex = uiState.selectedSlot?.let { GarmentSlot.entries.indexOf(it) + 1 } ?: 0
+            EditorialUnderlinedTabs(
+                options = slotTabs,
+                selectedIndex = selectedSlotIndex,
+                onSelectIndex = { idx ->
+                    if (idx == 0) {
+                        if (uiState.selectedSlot != null) {
+                            onSelectSlotFilter(null)
+                        } else {
+                            onClearFilters()
+                        }
+                    } else {
+                        onSelectSlotFilter(GarmentSlot.entries[idx - 1])
+                    }
+                },
+                scrollable = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            )
+
+            // Secondary laundry & occasion lane filter buttons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AtelierPillChip(
-                    label = "All",
-                    selected = uiState.selectedSlot == null && !uiState.laundryOnly && uiState.selectedLane == null,
-                    onClick = onClearFilters,
-                )
-                GarmentSlot.entries.forEach { slot ->
-                    AtelierPillChip(
-                        label = slot.displayName(),
-                        selected = uiState.selectedSlot == slot,
-                        onClick = { onSelectSlotFilter(slot) },
-                    )
-                }
-                AtelierPillChip(
+                EditorialChoiceButton(
                     label = if (uiState.inLaundryCount > 0) {
                         "In Laundry (${uiState.inLaundryCount})"
                     } else {
@@ -296,18 +308,8 @@ fun WardrobeGridScreen(
                     },
                     selected = uiState.laundryOnly,
                     onClick = onToggleLaundryOnly,
+                    textStyle = FitFolioEditorialText.tabularSpec,
                 )
-            }
-
-            // Secondary occasion lane pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
                 listOf(
                     OccasionLane.COLLEGE,
                     OccasionLane.REGULAR,
@@ -315,13 +317,16 @@ fun WardrobeGridScreen(
                     OccasionLane.DATE,
                     OccasionLane.OUTING,
                 ).forEach { lane ->
-                    AtelierPillChip(
+                    EditorialChoiceButton(
                         label = lane.displayName,
                         selected = uiState.selectedLane == lane,
                         onClick = { onSelectLaneFilter(lane) },
+                        textStyle = MaterialTheme.typography.labelMedium,
                     )
                 }
             }
+
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
             if (uiState.draftGarments.isNotEmpty() || uiState.batchProgress.isActive) {
                 PendingDraftReviewBanner(
@@ -336,9 +341,7 @@ fun WardrobeGridScreen(
                     onDiscardDraft = onDiscardDraft,
                     onConfirmAllDrafts = onConfirmAllDrafts,
                     onCancelBatchImport = onCancelBatchImport,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
@@ -358,9 +361,9 @@ fun WardrobeGridScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         AtelierEmptyState(
-                            eyebrow = "CURATE YOUR WARDROBE",
+                            eyebrow = "WARDROBE",
                             title = "Start your 14-day lazy closet",
-                            body = "Snap clothes as you wear or fold them — ~10 seconds per piece, 100% private on this device.",
+                            body = "Snap clothes as you wear or fold them — ~10 seconds per piece on this device.",
                             primaryLabel = "Add First Garment",
                             onPrimaryClick = onAddGarment,
                             iconRes = CoreUiR.drawable.ic_fitfolio_garment,
@@ -385,15 +388,15 @@ fun WardrobeGridScreen(
 
                 else -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 158.dp),
+                        columns = GridCells.Fixed(2),
                         contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 4.dp,
-                            bottom = 24.dp,
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 14.dp,
+                            bottom = 28.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         itemsIndexed(
@@ -401,7 +404,7 @@ fun WardrobeGridScreen(
                             key = { _, item -> item.garment.id },
                         ) { index, item ->
                             StaggeredEntrance(key = item.garment.id, index = index) {
-                                GarmentGridCard(
+                                GarmentGridTile(
                                     item = item,
                                     onCardClick = { onOpenGarmentDetail(item.garment.id) },
                                     onLockClick = { onOpenLockBuilder(item.garment.id) },
@@ -481,279 +484,291 @@ private fun PendingDraftReviewBanner(
         label = "pendingBannerBorder",
     )
 
-    AtelierStudioCard(
+    EditorialSection(
         modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
-        containerColor = semantic.bronzeSoft.copy(alpha = 0.45f),
-        borderColor = bannerBorderColor,
-        contentPadding = PaddingValues(14.dp),
+        containerColor = semantic.bronzeSoft.copy(alpha = 0.40f),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (drafts.isNotEmpty()) {
+                            "Pending Review (${drafts.size})"
+                        } else {
+                            "Batch Import (${batchProgress.completedCount}/${batchProgress.totalCount})"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (batchProgress.isActive) {
+                        Text(
+                            text = "Processed ${batchProgress.completedCount}/${batchProgress.totalCount} items · Review Drafts",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text = "Confirm tags or edit slots before adding to Morning Feed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (drafts.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onConfirmAllDrafts()
+                            },
+                            enabled = !isBusy,
+                        ) {
+                            Text("Confirm All")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenDraftReview,
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(4.dp),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.pressableScale(enabled = !isBusy, pressedScale = 0.96f),
+                        ) {
+                            Text("Review Deck", maxLines = 1)
+                        }
+                    }
+                } else if (batchProgress.isActive) {
+                    TextButton(onClick = onCancelBatchImport) {
+                        Text("Cancel")
+                    }
+                }
+            }
+
+            if (batchProgress.isActive) {
+                LinearProgressIndicator(
+                    progress = { animatedBatchProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (batchProgress.isActive && activeDraft == null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (drafts.isNotEmpty()) {
-                                "Pending Review (${drafts.size})"
-                            } else {
-                                "Batch Import (${batchProgress.completedCount}/${batchProgress.totalCount})"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                    Box(modifier = Modifier.size(56.dp)) {
+                        AtelierShimmerSurface(
+                            cornerRadius = 2.dp,
+                            modifier = Modifier.size(56.dp),
                         )
-                        if (batchProgress.isActive) {
-                            Text(
-                                text = "Processed ${batchProgress.completedCount}/${batchProgress.totalCount} items — Review Drafts",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Text(
-                                text = "Confirm tags or edit slots before adding to Morning Feed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        AtelierScanVeil(
+                            cornerRadius = 2.dp,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .testTag("batch_scan_veil"),
+                        )
                     }
-                    if (drafts.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onConfirmAllDrafts()
-                                },
-                                enabled = !isBusy,
-                            ) {
-                                Text("Confirm All")
-                            }
-                            FilledTonalButton(
-                                onClick = onOpenDraftReview,
-                                enabled = !isBusy,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.pressableScale(enabled = !isBusy, pressedScale = 0.96f),
-                            ) {
-                                Text("Review Deck", maxLines = 1)
-                            }
-                        }
-                    } else if (batchProgress.isActive) {
-                        TextButton(onClick = onCancelBatchImport) {
-                            Text("Cancel")
-                        }
-                    }
-                }
-
-                if (batchProgress.isActive) {
-                    LinearProgressIndicator(
-                        progress = { animatedBatchProgress },
-                        modifier = Modifier.fillMaxWidth(),
+                    AtelierShimmerSurface(
+                        cornerRadius = 2.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                     )
                 }
+            }
 
-                if (batchProgress.isActive && activeDraft == null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(modifier = Modifier.size(56.dp)) {
-                            AtelierShimmerSurface(
-                                cornerRadius = 12.dp,
-                                modifier = Modifier.size(56.dp),
+            if (activeDraft != null) {
+                AnimatedContent(
+                    targetState = activeDraft,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        if (prefersReducedMotion) {
+                            (EnterTransition.None togetherWith ExitTransition.None)
+                                .using(SizeTransform(clip = false))
+                        } else {
+                            val enter = slideInHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 240,
+                                    easing = FitFolioMotion.EditorialEase,
+                                ),
+                            ) { width -> slideDirection * (width / 5) } + fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = 220,
+                                    easing = FitFolioMotion.EditorialEase,
+                                ),
                             )
-                            AtelierScanVeil(
-                                cornerRadius = 12.dp,
+                            val exit = slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 180,
+                                    easing = FitFolioMotion.EditorialEase,
+                                ),
+                            ) { width -> -slideDirection * (width / 6) } + fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 160,
+                                    easing = FitFolioMotion.EditorialEase,
+                                ),
+                            )
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
+                        }
+                    },
+                    label = "activeDraftBannerTransition",
+                ) { shownDraft ->
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = semantic.studioCard,
+                        border = BorderStroke(1.dp, bannerBorderColor),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
                                 modifier = Modifier
                                     .size(56.dp)
-                                    .testTag("batch_scan_veil"),
-                            )
-                        }
-                        AtelierShimmerSurface(
-                            cornerRadius = 12.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp),
-                        )
-                    }
-                }
-
-                if (activeDraft != null) {
-                    AnimatedContent(
-                        targetState = activeDraft,
-                        contentKey = { it.id },
-                        transitionSpec = {
-                            if (prefersReducedMotion) {
-                                (EnterTransition.None togetherWith ExitTransition.None)
-                                    .using(SizeTransform(clip = false))
-                            } else {
-                                val enter = slideInHorizontally(
-                                    animationSpec = tween(
-                                        durationMillis = 240,
-                                        easing = FitFolioMotion.EditorialEase,
-                                    ),
-                                ) { width -> slideDirection * (width / 5) } + fadeIn(
-                                    animationSpec = tween(
-                                        durationMillis = 220,
-                                        easing = FitFolioMotion.EditorialEase,
-                                    ),
-                                )
-                                val exit = slideOutHorizontally(
-                                    animationSpec = tween(
-                                        durationMillis = 180,
-                                        easing = FitFolioMotion.EditorialEase,
-                                    ),
-                                ) { width -> -slideDirection * (width / 6) } + fadeOut(
-                                    animationSpec = tween(
-                                        durationMillis = 160,
-                                        easing = FitFolioMotion.EditorialEase,
-                                    ),
-                                )
-                                (enter togetherWith exit).using(SizeTransform(clip = false))
-                            }
-                        },
-                        label = "activeDraftBannerTransition",
-                    ) { shownDraft ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = semantic.studioCard,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(semantic.cutoutStage),
                             ) {
-                                Box(modifier = Modifier.size(56.dp)) {
-                                    if (batchProgress.isActive) {
-                                        AtelierShimmerSurface(
-                                            cornerRadius = 12.dp,
-                                            modifier = Modifier.size(56.dp),
-                                        )
-                                    }
-                                    CutoutImage(
-                                        imageCutoutPath = shownDraft.imageCutoutPath,
-                                        contentDescription = shownDraft.name,
-                                        slotFallback = shownDraft.slot,
-                                        cornerRadius = 12.dp,
+                                if (batchProgress.isActive) {
+                                    AtelierShimmerSurface(
+                                        cornerRadius = 2.dp,
+                                        modifier = Modifier.size(56.dp),
+                                    )
+                                }
+                                CutoutImage(
+                                    imageCutoutPath = shownDraft.imageCutoutPath,
+                                    contentDescription = shownDraft.name,
+                                    slotFallback = shownDraft.slot,
+                                    cornerRadius = 2.dp,
+                                    showFrame = false,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clickable(onClick = onOpenDraftReview),
+                                )
+                                if (batchProgress.isActive) {
+                                    AtelierScanVeil(
+                                        cornerRadius = 2.dp,
                                         modifier = Modifier
                                             .size(56.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable(onClick = onOpenDraftReview),
+                                            .testTag("batch_scan_veil"),
                                     )
-                                    if (batchProgress.isActive) {
-                                        AtelierScanVeil(
-                                            cornerRadius = 12.dp,
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .testTag("batch_scan_veil"),
-                                        )
-                                    }
                                 }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(onClick = onOpenDraftReview),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onOpenDraftReview),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = shownDraft.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    ColorDot(colorBucket = shownDraft.primaryColor, size = 10.dp)
                                     Text(
-                                        text = shownDraft.name,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        text = "${shownDraft.slot.displayName()} · ${shownDraft.subCategory}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        ColorDot(colorBucket = shownDraft.primaryColor, size = 10.dp)
-                                        Text(
-                                            text = "${shownDraft.slot.displayName()} • ${shownDraft.subCategory}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (drafts.size > 1) {
-                                        Text(
-                                            text = "Draft ${activeDraftIndex + 1} of ${drafts.size}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = semantic.bronzeAccent,
-                                        )
-                                    }
                                 }
                                 if (drafts.size > 1) {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPreviousDraft()
-                                        },
-                                        enabled = !isBusy,
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                            contentDescription = "Previous draft",
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onNextDraft()
-                                        },
-                                        enabled = !isBusy,
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = "Next draft",
-                                        )
-                                    }
+                                    Text(
+                                        text = "Draft ${activeDraftIndex + 1} of ${drafts.size}",
+                                        style = FitFolioEditorialText.tabularSpec,
+                                        color = semantic.bronzeAccent,
+                                    )
+                                }
+                            }
+                            if (drafts.size > 1) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPreviousDraft()
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_left),
+                                        contentDescription = "Previous draft",
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onDiscardDraft(shownDraft.id)
+                                        onNextDraft()
                                     },
                                     enabled = !isBusy,
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Discard draft ${shownDraft.name}",
-                                        tint = MaterialTheme.colorScheme.error,
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_right),
+                                        contentDescription = "Next draft",
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                Surface(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onConfirmDraft(shownDraft.id)
-                                    },
-                                    enabled = !isBusy,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .pressableScale(enabled = !isBusy, pressedScale = 0.9f),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Confirm draft ${shownDraft.name}",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onDiscardDraft(shownDraft.id)
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_close),
+                                    contentDescription = "Discard draft ${shownDraft.name}",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onConfirmDraft(shownDraft.id)
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .pressableScale(enabled = !isBusy, pressedScale = 0.9f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                        contentDescription = "Confirm draft ${shownDraft.name}",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                         }
@@ -761,6 +776,7 @@ private fun PendingDraftReviewBanner(
                 }
             }
         }
+    }
     }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -797,6 +813,7 @@ private fun DraftReviewDeckSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
@@ -833,8 +850,9 @@ private fun DraftReviewDeckSheet(
                             enabled = !isBusy,
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_left),
                                 contentDescription = "Previous draft",
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                         IconButton(
@@ -845,8 +863,9 @@ private fun DraftReviewDeckSheet(
                             enabled = !isBusy,
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_right),
                                 contentDescription = "Next draft",
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -891,21 +910,24 @@ private fun DraftReviewDeckSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp),
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(semantic.cutoutStage),
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 20.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier.fillMaxSize(),
                     )
                     CutoutImage(
                         imageCutoutPath = shownDraft.imageCutoutPath,
                         contentDescription = shownDraft.name,
                         slotFallback = shownDraft.slot,
-                        cornerRadius = 20.dp,
+                        cornerRadius = 2.dp,
+                        showFrame = false,
                         modifier = Modifier.fillMaxSize(),
                     )
                     AtelierScanVeil(
-                        cornerRadius = 20.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("draft_review_scan_veil")
@@ -919,7 +941,7 @@ private fun DraftReviewDeckSheet(
                 onValueChange = onUpdateName,
                 label = { Text("Draft label") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -929,7 +951,7 @@ private fun DraftReviewDeckSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Color", style = MaterialTheme.typography.labelLarge)
-                AtelierPillChip(
+                EditorialChoiceButton(
                     label = draft.primaryColor.displayName(),
                     selected = true,
                     onClick = { showColorPalette = true },
@@ -943,7 +965,7 @@ private fun DraftReviewDeckSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GarmentSlot.entries.forEach { slot ->
-                    AtelierPillChip(
+                    EditorialChoiceButton(
                         label = slot.displayName(),
                         selected = draft.slot == slot,
                         onClick = { onSelectSlot(slot) },
@@ -959,7 +981,7 @@ private fun DraftReviewDeckSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 slotPresets.forEach { preset ->
-                    AtelierPillChip(
+                    EditorialChoiceButton(
                         label = preset.subCategory,
                         selected = draft.subCategory == preset.subCategory,
                         onClick = { onSelectPreset(preset) },
@@ -977,7 +999,7 @@ private fun DraftReviewDeckSheet(
                         onDiscardDraft()
                     },
                     enabled = !isBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 46.dp)
@@ -991,14 +1013,18 @@ private fun DraftReviewDeckSheet(
                         onConfirmDraft()
                     },
                     enabled = !isBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
                     modifier = Modifier
                         .weight(1.4f)
                         .defaultMinSize(minHeight = 46.dp)
                         .pressableScale(enabled = !isBusy),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -1014,7 +1040,11 @@ private fun DraftReviewDeckSheet(
                         onConfirmAllDrafts()
                     },
                     enabled = !isBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .pressableScale(enabled = !isBusy),
@@ -1041,7 +1071,7 @@ private fun DraftReviewDeckSheet(
 }
 
 @Composable
-private fun GarmentGridCard(
+private fun GarmentGridTile(
     item: WardrobeGridItemUi,
     onCardClick: () -> Unit,
     onLockClick: () -> Unit,
@@ -1050,144 +1080,126 @@ private fun GarmentGridCard(
     val garment = item.garment
     val semantic = FitFolioThemeTokens.semantic
 
-    AtelierStudioCard(
-        onClick = onCardClick,
-        shape = RoundedCornerShape(20.dp),
-        containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(10.dp),
-        modifier = Modifier.perspectiveTiltCard(maxTiltDeg = 3.0f, pressedScale = 1f),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onCardClick),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(176.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(semantic.cutoutStage),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(164.dp),
+            CutoutImage(
+                imageCutoutPath = garment.imageCutoutPath,
+                contentDescription = garment.name,
+                slotFallback = garment.slot,
+                cornerRadius = 2.dp,
+                showFrame = false,
+                innerPadding = 10.dp,
+                sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                CutoutImage(
-                    imageCutoutPath = garment.imageCutoutPath,
-                    contentDescription = garment.name,
-                    slotFallback = garment.slot,
-                    cornerRadius = 15.dp,
-                    sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                if (garment.stockCount > 1) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(7.dp),
-                    ) {
-                        Text(
-                            text = "${garment.stockCount}x",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-
-                if (item.isInLaundry) {
-                    Surface(
-                        shape = CircleShape,
-                        color = semantic.laundryContainer,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(7.dp),
-                    ) {
-                        Text(
-                            text = if (item.daysRemainingInLaundry > 0) {
-                                "Laundry ${item.daysRemainingInLaundry}d"
-                            } else {
-                                "In Laundry"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.laundryContent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onLockClick,
-                    shape = CircleShape,
-                    color = semantic.studioCard.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(7.dp)
-                        .size(34.dp)
-                        .pressableScale(pressedScale = 0.9f),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = "Build outfit with ${garment.name}",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = garment.name,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "${garment.subCategory} • F${garment.formality}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(top = 2.dp),
+                IconButton(
+                    onClick = onLockClick,
+                    modifier = Modifier.size(26.dp),
                 ) {
-                    ColorDot(colorBucket = garment.primaryColor, size = 11.dp)
-                    garment.secondaryColor?.let { second ->
-                        ColorDot(colorBucket = second, size = 11.dp)
-                    }
-                    Spacer(modifier = Modifier.width(2.dp))
-                    if (!item.isInLaundry && item.cleanWearsRemaining != null) {
-                        val capacity = garment.totalCleanWearsCapacity
-                        Text(
-                            text = "${item.cleanWearsRemaining}/$capacity clean",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    } else if (!item.isInLaundry) {
-                        Text(
-                            text = "Always ready",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_lock),
+                        contentDescription = "Build outfit with ${garment.name}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
 
-            if (item.isInLaundry) {
-                TextButton(
-                    onClick = onCleanNowClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Clean Now")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ColorDot(colorBucket = garment.primaryColor, size = 10.dp)
+                garment.secondaryColor?.let { second ->
+                    Spacer(modifier = Modifier.width(3.dp))
+                    ColorDot(colorBucket = second, size = 10.dp)
                 }
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "F${garment.formality}",
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                if (garment.stockCount > 1) {
+                    Text(
+                        text = " · ",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${garment.stockCount}x",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = " · ",
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val statusLabel = when {
+                    item.isInLaundry && item.daysRemainingInLaundry > 0 ->
+                        "Laundry ${item.daysRemainingInLaundry}d"
+                    item.isInLaundry -> "Laundry"
+                    else -> "Clean"
+                }
+                Text(
+                    text = statusLabel,
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = if (item.isInLaundry) {
+                        semantic.laundryContent
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (item.isInLaundry) {
+            OutlinedButton(
+                onClick = onCleanNowClick,
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 32.dp),
+            ) {
+                Text(
+                    text = "Clean Now",
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
         }
     }
