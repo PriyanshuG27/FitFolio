@@ -83,8 +83,9 @@ class MorningFeedScreenTest {
             }
         }
 
+        composeRule.onNodeWithText("TODAY").assertIsDisplayed()
         composeRule.onNodeWithText("Today's Outfits").assertIsDisplayed()
-        composeRule.onNodeWithText("5 daily lanes • Curated wardrobe").assertIsDisplayed()
+        composeRule.onNodeWithText("5 daily lanes · Local wardrobe").assertIsDisplayed()
         composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
         composeRule.onNodeWithText("No garments in your closet yet").assertIsDisplayed()
         composeRule.onNodeWithText("Add Garment").performClick()
@@ -136,12 +137,12 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithText("Swap One Piece").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
 
-        composeRule.onNodeWithText("21°C • Dry").performClick()
+        composeRule.onNodeWithText("21°C · Dry").performClick()
         composeRule.onNodeWithText("Local Weather Context").assertIsDisplayed()
         composeRule.onNodeWithText("Warm 28°C").performClick()
         composeRule.onNodeWithText("Apply Weather").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("28°C • Dry").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("28°C · Dry").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Gym").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -199,11 +200,11 @@ class MorningFeedScreenTest {
             composeRule.onAllNodesWithText("Untried Match").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
-        composeRule.onNodeWithText("College •", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("College ·", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("clean in", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText(" ms", substring = true).assertDoesNotExist()
 
-        composeRule.onNodeWithText("21°C • Dry").performClick()
+        composeRule.onNodeWithText("21°C · Dry").performClick()
         composeRule.onNodeWithText("Open-Meteo Live Weather (No GPS)").assertIsDisplayed()
         composeRule.onNodeWithText("New Delhi, Delhi, India").assertIsDisplayed()
         composeRule.onNodeWithText("Synced New Delhi via Open-Meteo").assertIsDisplayed()
@@ -259,22 +260,22 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithContentDescription("Settings").performClick()
         assertTrue(settingsOpened)
 
-        // Filter bar is collapsed behind sparkle toggle by default
+        // Filter bar is collapsed behind context filter toggle by default
         composeRule.onNodeWithText("Filter").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("AI context filter")
+        composeRule.onNodeWithContentDescription("Context filter")
             .assertIsDisplayed()
             .assertIsNotSelected()
             .performClick()
 
-        composeRule.onNodeWithContentDescription("AI context filter").assertIsSelected()
+        composeRule.onNodeWithContentDescription("Context filter").assertIsSelected()
         composeRule.onNodeWithText("Filter").assertIsDisplayed().performClick()
         assertTrue(wildcardApplied)
 
-        composeRule.onNodeWithContentDescription("AI context filter").performClick()
+        composeRule.onNodeWithContentDescription("Context filter").performClick()
         composeRule.onNodeWithText("Filter").assertDoesNotExist()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Edge-AI Styling Tip").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Styling Note").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -323,7 +324,7 @@ class MorningFeedScreenTest {
         composeRule.onAllNodesWithText("Top:", substring = true).onFirst().performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("CURATED ALTERNATIVES").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("SWAP OPTIONS").fetchSemanticsNodes().isNotEmpty()
         }
         val firstCandidate = vm.uiState.value.activeSwapState!!.candidates.first()
         composeRule.onAllNodesWithText(requireNotNull(firstCandidate.top).name).onLast().performClick()
@@ -385,7 +386,7 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithText(" ms", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Never Pair").assertDoesNotExist()
         composeRule.onAllNodesWithContentDescription("Never Pair").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("AI context filter").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Context filter").assertDoesNotExist()
 
         // Score breakdown pills stay collapsed until Page 0 Match badge is tapped
         composeRule.onNodeWithText("Color ", substring = true).assertDoesNotExist()
@@ -531,9 +532,9 @@ class MorningFeedScreenTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("AI context filter").assertIsSelected()
+        composeRule.onNodeWithContentDescription("Context filter").assertIsSelected()
         composeRule.onNodeWithText("Filter").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Clear AI filter").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear filter").assertIsDisplayed()
     }
 
     @Test
@@ -581,14 +582,14 @@ class MorningFeedScreenTest {
         }
 
         // Top bar controls stay visible and unsqueezed on w411dp alongside the stage mode toggle
-        composeRule.onNodeWithText("21°C • Dry").assertIsDisplayed()
+        composeRule.onNodeWithText("21°C · Dry").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Settings").assertIsDisplayed()
         composeRule.onNodeWithTag("display_stage_mode_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("display_stage_mode_FLAT_LAY").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag("display_stage_mode_MANNEQUIN").assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithText("Flat-Lay").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithText("Mannequin").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithTag("lookbook_dots").assertIsDisplayed()
+        composeRule.onNodeWithTag("lookbook_page_counter").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Page 1 of", substring = true).assertIsDisplayed()
 
         // Advance pager to Look 2

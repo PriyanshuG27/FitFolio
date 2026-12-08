@@ -134,10 +134,11 @@ class CalendarScreenTest {
             composeRule.onAllNodesWithText("Clear sky", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Top header, rolling forecast card, and past WORE history render
+        // Top header, tabular forecast summary, and past WORE history render
         composeRule.onNodeWithText("Outfit Calendar").assertIsDisplayed()
+        composeRule.onNodeWithText("· TODAY").assertIsDisplayed()
         composeRule.onNodeWithText("25°C").assertIsDisplayed()
-        composeRule.onNodeWithText("Clear sky", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText(" · 10% rain · Clear sky").assertIsDisplayed()
         composeRule.onNodeWithText("Auto-Plan Day").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_lazy_list").performScrollToKey("worn_log_today_1")
         composeRule.onNodeWithText("Navy Linen Jumpsuit").assertIsDisplayed()

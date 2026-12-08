@@ -194,7 +194,7 @@ class MannequinStudioScreenTest {
         }
 
         // Open weather sheet and enable Rain -> triggers RAIN_SENSITIVE_FOOTWEAR veto banner while keeping active mix visible
-        composeRule.onNodeWithText("21°C • Dry").performClick()
+        composeRule.onNodeWithText("21°C · Dry").performClick()
         composeRule.onNodeWithText("Rainy 18°C").performClick()
         composeRule.onNodeWithText("Apply Weather").performClick()
 

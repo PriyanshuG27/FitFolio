@@ -23,15 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,20 +59,20 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
-import com.fitfolio.core.ui.theme.AtelierElasticPagerIndicator
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
-import com.fitfolio.core.ui.theme.AtelierSlidingSegmentedPill
 import com.fitfolio.core.ui.theme.DisplayStageMode
+import com.fitfolio.core.ui.theme.EditorialPageCounter
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
+import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemePreferences
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
@@ -198,63 +194,70 @@ fun MorningFeedScreen(
             val subtitle = if (uiState.totalGarments > 0) {
                 val count = uiState.outfits.size
                 if (count > 0) {
-                    "${uiState.selectedLane.displayName} • $count curated ${if (count == 1) "look" else "looks"}"
+                    "${uiState.selectedLane.displayName} · $count ${if (count == 1) "look" else "looks"}"
                 } else {
-                    "${uiState.selectedLane.displayName} • Curated looks"
+                    "${uiState.selectedLane.displayName} · No ready looks"
                 }
             } else {
-                "5 daily lanes • Curated wardrobe"
+                "5 daily lanes · Local wardrobe"
             }
-            AtelierTopHeader(
-                eyebrow = "FITFOLIO",
-                title = "Today's Outfits",
-                subtitle = subtitle,
-                actions = {
-                    WeatherPill(
-                        weather = uiState.weather,
-                        onClick = onOpenWeatherSheet,
-                    )
-                    if (onOpenCalendar != null) {
+            val headerTypography = MaterialTheme.typography.copy(
+                bodySmall = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            )
+            MaterialTheme(typography = headerTypography) {
+                AtelierTopHeader(
+                    eyebrow = "TODAY",
+                    title = "Today's Outfits",
+                    subtitle = subtitle,
+                    actions = {
+                        WeatherPill(
+                            weather = uiState.weather,
+                            onClick = onOpenWeatherSheet,
+                        )
+                        if (onOpenCalendar != null) {
+                            Surface(
+                                onClick = onOpenCalendar,
+                                shape = RoundedCornerShape(4.dp),
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("morning_feed_calendar_button")
+                                    .pressableScale(pressedScale = 0.92f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_calendar),
+                                        contentDescription = "Outfit Calendar",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
                         Surface(
-                            onClick = onOpenCalendar,
-                            shape = CircleShape,
+                            onClick = onOpenSettings,
+                            shape = RoundedCornerShape(4.dp),
                             color = semantic.studioCard,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 0.dp,
                             modifier = Modifier
                                 .size(38.dp)
-                                .testTag("morning_feed_calendar_button")
                                 .pressableScale(pressedScale = 0.92f),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_calendar),
-                                    contentDescription = "Outfit Calendar",
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_settings),
+                                    contentDescription = "Settings",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(19.dp),
                                 )
                             }
                         }
-                    }
-                    Surface(
-                        onClick = onOpenSettings,
-                        shape = CircleShape,
-                        color = semantic.studioCard,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .pressableScale(pressedScale = 0.92f),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                },
-            )
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(
@@ -274,7 +277,7 @@ fun MorningFeedScreen(
                     Surface(
                         selected = isWildcardActive,
                         onClick = { showWildcardDrawer = !showWildcardDrawer },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         color = if (isWildcardActive) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -288,14 +291,15 @@ fun MorningFeedScreen(
                                 MaterialTheme.colorScheme.outlineVariant
                             },
                         ),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .size(38.dp)
                             .pressableScale(pressedScale = 0.95f),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
-                                contentDescription = "AI context filter",
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_search),
+                                contentDescription = "Context filter",
                                 tint = if (isWildcardActive) {
                                     MaterialTheme.colorScheme.onPrimary
                                 } else {
@@ -356,9 +360,9 @@ fun MorningFeedScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         AtelierEmptyState(
-                            eyebrow = "YOUR PRIVATE ATELIER",
+                            eyebrow = "CLOSET",
                             title = "No garments in your closet yet",
-                            body = "Add a few tops, bottoms, and shoes as you wear them — FitFolio evaluates every clean combination locally in under 30ms.",
+                            body = "Add tops, bottoms, and shoes as you wear them — FitFolio evaluates clean combinations locally.",
                             primaryLabel = "Add Garment",
                             onPrimaryClick = onAddGarment,
                             iconRes = CoreUiR.drawable.ic_fitfolio_garment,
@@ -380,7 +384,7 @@ fun MorningFeedScreen(
                             onPrimaryClick = onAddGarment,
                             secondaryLabel = "Open Closet",
                             onSecondaryClick = onOpenWardrobe,
-                            iconRes = CoreUiR.drawable.ic_fitfolio_sparkles,
+                            iconRes = CoreUiR.drawable.ic_fitfolio_layers,
                         )
                     }
                 }
@@ -479,87 +483,94 @@ private fun LookbookFeedContent(
     val outfits = uiState.outfits
 
     LazyColumn(
-        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         // Editorial Lookbook Carousel Controls Row (Stage toggle + look pagination)
         item(key = "lookbook_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (outfits.size > 1) {
-                    EditorialRollingCounter(
-                        prefix = "LOOK ",
-                        value = pagerState.currentPage + 1,
-                        suffix = " OF ${outfits.size}",
-                        style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
-                        color = semantic.bronzeAccent,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = 6.dp)
-                            .testTag("lookbook_counter"),
-                    )
-                } else {
-                    Text(
-                        text = "CURATED LOOK",
-                        style = FitFolioEditorialText.eyebrow,
-                        color = semantic.bronzeAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = 6.dp),
-                    )
-                }
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DisplayStageModeSegmentedToggle(
-                        selectedMode = displayStageMode,
-                        onSelectMode = { mode -> onSelectDisplayStageMode?.invoke(mode) },
-                    )
                     if (outfits.size > 1) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PagerStepButton(
-                                enabled = pagerState.currentPage > 0,
-                                onClick = {
-                                    scope.launch {
-                                        pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                                    }
-                                },
-                                isNext = false,
-                            )
-                            PagerStepButton(
-                                enabled = pagerState.currentPage < outfits.lastIndex,
-                                onClick = {
-                                    scope.launch {
-                                        pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
-                                    }
-                                },
-                                isNext = true,
-                            )
+                        EditorialRollingCounter(
+                            prefix = "LOOK ",
+                            value = pagerState.currentPage + 1,
+                            suffix = " OF ${outfits.size}",
+                            style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
+                            color = semantic.bronzeAccent,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(end = 6.dp)
+                                .testTag("lookbook_counter"),
+                        )
+                    } else {
+                        Text(
+                            text = "LOOK 01",
+                            style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
+                            color = semantic.bronzeAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(end = 6.dp),
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DisplayStageModeSegmentedToggle(
+                            selectedMode = displayStageMode,
+                            onSelectMode = { mode -> onSelectDisplayStageMode?.invoke(mode) },
+                            modifier = Modifier.width(186.dp),
+                        )
+                        if (outfits.size > 1) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PagerStepButton(
+                                    enabled = pagerState.currentPage > 0,
+                                    onClick = {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                                        }
+                                    },
+                                    isNext = false,
+                                )
+                                PagerStepButton(
+                                    enabled = pagerState.currentPage < outfits.lastIndex,
+                                    onClick = {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
+                                        }
+                                    },
+                                    isNext = true,
+                                )
+                            }
                         }
                     }
                 }
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
             }
         }
 
-        // Swipeable Hero Lookbook Pager (beyondViewportPageCount = 0 prevents duplicate semantics)
+        // Swipeable Full-Bleed Lookbook Pager (beyondViewportPageCount = 0 prevents duplicate semantics)
         item(key = "lookbook_pager") {
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 0,
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                pageSpacing = 12.dp,
+                contentPadding = PaddingValues(horizontal = 0.dp),
+                pageSpacing = 16.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) { page ->
                 val outfit = outfits[page]
@@ -598,12 +609,10 @@ private fun LookbookFeedContent(
                             if (!prefersReducedMotion) {
                                 val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                                 val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
-                                val scale = 1f - (absOffset * 0.06f)
+                                val scale = 1f - (absOffset * 0.04f)
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = 1f - (absOffset * 0.28f)
-                                rotationY = (-pageOffset * 6.5f).coerceIn(-8f, 8f)
-                                cameraDistance = 16f * density
+                                alpha = 1f - (absOffset * 0.20f)
                             }
                         },
                     )
@@ -611,18 +620,20 @@ private fun LookbookFeedContent(
             }
         }
 
-        // Elastic lookbook pagination indicator below the card
+        // Calm tabular lookbook pagination counter below the spread
         if (outfits.size > 1) {
-            item(key = "lookbook_dots") {
+            item(key = "lookbook_page_counter") {
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AtelierElasticPagerIndicator(
+                    EditorialPageCounter(
                         pageCount = outfits.size,
                         currentPage = pagerState.currentPage,
                         currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
-                        modifier = Modifier.testTag("lookbook_dots"),
+                        modifier = Modifier.testTag("lookbook_page_counter"),
                     )
                 }
             }
@@ -636,34 +647,35 @@ private fun LookbookLoadingSkeleton(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(horizontal = 18.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AtelierShimmerSurface(
-                cornerRadius = 8.dp,
+                cornerRadius = 2.dp,
                 modifier = Modifier
                     .width(94.dp)
                     .height(14.dp),
             )
             AtelierShimmerSurface(
-                cornerRadius = 15.dp,
+                cornerRadius = 4.dp,
                 modifier = Modifier
                     .width(136.dp)
                     .height(30.dp),
             )
         }
 
-        AtelierStudioCard(
-            shape = RoundedCornerShape(26.dp),
+        EditorialSection(
             containerColor = semantic.studioCard,
-            contentPadding = PaddingValues(14.dp),
+            showTopDivider = true,
+            showBottomDivider = true,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -675,16 +687,14 @@ private fun LookbookLoadingSkeleton(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 14.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier
-                            .width(92.dp)
-                            .height(28.dp),
+                            .width(148.dp)
+                            .height(16.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 8.dp,
-                        modifier = Modifier
-                            .width(56.dp)
-                            .height(14.dp),
+                        cornerRadius = 4.dp,
+                        modifier = Modifier.size(34.dp),
                     )
                 }
 
@@ -695,7 +705,7 @@ private fun LookbookLoadingSkeleton(
                     contentAlignment = Alignment.Center,
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 22.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier.fillMaxSize(),
                     )
                     AtelierPulseIndicator(size = 80.dp)
@@ -703,17 +713,17 @@ private fun LookbookLoadingSkeleton(
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 10.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth(0.55f)
                             .height(26.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 7.dp,
+                        cornerRadius = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth(0.76f)
                             .height(14.dp),
@@ -725,20 +735,20 @@ private fun LookbookLoadingSkeleton(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 22.dp,
+                        cornerRadius = 4.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(46.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 22.dp,
+                        cornerRadius = 4.dp,
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(44.dp),
+                            .height(46.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 23.dp,
-                        modifier = Modifier.size(44.dp),
+                        cornerRadius = 4.dp,
+                        modifier = Modifier.size(46.dp),
                     )
                 }
             }
@@ -753,7 +763,7 @@ private fun DisplayStageModeSegmentedToggle(
     modifier: Modifier = Modifier,
 ) {
     val entries = DisplayStageMode.entries
-    AtelierSlidingSegmentedPill(
+    EditorialUnderlinedTabs(
         options = entries.map { it.label },
         selectedIndex = entries.indexOf(selectedMode).coerceAtLeast(0),
         onSelectIndex = { index ->
@@ -774,27 +784,30 @@ private fun PagerStepButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = CircleShape,
+        shape = RoundedCornerShape(4.dp),
         color = if (enabled) semantic.studioCard else MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
         modifier = Modifier
             .size(34.dp)
             .pressableScale(enabled = enabled, pressedScale = 0.9f),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = if (isNext) {
-                    Icons.AutoMirrored.Rounded.KeyboardArrowRight
-                } else {
-                    Icons.AutoMirrored.Rounded.KeyboardArrowLeft
-                },
+                painter = painterResource(
+                    if (isNext) {
+                        CoreUiR.drawable.ic_fitfolio_chevron_right
+                    } else {
+                        CoreUiR.drawable.ic_fitfolio_chevron_left
+                    },
+                ),
                 contentDescription = if (isNext) "Next look" else "Previous look",
                 tint = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                 },
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -820,16 +833,16 @@ private fun EdgeAiWildcardFilterBar(
             onValueChange = onQueryChange,
             placeholder = {
                 Text(
-                    text = "Edge-AI mood/occasion filter...",
+                    text = "Mood or occasion filter...",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(4.dp),
             leadingIcon = {
                 Icon(
-                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_search),
                     contentDescription = null,
                     tint = FitFolioThemeTokens.semantic.bronzeAccent,
                     modifier = Modifier.size(16.dp),
@@ -839,8 +852,8 @@ private fun EdgeAiWildcardFilterBar(
                 {
                     IconButton(onClick = onClear) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear AI filter",
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_close),
+                            contentDescription = "Clear filter",
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -853,7 +866,11 @@ private fun EdgeAiWildcardFilterBar(
         FilledTonalButton(
             onClick = onApply,
             enabled = !isApplying && query.isNotBlank(),
-            shape = CircleShape,
+            shape = RoundedCornerShape(4.dp),
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+            ),
             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
         ) {
             if (isApplying) {

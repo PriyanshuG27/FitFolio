@@ -17,7 +17,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,19 +35,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +54,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -71,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,10 +73,9 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
-import com.fitfolio.core.ui.components.AtelierPillChip
-import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
@@ -160,51 +150,74 @@ fun CalendarScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            AtelierTopHeader(
-                eyebrow = "WARDROBE PLANNER",
-                title = "Outfit Calendar",
-                subtitle = uiState.weatherLocationName?.let { "${uiState.displayedMonthTitle} • $it" }
-                    ?: uiState.displayedMonthTitle,
-                onBackClick = onBackClick,
-                actions = {
-                    if (uiState.selectedDateIso != uiState.todayIso && uiState.todayIso.isNotBlank()) {
-                        AtelierPillChip(
-                            label = "Today",
-                            selected = false,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onJumpToToday()
-                            },
-                        )
-                    }
-                    Surface(
-                        onClick = onRefreshWeeklyForecast,
-                        enabled = !uiState.isRefreshingForecast,
-                        shape = CircleShape,
-                        color = semantic.studioCard,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .pressableScale(enabled = !uiState.isRefreshingForecast, pressedScale = 0.92f),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (uiState.isRefreshingForecast) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh 7-day forecast",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp),
-                                )
+            val headerTypography = MaterialTheme.typography.copy(
+                bodySmall = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            )
+            MaterialTheme(typography = headerTypography) {
+                AtelierTopHeader(
+                    eyebrow = "WARDROBE PLANNER",
+                    title = "Outfit Calendar",
+                    subtitle = uiState.weatherLocationName?.let { "${uiState.displayedMonthTitle} · $it" }
+                        ?: uiState.displayedMonthTitle,
+                    onBackClick = onBackClick,
+                    actions = {
+                        if (uiState.selectedDateIso != uiState.todayIso && uiState.todayIso.isNotBlank()) {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onJumpToToday()
+                                },
+                                shape = RoundedCornerShape(4.dp),
+                                color = semantic.studioCard,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .pressableScale(pressedScale = 0.95f),
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Today",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-            )
+                        Surface(
+                            onClick = onRefreshWeeklyForecast,
+                            enabled = !uiState.isRefreshingForecast,
+                            shape = RoundedCornerShape(4.dp),
+                            color = semantic.studioCard,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .pressableScale(enabled = !uiState.isRefreshingForecast, pressedScale = 0.92f),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (uiState.isRefreshingForecast) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_refresh),
+                                        contentDescription = "Refresh 7-day forecast",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(
@@ -227,8 +240,8 @@ fun CalendarScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 0.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("calendar_lazy_list"),
@@ -267,12 +280,18 @@ fun CalendarScreen(
 
                     if (uiState.selectedDayWornLogs.isNotEmpty()) {
                         item(key = "worn_history_header") {
-                            Text(
-                                text = "WORN ON THIS DAY (${uiState.selectedDayWornLogs.size})",
-                                style = FitFolioEditorialText.eyebrow,
-                                color = semantic.bronzeAccent,
-                                modifier = Modifier.padding(top = 4.dp, start = 2.dp),
-                            )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "WORN ON THIS DAY (${uiState.selectedDayWornLogs.size})",
+                                    style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
+                                    color = semantic.bronzeAccent,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                                )
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
                         }
                         items(
                             items = uiState.selectedDayWornLogs,
@@ -288,26 +307,27 @@ fun CalendarScreen(
                     }
 
                     item(key = "favorites_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp, start = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = "SAVED FAVORITES (${uiState.favorites.size})",
-                                style = FitFolioEditorialText.eyebrow,
+                                style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
                                 color = semantic.bronzeAccent,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                            )
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
                             )
                         }
                     }
 
                     if (uiState.favorites.isEmpty()) {
                         item(key = "favorites_empty") {
-                            AtelierStudioCard(
+                            EditorialSection(
                                 containerColor = semantic.studioCard,
-                                contentPadding = PaddingValues(14.dp),
+                                showTopDivider = false,
+                                showBottomDivider = true,
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                             ) {
                                 Text(
                                     text = "No favorite looks saved yet. Tap the heart icon on any outfit in Morning Feed or save a planned look above.",
@@ -354,9 +374,11 @@ private fun CalendarPeriodCard(
     val haptics = LocalHapticFeedback.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
 
-    AtelierStudioCard(
+    EditorialSection(
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(12.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         modifier = Modifier.animateContentSize(
             animationSpec = if (prefersReducedMotion) {
                 snap()
@@ -374,7 +396,7 @@ private fun CalendarPeriodCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
@@ -382,23 +404,25 @@ private fun CalendarPeriodCard(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onStepPeriod(-1)
                     },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     color = semantic.cutoutStage,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .size(32.dp)
                         .pressableScale(pressedScale = 0.92f),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_left),
                             contentDescription = "Previous period",
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
                 Text(
                     text = monthTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Surface(
@@ -406,41 +430,64 @@ private fun CalendarPeriodCard(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onStepPeriod(1)
                     },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     color = semantic.cutoutStage,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .size(32.dp)
                         .pressableScale(pressedScale = 0.92f),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_right),
                             contentDescription = "Next period",
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
             }
-            AtelierPillChip(
-                label = if (isMonthExpanded) "Week" else "Month",
-                selected = isMonthExpanded,
+            Surface(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleMonthExpanded()
                 },
-                modifier = Modifier.testTag("calendar_view_mode_toggle"),
-            )
+                selected = isMonthExpanded,
+                shape = RoundedCornerShape(4.dp),
+                color = if (isMonthExpanded) MaterialTheme.colorScheme.primary else semantic.studioCard,
+                contentColor = if (isMonthExpanded) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                border = BorderStroke(
+                    1.dp,
+                    if (isMonthExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .pressableScale(pressedScale = 0.95f)
+                    .testTag("calendar_view_mode_toggle"),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isMonthExpanded) "Week" else "Month",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             CalendarDateUtil.WEEKDAY_HEADERS.forEach { dow ->
                 Text(
-                    text = dow,
+                    text = dow.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -450,12 +497,17 @@ private fun CalendarPeriodCard(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             dayCells.chunked(7).forEach { weekRow ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     weekRow.forEach { cell ->
                         CalendarDayCell(
@@ -488,40 +540,28 @@ private fun CalendarDayCell(
     }
     val targetBgColor = when {
         cell.isSelected -> MaterialTheme.colorScheme.primary
-        cell.isToday -> semantic.bronzeSoft
-        else -> semantic.cutoutStage.copy(alpha = if (cell.isInDisplayedMonth) 0.72f else 0.32f)
-    }
-    val targetBorderColor = when {
-        cell.isSelected -> MaterialTheme.colorScheme.primary
-        cell.isToday -> semantic.bronzeAccent
-        else -> MaterialTheme.colorScheme.outlineVariant
+        cell.isToday -> semantic.bronzeSoft.copy(alpha = 0.6f)
+        else -> Color.Transparent
     }
     val bgColor by animateColorAsState(
         targetValue = targetBgColor,
         animationSpec = colorSpec,
         label = "calendarDayBg",
     )
-    val borderColor by animateColorAsState(
-        targetValue = targetBorderColor,
-        animationSpec = colorSpec,
-        label = "calendarDayBorder",
-    )
     val textColor = when {
         cell.isSelected -> MaterialTheme.colorScheme.onPrimary
+        cell.isToday -> semantic.bronzeAccent
         cell.isInDisplayedMonth -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     }
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(4.dp),
         color = bgColor,
-        border = BorderStroke(
-            width = if (cell.isSelected || cell.isToday) 1.dp else 0.5.dp,
-            color = borderColor,
-        ),
+        shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = 52.dp)
+            .defaultMinSize(minHeight = 50.dp)
             .pressableScale(pressedScale = 0.94f)
             .testTag("calendar_day_${cell.dateIso}")
             .semantics { selected = cell.isSelected },
@@ -533,7 +573,7 @@ private fun CalendarDayCell(
         ) {
             Text(
                 text = cell.dayOfMonth.toString(),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 color = textColor,
                 maxLines = 1,
             )
@@ -541,7 +581,7 @@ private fun CalendarDayCell(
                 val isRainy = cell.forecast.precipProbPct >= 50
                 Text(
                     text = if (isRainy) "${cell.forecast.tempMaxC.roundToInt()}°☂" else "${cell.forecast.tempMaxC.roundToInt()}°",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (cell.isSelected) {
                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                     } else {
@@ -551,14 +591,17 @@ private fun CalendarDayCell(
                 )
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth(0.58f)
+                    .height(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (cell.hasPlannedOutfit) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
+                            .weight(1f)
+                            .height(2.dp)
                             .background(
                                 if (cell.isSelected) MaterialTheme.colorScheme.onPrimary
                                 else semantic.bronzeAccent,
@@ -568,11 +611,22 @@ private fun CalendarDayCell(
                 if (cell.woreCount > 0) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
+                            .weight(1f)
+                            .height(2.dp)
                             .background(
                                 if (cell.isSelected) MaterialTheme.colorScheme.onPrimary
-                                else semantic.scorePositiveContent,
+                                else MaterialTheme.colorScheme.primary,
+                            ),
+                    )
+                }
+                if (!cell.hasPlannedOutfit && cell.woreCount == 0 && cell.isToday) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(2.dp)
+                            .background(
+                                if (cell.isSelected) MaterialTheme.colorScheme.onPrimary
+                                else semantic.bronzeAccent.copy(alpha = 0.55f),
                             ),
                     )
                 }
@@ -590,90 +644,83 @@ private fun SelectedDaySummaryRow(
     val semantic = FitFolioThemeTokens.semantic
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val label = CalendarDateUtil.formatShortDate(selectedDateIso)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    EditorialSection(
+        containerColor = MaterialTheme.colorScheme.background,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(end = 8.dp),
         ) {
-            AnimatedContent(
-                targetState = label,
-                transitionSpec = {
-                    if (prefersReducedMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        (fadeIn(tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)) togetherWith
-                            fadeOut(tween(durationMillis = 150, easing = FitFolioMotion.EditorialEase)))
-                            .using(SizeTransform(clip = false))
-                    }
-                },
-                label = "selectedDayLabel",
-            ) { dayLabel ->
-                Text(
-                    text = dayLabel,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-            }
-            AnimatedVisibility(
-                visible = selectedDateIso == todayIso,
-                enter = if (prefersReducedMotion) {
-                    EnterTransition.None
-                } else {
-                    fadeIn(tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase))
-                },
-                exit = if (prefersReducedMotion) {
-                    ExitTransition.None
-                } else {
-                    fadeOut(tween(durationMillis = 140, easing = FitFolioMotion.EditorialEase))
-                },
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 8.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = semantic.bronzeSoft,
+                AnimatedContent(
+                    targetState = label,
+                    transitionSpec = {
+                        if (prefersReducedMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(tween(durationMillis = 220, easing = FitFolioMotion.EditorialEase)) togetherWith
+                                fadeOut(tween(durationMillis = 150, easing = FitFolioMotion.EditorialEase)))
+                                .using(SizeTransform(clip = false))
+                        }
+                    },
+                    label = "selectedDayLabel",
+                ) { dayLabel ->
+                    Text(
+                        text = dayLabel,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+                AnimatedVisibility(
+                    visible = selectedDateIso == todayIso,
+                    enter = if (prefersReducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase))
+                    },
+                    exit = if (prefersReducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(tween(durationMillis = 140, easing = FitFolioMotion.EditorialEase))
+                    },
                 ) {
                     Text(
-                        text = "Today",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "· TODAY",
+                        style = FitFolioEditorialText.eyebrow,
                         color = semantic.bronzeAccent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
                     )
                 }
             }
-        }
-        if (forecast != null) {
-            Surface(
-                shape = CircleShape,
-                color = semantic.studioCard,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.weight(1f, fill = false),
-            ) {
-                val summaryPart = forecast.conditionSummary.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            if (forecast != null) {
+                val summaryPart = forecast.conditionSummary.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.weight(1f, fill = false),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     EditorialRollingCounter(
                         value = forecast.tempMinC.roundToInt(),
                         suffix = "–",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     EditorialRollingCounter(
                         value = forecast.tempMaxC.roundToInt(),
                         suffix = "°C",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = " • ${forecast.precipProbPct}% rain$summaryPart",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = " · ${forecast.precipProbPct}% rain$summaryPart",
+                        style = FitFolioEditorialText.tabularSpec,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -710,9 +757,11 @@ private fun PlannedDaySectionCard(
         cachedHeroByDate[uiState.selectedDateIso] = plannedUi
     }
 
-    AtelierStudioCard(
+    EditorialSection(
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(14.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         modifier = Modifier.animateContentSize(
             animationSpec = if (prefersReducedMotion) {
                 snap()
@@ -765,22 +814,16 @@ private fun PlannedDaySectionCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = semantic.scorePositiveContainer,
-                        ) {
-                            Text(
-                                text = heroPlanned.planned.lane.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = semantic.scorePositiveContent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
+                        Text(
+                            text = heroPlanned.planned.lane.displayName.uppercase(),
+                            style = FitFolioEditorialText.eyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         heroPlanned.resolvedCandidate?.let { cand ->
                             EditorialRollingCounter(
                                 value = cand.score.roundToInt(),
                                 suffix = " Match",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
                                 color = semantic.scorePositiveContent,
                             )
                         }
@@ -822,10 +865,18 @@ private fun PlannedDaySectionCard(
                                     onMarkPlannedAsWorn()
                                 },
                                 enabled = !uiState.isSubmittingAction,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                ),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Wore This", maxLines = 1)
                             }
@@ -836,10 +887,15 @@ private fun PlannedDaySectionCard(
                                 onSavePlannedAsFavorite()
                             },
                             enabled = !uiState.isSubmittingAction,
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_heart),
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Favorite", maxLines = 1)
                         }
@@ -849,7 +905,8 @@ private fun PlannedDaySectionCard(
                                 onClearPlannedOutfit()
                             },
                             enabled = !uiState.isSubmittingAction,
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         ) {
                             Text("Clear", maxLines = 1)
                         }
@@ -858,7 +915,8 @@ private fun PlannedDaySectionCard(
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = { onOpenMannequinStudio(heroPlanned.planned) },
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(
@@ -890,10 +948,14 @@ private fun PlannedDaySectionCard(
         Button(
             onClick = onAutoPlanDay,
             enabled = !uiState.isAutoPlanning && !uiState.isSubmittingAction,
-            shape = CircleShape,
+            shape = RoundedCornerShape(4.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -911,7 +973,9 @@ private fun PlannedDaySectionCard(
                 Text("Planning...", maxLines = 1)
             } else {
                 Icon(
-                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_sparkles),
+                    painter = painterResource(
+                        if (plannedUi == null) CoreUiR.drawable.ic_fitfolio_plus else CoreUiR.drawable.ic_fitfolio_refresh,
+                    ),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -933,9 +997,11 @@ private fun WornHistoryCard(
     onSaveAsFavorite: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    AtelierStudioCard(
+    EditorialSection(
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(12.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -949,20 +1015,25 @@ private fun WornHistoryCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val tempNote = entry.log.tempC?.let { " • ${it.roundToInt()}°C" }.orEmpty()
+                val tempNote = entry.log.tempC?.let { " · ${it.roundToInt()}°C" }.orEmpty()
                 Text(
                     text = "${entry.log.lane.displayName}$tempNote",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = FitFolioEditorialText.tabularSpec,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             OutlinedButton(
                 onClick = onSaveAsFavorite,
                 enabled = !isBusy,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(14.dp))
+                Icon(
+                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_heart),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Save", style = MaterialTheme.typography.labelMedium)
             }
@@ -985,9 +1056,11 @@ private fun FavoriteLookCard(
     onDeleteFavorite: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    AtelierStudioCard(
+    EditorialSection(
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(12.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1014,20 +1087,26 @@ private fun FavoriteLookCard(
                 OutlinedButton(
                     onClick = onScheduleToSelectedDay,
                     enabled = !isBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("schedule_favorite_${favUi.favorite.id}"),
                 ) {
-                    Text("Plan for $selectedDateLabel", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text(
+                        text = "Plan for $selectedDateLabel",
+                        style = FitFolioEditorialText.tabularSpec,
+                        maxLines = 1,
+                    )
                 }
                 IconButton(
                     onClick = onDeleteFavorite,
                     enabled = !isBusy,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Delete,
+                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_delete),
                         contentDescription = "Delete favorite ${favUi.favorite.title}",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1058,9 +1137,10 @@ private fun GarmentThumbnailStrip(
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenGarmentDetail(garment.id)
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(4.dp),
                 color = FitFolioThemeTokens.semantic.cutoutStage,
                 border = BorderStroke(1.dp, FitFolioThemeTokens.semantic.cutoutBorder),
+                shadowElevation = 0.dp,
                 modifier = Modifier.pressableScale(pressedScale = 0.96f),
             ) {
                 Row(
@@ -1072,7 +1152,7 @@ private fun GarmentThumbnailStrip(
                         imageCutoutPath = garment.imageCutoutPath,
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
-                        cornerRadius = 10.dp,
+                        cornerRadius = 2.dp,
                         showFrame = false,
                         sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
                         modifier = Modifier.size(34.dp),

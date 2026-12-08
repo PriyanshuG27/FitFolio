@@ -938,7 +938,7 @@ class MorningFeedViewModel internal constructor(
                 } else {
                     ctrl.copy(
                         loadingTipOutfitKey = null,
-                        feedbackBanner = "No Edge-AI styling tip available right now.",
+                        feedbackBanner = "No styling note available right now.",
                     )
                 }
             }
