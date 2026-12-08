@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -13,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,22 +29,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,7 +48,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,15 +56,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,15 +82,14 @@ import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.LookArchetypeNamer
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
-import com.fitfolio.core.ui.theme.perspectiveTiltCard
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlin.math.roundToInt
 
 /**
- * Editorial lookbook card featuring a warm-oat studio flat-lay composition,
- * Instrument Serif look archetype headline, collapsible perceptual score breakdown,
- * 4-level tap-rating bar, smart swap diagnosis, Edge-AI styling tips, and tactile pill actions.
+ * Full-bleed editorial lookbook spread featuring a matte cutout stage, Instrument Serif
+ * garment-grounded title, collapsible tabular score ledger, 4-level tap-rating tabs,
+ * smart swap diagnosis, styling notes, and `4.dp` architectural actions.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -138,133 +129,130 @@ fun OutfitCandidateCard(
         LookArchetypeNamer.describe(outfit, laneHint)
     }
 
-    AtelierStudioCard(
+    EditorialSection(
         modifier = modifier,
-        shape = RoundedCornerShape(26.dp),
         containerColor = semantic.studioCard,
-        contentPadding = PaddingValues(14.dp),
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (isPlannedForToday) {
-                Surface(
-                    shape = CircleShape,
-                    color = semantic.bronzeSoft,
-                    border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.35f)),
+                Row(
                     modifier = Modifier.testTag("planned_for_today_badge"),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fitfolio_calendar),
-                            contentDescription = null,
-                            tint = semantic.bronzeAccent,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "Planned for Today",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = semantic.bronzeAccent,
-                            maxLines = 1,
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_fitfolio_calendar),
+                        contentDescription = null,
+                        tint = semantic.bronzeAccent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "Planned for Today",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = semantic.bronzeAccent,
+                        maxLines = 1,
+                    )
                 }
             }
 
-            // 1. Score (tappable to toggle breakdown) + Untried badge + piece count + optional Favorite toggle
+            // 1. Inline tabular ledger: Match score (collapsible breakdown) · Untried · piece count + Favorite toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        onClick = { showScoreBreakdown = !showScoreBreakdown },
-                        shape = CircleShape,
-                        color = semantic.scorePositiveContainer,
-                        modifier = Modifier.pressableScale(pressedScale = 0.96f),
+                    Row(
+                        modifier = Modifier
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (showScoreBreakdown) "Hide score breakdown" else "Show score breakdown",
+                                onClick = { showScoreBreakdown = !showScoreBreakdown },
+                            )
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            EditorialRollingCounter(
-                                value = outfit.score.roundToInt(),
-                                suffix = " Match",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = semantic.scorePositiveContent,
-                            )
-                            Icon(
-                                imageVector = if (showScoreBreakdown) {
-                                    Icons.Rounded.KeyboardArrowUp
+                        EditorialRollingCounter(
+                            value = outfit.score.roundToInt(),
+                            suffix = " Match",
+                            style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                            color = semantic.scorePositiveContent,
+                        )
+                        Icon(
+                            painter = painterResource(
+                                if (showScoreBreakdown) {
+                                    R.drawable.ic_fitfolio_chevron_up
                                 } else {
-                                    Icons.Rounded.KeyboardArrowDown
+                                    R.drawable.ic_fitfolio_chevron_down
                                 },
-                                contentDescription = null,
-                                tint = semantic.scorePositiveContent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    if (outfit.isUntriedMatch) {
-                        Surface(
-                            shape = CircleShape,
-                            color = semantic.untriedBadgeContainer,
-                        ) {
-                            Text(
-                                text = "Untried Match",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = semantic.untriedBadgeContent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val pieceCount = outfit.garments().size
-                    Text(
-                        text = "$pieceCount ${if (pieceCount == 1) "piece" else "pieces"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (onToggleFavorite != null) {
-                        AtelierHeartBurstButton(
-                            isFavorite = isFavorite,
-                            onToggle = { onToggleFavorite(outfit) },
-                            enabled = !isFeedbackBusy,
-                            modifier = Modifier.testTag("favorite_toggle_button"),
+                            ),
+                            contentDescription = null,
+                            tint = semantic.scorePositiveContent,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
+                    if (outfit.isUntriedMatch) {
+                        Text(
+                            text = " · ",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Untried Match",
+                            style = FitFolioEditorialText.tabularSpec,
+                            color = semantic.untriedBadgeContent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val pieceCount = outfit.garments().size
+                    Text(
+                        text = " · ",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "$pieceCount ${if (pieceCount == 1) "piece" else "pieces"}",
+                        style = FitFolioEditorialText.tabularSpec,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                if (onToggleFavorite != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    AtelierHeartBurstButton(
+                        isFavorite = isFavorite,
+                        onToggle = { onToggleFavorite(outfit) },
+                        enabled = !isFeedbackBusy,
+                        modifier = Modifier.testTag("favorite_toggle_button"),
+                    )
                 }
             }
 
-            // 2. Warm Oat Lookbook Studio Stage (Flat-lay or Mannequin composition + Serif title)
+            // 2. Matte Cutout Stage (Flat-lay or Mannequin composition + Instrument Serif title)
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(2.dp),
                 color = semantic.cutoutStage,
                 border = BorderStroke(1.dp, semantic.cutoutBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .perspectiveTiltCard(maxTiltDeg = 2.2f),
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (onOpenStudio != null) {
                         Row(
@@ -275,9 +263,10 @@ fun OutfitCandidateCard(
                             Surface(
                                 onClick = onOpenStudio,
                                 enabled = !isFeedbackBusy,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
                                 color = semantic.studioCard,
-                                border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.35f)),
+                                border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.45f)),
+                                shadowElevation = 0.dp,
                                 modifier = Modifier.pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.95f),
                             ) {
                                 Row(
@@ -343,21 +332,23 @@ fun OutfitCandidateCard(
                     }
 
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        horizontalAlignment = Alignment.Start,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
                     ) {
                         Text(
                             text = archetype.title,
                             style = FitFolioEditorialText.lookTitle,
                             color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
+                            textAlign = TextAlign.Start,
                         )
                         Text(
                             text = archetype.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
+                            textAlign = TextAlign.Start,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -365,7 +356,7 @@ fun OutfitCandidateCard(
                 }
             }
 
-            // 3. Swap comparison card ("Looks Better" / "Original Better") OR 4-level tap-rating bar
+            // 3. Swap comparison ("Looks Better" / "Original Better") OR 4-level segmented rating tabs
             AnimatedVisibility(
                 visible = swapComparison != null,
                 enter = fadeIn() + expandVertically(),
@@ -375,9 +366,10 @@ fun OutfitCandidateCard(
                     val newScore = outfit.score.roundToInt()
                     val oldScore = swapComparison.originalOutfit.score.roundToInt()
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(4.dp),
                         color = semantic.bronzeSoft.copy(alpha = 0.55f),
                         border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.28f)),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -392,7 +384,7 @@ fun OutfitCandidateCard(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "SWAPPED ${swapComparison.swappedSlot.displayName().uppercase()} • WAS ${swapComparison.replacedPieceName.uppercase()}",
+                                    text = "SWAPPED ${swapComparison.swappedSlot.displayName().uppercase()} · WAS ${swapComparison.replacedPieceName.uppercase()}",
                                     style = FitFolioEditorialText.eyebrow,
                                     color = semantic.bronzeAccent,
                                     maxLines = 1,
@@ -402,7 +394,7 @@ fun OutfitCandidateCard(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "$newScore vs $oldScore orig",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = FitFolioEditorialText.tabularSpec,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -414,7 +406,7 @@ fun OutfitCandidateCard(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Check,
+                                            painter = painterResource(R.drawable.ic_fitfolio_check),
                                             contentDescription = null,
                                             tint = semantic.scorePositiveContent,
                                             modifier = Modifier.size(16.dp),
@@ -437,8 +429,9 @@ fun OutfitCandidateCard(
                                                 onRateSwap(true)
                                             },
                                             enabled = !isFeedbackBusy,
-                                            shape = CircleShape,
+                                            shape = RoundedCornerShape(4.dp),
                                             color = semantic.scorePositiveContainer,
+                                            shadowElevation = 0.dp,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .defaultMinSize(minHeight = 40.dp)
@@ -450,7 +443,7 @@ fun OutfitCandidateCard(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Check,
+                                                    painter = painterResource(R.drawable.ic_fitfolio_check),
                                                     contentDescription = null,
                                                     tint = semantic.scorePositiveContent,
                                                     modifier = Modifier.size(15.dp),
@@ -470,9 +463,10 @@ fun OutfitCandidateCard(
                                                 onRateSwap(false)
                                             },
                                             enabled = !isFeedbackBusy,
-                                            shape = CircleShape,
+                                            shape = RoundedCornerShape(4.dp),
                                             color = semantic.studioCard,
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            shadowElevation = 0.dp,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .defaultMinSize(minHeight = 40.dp)
@@ -520,7 +514,7 @@ fun OutfitCandidateCard(
                 }
             }
 
-            // 4. Weakest-piece diagnosis & 1-tap swap chips
+            // 4. Weakest-piece diagnosis & 1-tap architectural swap triggers
             val diagnosis = outfit.weakestPieceDiagnosis?.takeIf { it.mismatchProbability > 0.65 }
             AnimatedVisibility(
                 visible = diagnosis != null,
@@ -529,8 +523,10 @@ fun OutfitCandidateCard(
             ) {
                 if (diagnosis != null) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(4.dp),
                         color = semantic.laundryContainer,
+                        border = BorderStroke(1.dp, semantic.laundryContent.copy(alpha = 0.2f)),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -553,7 +549,7 @@ fun OutfitCandidateCard(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${diagnosis.slot.displayName()} ${(diagnosis.mismatchProbability * 100).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = FitFolioEditorialText.tabularSpec,
                                     color = semantic.laundryContent.copy(alpha = 0.85f),
                                 )
                             }
@@ -561,13 +557,15 @@ fun OutfitCandidateCard(
                             if (topSwaps.isNotEmpty()) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     topSwaps.forEachIndexed { index, swapId ->
                                         val candidateLabel = swapCandidateLabels[swapId]
                                             ?.takeIf { it.isNotBlank() }
                                             ?: "${diagnosis.slot.displayName()} #${index + 1}"
-                                        AssistChip(
+                                        SwapDiagnosisButton(
+                                            label = "Swap: $candidateLabel",
+                                            enabled = !isFeedbackBusy,
                                             onClick = {
                                                 if (onInstantSwapSuggestion != null) {
                                                     onInstantSwapSuggestion(diagnosis.slot, swapId)
@@ -575,36 +573,14 @@ fun OutfitCandidateCard(
                                                     onSwapOnePiece(diagnosis.slot)
                                                 }
                                             },
-                                            enabled = !isFeedbackBusy,
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_fitfolio_swap),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "Swap: $candidateLabel",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            },
                                         )
                                     }
                                 }
                             } else {
-                                AssistChip(
-                                    onClick = { onSwapOnePiece(diagnosis.slot) },
+                                SwapDiagnosisButton(
+                                    label = "Swap ${diagnosis.slot.displayName()}",
                                     enabled = !isFeedbackBusy,
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_fitfolio_swap),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    label = { Text("Swap ${diagnosis.slot.displayName()}", maxLines = 1) },
+                                    onClick = { onSwapOnePiece(diagnosis.slot) },
                                 )
                             }
                         }
@@ -612,84 +588,96 @@ fun OutfitCandidateCard(
                 }
             }
 
-            // 5. Edge-AI styling tip or prompt
+            // 5. Styling Note (plain editorial copy without sparkle clichés)
             if (!stylingTip.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(4.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fitfolio_sparkles),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(16.dp),
+                        Text(
+                            text = "STYLING NOTE",
+                            style = FitFolioEditorialText.eyebrow,
+                            color = semantic.bronzeAccent,
                         )
                         Text(
                             text = stylingTip,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
             } else if (edgeAiAvailable && onRequestStylingTip != null) {
-                AssistChip(
+                OutlinedButton(
                     onClick = onRequestStylingTip,
                     enabled = !isLoadingStylingTip && !isFeedbackBusy,
-                    shape = CircleShape,
-                    leadingIcon = {
-                        if (isLoadingStylingTip) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_fitfolio_sparkles),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = if (isLoadingStylingTip) "Getting styling tip..." else "Edge-AI Styling Tip",
-                            maxLines = 1,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                ) {
+                    if (isLoadingStylingTip) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
                         )
-                    },
-                )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (isLoadingStylingTip) "Getting styling note..." else "Styling Note",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
             }
 
-            // 6. Collapsible scoring metric breakdown drawer (toggled via "XX Match" pill)
+            // 6. Collapsible ·-separated tabular score breakdown
             AnimatedVisibility(
                 visible = showScoreBreakdown,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
+                val breakdownMetrics = buildList {
+                    add("Color ${outfit.colorScore.roundToInt()}")
+                    add("Fit ${outfit.silhouetteScore.roundToInt()}")
+                    add("Shoes ${outfit.footwearScore.roundToInt()}")
+                    add("Face ${outfit.faceScore.roundToInt()}")
+                    outfit.neuralScore?.let { neural ->
+                        add("Neural ${neural.roundToInt()}")
+                    }
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        ScoreMetricPill("Color ${outfit.colorScore.roundToInt()}", outfit.colorScore)
-                        ScoreMetricPill("Fit ${outfit.silhouetteScore.roundToInt()}", outfit.silhouetteScore)
-                        ScoreMetricPill("Shoes ${outfit.footwearScore.roundToInt()}", outfit.footwearScore)
-                        ScoreMetricPill("Face ${outfit.faceScore.roundToInt()}", outfit.faceScore)
-                        outfit.neuralScore?.let { neural ->
-                            ScoreMetricPill("Neural ${neural.roundToInt()}", neural)
+                        breakdownMetrics.forEachIndexed { index, metric ->
+                            if (index > 0) {
+                                Text(
+                                    text = " · ",
+                                    style = FitFolioEditorialText.tabularSpec,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = metric,
+                                style = FitFolioEditorialText.tabularSpec,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
                         }
                     }
                     Text(
@@ -704,7 +692,7 @@ fun OutfitCandidateCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 7. Editorial Pill Action Bar (Swap 1 + Wore This + compact Never Pair icon button)
+            // 7. Architectural Action Bar (Swap 1 + Wore This + Never Pair)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -713,7 +701,7 @@ fun OutfitCandidateCard(
                 OutlinedButton(
                     onClick = { showSlotPicker = true },
                     enabled = !isFeedbackBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     modifier = Modifier
@@ -740,10 +728,14 @@ fun OutfitCandidateCard(
                         onWoreThis()
                     },
                     enabled = !isFeedbackBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     modifier = Modifier
@@ -752,7 +744,7 @@ fun OutfitCandidateCard(
                         .pressableScale(enabled = !isFeedbackBusy),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        painter = painterResource(R.drawable.ic_fitfolio_check),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -767,9 +759,10 @@ fun OutfitCandidateCard(
                 Surface(
                     onClick = onNeverPair,
                     enabled = !isFeedbackBusy,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .size(46.dp)
                         .pressableScale(enabled = !isFeedbackBusy, pressedScale = 0.92f),
@@ -794,6 +787,7 @@ fun OutfitCandidateCard(
     if (showSlotPicker) {
         AlertDialog(
             onDismissRequest = { showSlotPicker = false },
+            shape = MaterialTheme.shapes.large,
             containerColor = MaterialTheme.colorScheme.background,
             title = {
                 Text(
@@ -825,7 +819,8 @@ fun OutfitCandidateCard(
                                 showSlotPicker = false
                                 onSwapOnePiece(slot)
                             },
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("${slot.displayName()}: $label", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -841,7 +836,11 @@ fun OutfitCandidateCard(
                                 showSlotPicker = false
                                 onOpenStudio()
                             },
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(4.dp),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp,
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(
@@ -865,6 +864,46 @@ fun OutfitCandidateCard(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SwapDiagnosisButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(4.dp),
+        color = semantic.studioCard,
+        border = BorderStroke(1.dp, semantic.laundryContent.copy(alpha = 0.35f)),
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .pressableScale(enabled = enabled, pressedScale = 0.96f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_fitfolio_swap),
+                contentDescription = null,
+                tint = semantic.laundryContent,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1081,10 +1120,10 @@ private fun FlatLayPieceFrame(
     Surface(
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(2.dp),
         color = semantic.studioCard,
         border = BorderStroke(1.dp, semantic.cutoutBorder),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .graphicsLayer { rotationZ = tiltDegrees }
             .pressableScale(enabled = onClick != null, pressedScale = 0.96f),
@@ -1094,7 +1133,7 @@ private fun FlatLayPieceFrame(
                 imageCutoutPath = garment.imageCutoutPath,
                 contentDescription = garment.name,
                 slotFallback = garment.slot,
-                cornerRadius = 12.dp,
+                cornerRadius = 2.dp,
                 showFrame = false,
                 sharedKey = sharedKey,
                 modifier = Modifier.matchParentSize(),
@@ -1102,10 +1141,10 @@ private fun FlatLayPieceFrame(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(5.dp)
-                    .clip(CircleShape)
-                    .background(semantic.studioCard.copy(alpha = 0.9f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(semantic.studioCard.copy(alpha = 0.92f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = garment.slot.displayName(),
@@ -1130,12 +1169,13 @@ private fun OutfitRatingBar(
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = Alignment.Start,
     ) {
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -1198,10 +1238,11 @@ private fun OutfitRatingBar(
                             onRateOutfit(level)
                         },
                         enabled = enabled,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(4.dp),
                         color = containerColor,
                         contentColor = contentColor,
                         border = BorderStroke(1.dp, borderColor),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 36.dp)
@@ -1234,82 +1275,24 @@ private fun OutfitRatingBar(
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = semantic.scorePositiveContainer,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = semantic.scorePositiveContent,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = "Saved to personal taste",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semantic.scorePositiveContent,
-                        maxLines = 1,
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_fitfolio_check),
+                    contentDescription = null,
+                    tint = semantic.scorePositiveContent,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = "Saved to personal taste",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.scorePositiveContent,
+                    maxLines = 1,
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun ScoreMetricPill(
-    text: String,
-    score: Double,
-) {
-    val semantic = FitFolioThemeTokens.semantic
-    val prefersReducedMotion = rememberPrefersReducedMotion()
-    var revealed by remember { mutableStateOf(prefersReducedMotion) }
-    LaunchedEffect(Unit) {
-        revealed = true
-    }
-    val targetFraction = (score / 100.0).toFloat().coerceIn(0f, 1f)
-    val animatedFraction by animateFloatAsState(
-        targetValue = if (revealed) targetFraction else 0f,
-        animationSpec = if (prefersReducedMotion) {
-            snap()
-        } else {
-            tween(durationMillis = 420, easing = FitFolioMotion.EditorialEase)
-        },
-        label = "scoreMetricBar",
-    )
-    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val fillColor = semantic.bronzeAccent.copy(alpha = 0.78f)
-
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .drawBehind {
-                    val barH = 2.dp.toPx()
-                    val y = size.height - barH
-                    drawRect(
-                        color = trackColor,
-                        topLeft = Offset(0f, y),
-                        size = Size(size.width, barH),
-                    )
-                    drawRect(
-                        color = fillColor,
-                        topLeft = Offset(0f, y),
-                        size = Size(size.width * animatedFraction, barH),
-                    )
-                }
-                .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
-        )
     }
 }
 
@@ -1329,6 +1312,7 @@ fun SwapOnePieceBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
@@ -1339,7 +1323,7 @@ fun SwapOnePieceBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "CURATED ALTERNATIVES",
+                text = "SWAP OPTIONS",
                 style = FitFolioEditorialText.eyebrow,
                 color = FitFolioThemeTokens.semantic.bronzeAccent,
             )
@@ -1347,6 +1331,7 @@ fun SwapOnePieceBottomSheet(
                 text = "Swap ${slot.displayName()}",
                 style = MaterialTheme.typography.headlineMedium,
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (candidates.isEmpty()) {
                 Text(
                     text = "No other ${slot.displayName().lowercase()} options pass weather, lane, and formality rules right now.",
@@ -1355,66 +1340,67 @@ fun SwapOnePieceBottomSheet(
                 )
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    items(
+                    itemsIndexed(
                         items = candidates,
-                        key = { OutfitActionHelper.outfitKey(it) },
-                    ) { candidate ->
+                        key = { _, candidate -> OutfitActionHelper.outfitKey(candidate) },
+                    ) { index, candidate ->
                         val swappedItem: Garment? = candidate.slotGarment(slot)
-                        AtelierStudioCard(
+                        Surface(
                             onClick = { onSelectCandidate(candidate) },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = FitFolioThemeTokens.semantic.studioCard,
-                            contentPadding = PaddingValues(12.dp),
+                            shape = RectangleShape,
+                            color = MaterialTheme.colorScheme.background,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                if (swappedItem != null) {
-                                    CutoutImage(
-                                        imageCutoutPath = swappedItem.imageCutoutPath,
-                                        contentDescription = swappedItem.name,
-                                        slotFallback = slot,
-                                        cornerRadius = 14.dp,
-                                        modifier = Modifier.size(58.dp),
-                                    )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (index > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = swappedItem?.name ?: if (slot == GarmentSlot.ACCESSORY) {
-                                            "No accessory"
-                                        } else {
-                                            "No outer layer"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = swappedItem?.let {
-                                            "${it.primaryColor.displayName()} • ${it.fit.displayName()}"
-                                        } ?: if (slot == GarmentSlot.ACCESSORY) {
-                                            "Wear outfit without accessory"
-                                        } else {
-                                            "Wear outfit without outer layer"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = FitFolioThemeTokens.semantic.scorePositiveContainer,
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
+                                    if (swappedItem != null) {
+                                        CutoutImage(
+                                            imageCutoutPath = swappedItem.imageCutoutPath,
+                                            contentDescription = swappedItem.name,
+                                            slotFallback = slot,
+                                            cornerRadius = 2.dp,
+                                            modifier = Modifier.size(56.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = swappedItem?.name ?: if (slot == GarmentSlot.ACCESSORY) {
+                                                "No accessory"
+                                            } else {
+                                                "No outer layer"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = swappedItem?.let {
+                                                "${it.primaryColor.displayName()} · ${it.fit.displayName()}"
+                                            } ?: if (slot == GarmentSlot.ACCESSORY) {
+                                                "Wear outfit without accessory"
+                                            } else {
+                                                "Wear outfit without outer layer"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     Text(
-                                        text = "${candidate.score.roundToInt()}",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        text = "${candidate.score.roundToInt()} Match",
+                                        style = FitFolioEditorialText.tabularSpec,
                                         color = FitFolioThemeTokens.semantic.scorePositiveContent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     )
                                 }
                             }
@@ -1436,6 +1422,7 @@ fun NeverPairDialog(
     onConfirmNeverPair: (itemId1: String, itemId2: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val semantic = FitFolioThemeTokens.semantic
     val garments = remember(outfit) { outfit.garments() }
     val selectedIds = remember(outfit) {
         mutableStateListOf<String>().apply {
@@ -1448,6 +1435,7 @@ fun NeverPairDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
         containerColor = MaterialTheme.colorScheme.background,
         title = {
             Text(
@@ -1464,11 +1452,11 @@ fun NeverPairDialog(
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     garments.forEach { garment ->
                         val isSelected = garment.id in selectedIds
-                        FilterChip(
+                        Surface(
                             selected = isSelected,
                             onClick = {
                                 if (isSelected) {
@@ -1482,10 +1470,45 @@ fun NeverPairDialog(
                                     selectedIds.add(garment.id)
                                 }
                             },
-                            label = {
-                                Text("${garment.slot.displayName()}: ${garment.name}", maxLines = 1)
-                            },
-                        )
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else semantic.studioCard,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_fitfolio_check),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "${garment.slot.displayName()}: ${garment.name}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1498,7 +1521,11 @@ fun NeverPairDialog(
                     }
                 },
                 enabled = selectedIds.size == 2,
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 0.dp,
+                    pressedElevation = 0.dp,
+                ),
             ) {
                 Text("Never Pair")
             }

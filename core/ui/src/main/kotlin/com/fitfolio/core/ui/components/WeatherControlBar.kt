@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -12,22 +13,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -47,13 +45,14 @@ import androidx.compose.ui.unit.dp
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 import kotlin.math.roundToInt
 
 /**
- * 5-lane daily editorial capsule selector strip ordered for quick morning switching.
+ * 5-lane daily editorial hairline-underlined tab selector ordered for quick morning switching.
  */
 @Composable
 fun OccasionLaneSelector(
@@ -68,24 +67,20 @@ fun OccasionLaneSelector(
         OccasionLane.OUTING,
     ),
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        availableLanes.forEach { lane ->
-            AtelierPillChip(
-                label = lane.displayName,
-                selected = lane == selectedLane,
-                onClick = { onSelectLane(lane) },
-            )
-        }
-    }
+    if (availableLanes.isEmpty()) return
+    EditorialUnderlinedTabs(
+        options = availableLanes.map { it.displayName },
+        selectedIndex = availableLanes.indexOf(selectedLane).coerceAtLeast(0),
+        onSelectIndex = { index ->
+            availableLanes.getOrNull(index)?.let(onSelectLane)
+        },
+        modifier = modifier,
+        scrollable = true,
+    )
 }
 
 /**
- * Compact weather status pill summarizing cached/manual offline conditions (`18°C • Dry`).
+ * Compact flat architectural weather readout summarizing cached/manual offline conditions (`21°C · Dry`).
  */
 @Composable
 fun WeatherPill(
@@ -96,7 +91,7 @@ fun WeatherPill(
     val isRainy = weather.precipProb > 50.0
     val label = buildString {
         append("${weather.tempC.roundToInt()}°C")
-        append(" • ")
+        append(" · ")
         if (isRainy) {
             append("Rain ${weather.precipProb.roundToInt()}%")
         } else {
@@ -110,12 +105,13 @@ fun WeatherPill(
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .pressableScale(pressedScale = 0.95f),
-        shape = CircleShape,
+        shape = RoundedCornerShape(4.dp),
         color = semantic.studioCard,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -168,6 +164,7 @@ fun WeatherOverrideSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
@@ -179,7 +176,7 @@ fun WeatherOverrideSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (onRefreshLiveWeather != null) {
-                OpenMeteoLiveWeatherCard(
+                OpenMeteoLiveWeatherSection(
                     cityName = cityName,
                     presetCities = presetCities,
                     citySearchQuery = citySearchQuery,
@@ -215,38 +212,29 @@ fun WeatherOverrideSheet(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AssistChip(
-                    onClick = {
-                        tempSlider = 14f
-                        isRainy = false
-                    },
-                    label = { Text("Cool 14°C") },
-                )
-                AssistChip(
-                    onClick = {
-                        tempSlider = 21f
-                        isRainy = false
-                    },
-                    label = { Text("Mild 21°C") },
-                )
-                AssistChip(
-                    onClick = {
-                        tempSlider = 28f
-                        isRainy = false
-                    },
-                    label = { Text("Warm 28°C") },
-                )
-                AssistChip(
-                    onClick = {
-                        tempSlider = 18f
-                        isRainy = true
-                    },
-                    label = { Text("Rainy 18°C") },
-                )
+                WeatherPresetButton("Cool 14°C") {
+                    tempSlider = 14f
+                    isRainy = false
+                }
+                WeatherPresetButton("Mild 21°C") {
+                    tempSlider = 21f
+                    isRainy = false
+                }
+                WeatherPresetButton("Warm 28°C") {
+                    tempSlider = 28f
+                    isRainy = false
+                }
+                WeatherPresetButton("Rainy 18°C") {
+                    tempSlider = 18f
+                    isRainy = true
+                }
             }
 
-            AtelierStudioCard(
+            EditorialSection(
                 containerColor = FitFolioThemeTokens.semantic.studioCard,
+                showTopDivider = true,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(vertical = 14.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -256,7 +244,7 @@ fun WeatherOverrideSheet(
                     Text("Temperature", style = MaterialTheme.typography.labelLarge)
                     Text(
                         text = "${tempSlider.roundToInt()}°C",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -275,11 +263,12 @@ fun WeatherOverrideSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
 
-            AtelierStudioCard(
-                containerColor = FitFolioThemeTokens.semantic.studioCard,
-            ) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -306,7 +295,11 @@ fun WeatherOverrideSheet(
                     onApplyWeather(tempSlider.roundToInt().toDouble(), if (isRainy) 75.0 else 10.0)
                     onDismiss()
                 },
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 0.dp,
+                    pressedElevation = 0.dp,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
@@ -319,7 +312,27 @@ fun WeatherOverrideSheet(
 }
 
 @Composable
-private fun OpenMeteoLiveWeatherCard(
+private fun WeatherPresetButton(
+    label: String,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun OpenMeteoLiveWeatherSection(
     cityName: String?,
     presetCities: List<String>,
     citySearchQuery: String,
@@ -332,8 +345,11 @@ private fun OpenMeteoLiveWeatherCard(
     onCitySearchQueryChange: ((String) -> Unit)?,
     onSelectSearchedCity: ((Int) -> Unit)?,
 ) {
-    AtelierStudioCard(
+    EditorialSection(
         containerColor = FitFolioThemeTokens.semantic.studioCard,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(bottom = 16.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -359,7 +375,7 @@ private fun OpenMeteoLiveWeatherCard(
                 FilledTonalButton(
                     onClick = onRefreshLiveWeather,
                     enabled = !isRefreshingWeather,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(4.dp),
                 ) {
                     if (isRefreshingWeather) {
                         CircularProgressIndicator(
@@ -370,7 +386,7 @@ private fun OpenMeteoLiveWeatherCard(
                         Text("Syncing")
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            painter = painterResource(R.drawable.ic_fitfolio_refresh),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -382,8 +398,10 @@ private fun OpenMeteoLiveWeatherCard(
 
             if (!weatherStatusMessage.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(4.dp),
                     color = FitFolioThemeTokens.semantic.bronzeSoft,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -403,9 +421,9 @@ private fun OpenMeteoLiveWeatherCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     presetCities.forEach { preset ->
-                        AssistChip(
+                        WeatherPresetButton(
+                            label = preset,
                             onClick = { onSelectPresetCity(preset) },
-                            label = { Text(preset, maxLines = 1) },
                         )
                     }
                 }
@@ -418,10 +436,10 @@ private fun OpenMeteoLiveWeatherCard(
                     label = { Text("Search city") },
                     placeholder = { Text("e.g., Tokyo, London, Mumbai") },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Search,
+                            painter = painterResource(R.drawable.ic_fitfolio_search),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
@@ -437,7 +455,7 @@ private fun OpenMeteoLiveWeatherCard(
                             citySearchQuery.isNotEmpty() -> {
                                 IconButton(onClick = { onCitySearchQueryChange("") }) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
+                                        painter = painterResource(R.drawable.ic_fitfolio_close),
                                         contentDescription = "Clear city query",
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -456,9 +474,9 @@ private fun OpenMeteoLiveWeatherCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         citySearchResults.forEachIndexed { index, label ->
-                            AssistChip(
+                            WeatherPresetButton(
+                                label = label,
                                 onClick = { onSelectSearchedCity(index) },
-                                label = { Text(label, maxLines = 1) },
                             )
                         }
                     }

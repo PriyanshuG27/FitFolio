@@ -32,16 +32,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,13 +49,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +80,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -95,6 +93,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -114,10 +113,10 @@ import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.WarmthTier
-import kotlinx.coroutines.Job
+import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.components.displayName
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.floor
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -254,101 +253,6 @@ fun Modifier.atelierSharedGarment(
 }
 
 /**
- * Subtle 3D perspective tilt + tactile compression on touch using non-consuming
- * [PointerEventPass.Initial] inspection so child taps and nested scrolls remain untouched.
- */
-fun Modifier.perspectiveTiltCard(
-    enabled: Boolean = true,
-    maxTiltDeg: Float = 3f,
-    pressedScale: Float = 0.985f,
-): Modifier = if (!enabled) {
-    this
-} else {
-    composed {
-        val prefersReducedMotion = rememberPrefersReducedMotion()
-        if (prefersReducedMotion) {
-            this
-        } else {
-            val rotX = remember { Animatable(0f) }
-            val rotY = remember { Animatable(0f) }
-            val scale = remember { Animatable(1f) }
-            val scope = rememberCoroutineScope()
-            val latestMaxTilt by rememberUpdatedState(maxTiltDeg.coerceIn(0f, 12f))
-            val latestPressedScale by rememberUpdatedState(pressedScale.coerceIn(0.85f, 1f))
-            var activeGestureJob by remember { mutableStateOf<Job?>(null) }
-
-            LaunchedEffect(enabled) {
-                if (!enabled) {
-                    activeGestureJob?.cancel()
-                    launch { rotX.snapTo(0f) }
-                    launch { rotY.snapTo(0f) }
-                    launch { scale.snapTo(1f) }
-                }
-            }
-
-            this
-                .graphicsLayer {
-                    rotationX = rotX.value
-                    rotationY = rotY.value
-                    cameraDistance = 14f * density
-                    val s = scale.value
-                    scaleX = s
-                    scaleY = s
-                }
-                .pointerInput(enabled) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial,
-                        )
-                        val halfW = (size.width * 0.5f).coerceAtLeast(1f)
-                        val halfH = (size.height * 0.5f).coerceAtLeast(1f)
-
-                        fun animateTiltToward(pos: Offset) {
-                            val nx = ((pos.x - halfW) / halfW).coerceIn(-1f, 1f)
-                            val ny = ((pos.y - halfH) / halfH).coerceIn(-1f, 1f)
-                            val targetX = -ny * latestMaxTilt
-                            val targetY = nx * latestMaxTilt
-                            activeGestureJob?.cancel()
-                            activeGestureJob = scope.launch {
-                                if (abs(targetX - rotX.targetValue) > 0.05f) {
-                                    launch { rotX.animateTo(targetX, FitFolioMotion.TactileSpring) }
-                                }
-                                if (abs(targetY - rotY.targetValue) > 0.05f) {
-                                    launch { rotY.animateTo(targetY, FitFolioMotion.TactileSpring) }
-                                }
-                                if (abs(latestPressedScale - scale.targetValue) > 0.001f) {
-                                    launch { scale.animateTo(latestPressedScale, FitFolioMotion.TactileSpring) }
-                                }
-                            }
-                        }
-
-                        try {
-                            animateTiltToward(down.position)
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val pointer = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                if (pointer == null || !pointer.pressed) {
-                                    break
-                                }
-                                animateTiltToward(pointer.position)
-                            }
-                        } finally {
-                            activeGestureJob?.cancel()
-                            activeGestureJob = scope.launch {
-                                launch { rotX.animateTo(0f, FitFolioMotion.TactileSpring) }
-                                launch { rotY.animateTo(0f, FitFolioMotion.TactileSpring) }
-                                launch { scale.animateTo(1f, FitFolioMotion.TactileSpring) }
-                            }
-                        }
-                    }
-                }
-        }
-    }
-}
-
-/**
  * Tactile spring compression on touch without triggering recomposition or intercepting clicks.
  */
 fun Modifier.pressableScale(
@@ -393,8 +297,8 @@ fun Modifier.pressableScale(
 @Composable
 fun StaggeredEntrance(
     key: Any,
-    index: Int = 0,
     modifier: Modifier = Modifier,
+    index: Int = 0,
     content: @Composable () -> Unit,
 ) {
     val prefersReducedMotion = rememberPrefersReducedMotion()
@@ -492,13 +396,13 @@ fun AtelierPulseIndicator(
 }
 
 /**
- * Luxury editorial skeleton shimmer surface powered by [rememberInfiniteTransition]
- * GPU gradient sweep. Safe under Compose UI test clocks.
+ * Flat solid editorial skeleton shimmer surface powered by [rememberInfiniteTransition]
+ * rectangle sweep during active loading states. Safe under Compose UI test clocks.
  */
 @Composable
 fun AtelierShimmerSurface(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 4.dp,
     baseColor: Color = FitFolioThemeTokens.semantic.cutoutStage,
     highlightColor: Color = FitFolioThemeTokens.semantic.studioCard,
     borderColor: Color = FitFolioThemeTokens.semantic.cutoutBorder,
@@ -525,35 +429,36 @@ fun AtelierShimmerSurface(
     Box(
         modifier = modifier
             .clip(shape)
-            .border(1.dp, borderColor, shape)
             .drawBehind {
                 drawRect(color = baseColor)
-                val bandWidth = (size.width * 0.55f).coerceAtLeast(1f)
-                val centerX = size.width * sweepProgress
-                val sheenBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        highlightColor.copy(alpha = 0.65f),
-                        bronzeTint.copy(alpha = 0.14f),
-                        highlightColor.copy(alpha = 0.65f),
-                        Color.Transparent,
-                    ),
-                    start = Offset(centerX - bandWidth, 0f),
-                    end = Offset(centerX + bandWidth, size.height),
+                val bandWidth = (size.width * 0.42f).coerceAtLeast(1f)
+                val bandLeft = (size.width * sweepProgress) - (bandWidth * 0.5f)
+                drawRect(
+                    color = highlightColor.copy(alpha = 0.58f),
+                    topLeft = Offset(bandLeft, 0f),
+                    size = Size(bandWidth, size.height),
                 )
-                drawRect(brush = sheenBrush)
+                drawRect(
+                    color = bronzeTint.copy(alpha = 0.08f),
+                    topLeft = Offset(bandLeft + (bandWidth * 0.25f), 0f),
+                    size = Size(bandWidth * 0.5f, size.height),
+                )
+                drawRect(
+                    color = borderColor,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
             },
     )
 }
 
 /**
- * Viewfinder imaging overlay featuring subtle corner reticle ticks and a sweeping vertical
- * bronze laser line powered by [rememberInfiniteTransition].
+ * Viewfinder imaging overlay featuring sharp corner reticle ticks and a sweeping vertical
+ * solid bronze sweep band + laser line powered by [rememberInfiniteTransition].
  */
 @Composable
 fun AtelierScanVeil(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 4.dp,
     accentColor: Color = FitFolioThemeTokens.semantic.bronzeAccent,
 ) {
     val prefersReducedMotion = rememberPrefersReducedMotion()
@@ -584,25 +489,21 @@ fun AtelierScanVeil(
 
             val inset = 14.dp.toPx().coerceAtMost(min(w, h) * 0.2f)
             val tickLen = 16.dp.toPx().coerceAtMost(min(w, h) * 0.22f)
-            val tickStroke = 1.75.dp.toPx()
+            val tickStroke = 1.5.dp.toPx()
             val tickColor = accentColor.copy(alpha = 0.85f)
 
-            // Soft edge framing wash
+            // Crisp hairline border wash
             drawRoundRect(
-                color = accentColor.copy(alpha = 0.06f),
+                color = accentColor.copy(alpha = 0.08f),
                 cornerRadius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx()),
                 style = Stroke(width = 1.dp.toPx()),
             )
 
-            // Four subtle corner viewfinder L-ticks
+            // Four architectural corner viewfinder L-ticks
             val corners = listOf(
-                // Top-left
                 Triple(Offset(inset, inset), Offset(inset + tickLen, inset), Offset(inset, inset + tickLen)),
-                // Top-right
                 Triple(Offset(w - inset, inset), Offset(w - inset - tickLen, inset), Offset(w - inset, inset + tickLen)),
-                // Bottom-left
                 Triple(Offset(inset, h - inset), Offset(inset + tickLen, h - inset), Offset(inset, h - inset - tickLen)),
-                // Bottom-right
                 Triple(Offset(w - inset, h - inset), Offset(w - inset - tickLen, h - inset), Offset(w - inset, h - inset - tickLen)),
             )
             for ((corner, horizEnd, vertEnd) in corners) {
@@ -611,33 +512,27 @@ fun AtelierScanVeil(
                     start = corner,
                     end = horizEnd,
                     strokeWidth = tickStroke,
-                    cap = StrokeCap.Round,
+                    cap = StrokeCap.Square,
                 )
                 drawLine(
                     color = tickColor,
                     start = corner,
                     end = vertEnd,
                     strokeWidth = tickStroke,
-                    cap = StrokeCap.Round,
+                    cap = StrokeCap.Square,
                 )
             }
 
-            // Sweeping vertical bronze imaging laser line + soft trailing halo
+            // Sweeping vertical bronze imaging line + flat solid alpha band
             val laserX = (w * scanPosition).coerceIn(inset, (w - inset).coerceAtLeast(inset))
-            val washHalfWidth = (w * 0.14f).coerceAtLeast(18.dp.toPx())
+            val washHalfWidth = (w * 0.08f).coerceAtLeast(10.dp.toPx())
+            val washLeft = (laserX - washHalfWidth).coerceAtLeast(inset)
+            val washRight = (laserX + washHalfWidth).coerceAtMost((w - inset).coerceAtLeast(inset))
             drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        accentColor.copy(alpha = 0.18f),
-                        Color.Transparent,
-                    ),
-                    startX = (laserX - washHalfWidth).coerceAtLeast(0f),
-                    endX = (laserX + washHalfWidth).coerceAtMost(w),
-                ),
-                topLeft = Offset((laserX - washHalfWidth).coerceAtLeast(0f), inset),
+                color = accentColor.copy(alpha = 0.10f),
+                topLeft = Offset(washLeft, inset),
                 size = Size(
-                    width = ((laserX + washHalfWidth).coerceAtMost(w) - (laserX - washHalfWidth).coerceAtLeast(0f)).coerceAtLeast(0f),
+                    width = (washRight - washLeft).coerceAtLeast(0f),
                     height = (h - inset * 2f).coerceAtLeast(0f),
                 ),
             )
@@ -645,8 +540,8 @@ fun AtelierScanVeil(
                 color = accentColor.copy(alpha = 0.92f),
                 start = Offset(laserX, inset),
                 end = Offset(laserX, (h - inset).coerceAtLeast(inset)),
-                strokeWidth = 1.6.dp.toPx(),
-                cap = StrokeCap.Round,
+                strokeWidth = 1.5.dp.toPx(),
+                cap = StrokeCap.Square,
             )
         }
     }
@@ -660,10 +555,10 @@ fun AtelierScanVeil(
 @Composable
 fun EditorialRollingCounter(
     value: Int,
+    modifier: Modifier = Modifier,
     suffix: String = "",
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
-    modifier: Modifier = Modifier,
     prefix: String = "",
 ) {
     val prefersReducedMotion = rememberPrefersReducedMotion()
@@ -739,45 +634,32 @@ fun EditorialRollingCounter(
 }
 
 /**
- * Tactile segmented switch whose active pill physically glides horizontally across segments
- * with [FitFolioMotion.MagneticSpring] physics and subtle [HapticFeedbackType.TextHandleMove].
+ * Flat editorial underlined tab strip with a `1.dp` bottom rule and a `2.dp` ink indicator
+ * gliding smoothly across options via [FitFolioMotion.MagneticSpring].
  */
 @Composable
-fun AtelierSlidingSegmentedPill(
+fun EditorialUnderlinedTabs(
     options: List<String>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
     optionTestTag: ((Int) -> String)? = null,
-    darkPill: Boolean = true,
+    scrollable: Boolean = false,
 ) {
     if (options.isEmpty()) return
-    val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val safeSelectedIndex = selectedIndex.coerceIn(0, options.lastIndex)
 
-    val pillColor = if (darkPill) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        semantic.bronzeSoft
-    }
-    val pillBorderColor = if (darkPill) {
-        Color.Transparent
-    } else {
-        semantic.bronzeAccent.copy(alpha = 0.45f)
-    }
-    val activeTextColor = if (darkPill) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onTertiaryContainer
-    }
+    val activeTextColor = MaterialTheme.colorScheme.onBackground
     val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val indicatorColor = MaterialTheme.colorScheme.primary
+    val ruleColor = MaterialTheme.colorScheme.outlineVariant
 
     val tabBounds = remember(options.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     var initialized by remember(options.size) { mutableStateOf(false) }
-    var lastAnimatedIndex by remember(options.size) { mutableStateOf(safeSelectedIndex) }
+    var lastAnimatedIndex by remember(options.size) { mutableIntStateOf(safeSelectedIndex) }
     val animX = remember(options.size) { Animatable(0f) }
     val animW = remember(options.size) { Animatable(0f) }
 
@@ -800,85 +682,85 @@ fun AtelierSlidingSegmentedPill(
         }
     }
 
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier,
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier.padding(3.dp),
-        ) {
-            val stretchTabs = constraints.hasFixedWidth
-            val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
-            val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
+    BoxWithConstraints(modifier = modifier) {
+        val stretchTabs = !scrollable && constraints.hasFixedWidth
+        val rootWidthModifier = if (stretchTabs || scrollable) Modifier.fillMaxWidth() else Modifier
+        val scrollModifier = if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier
 
-            Box(modifier = Modifier.matchParentSize()) {
+        Box(modifier = rootWidthModifier) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .matchParentSize(),
+                contentAlignment = Alignment.BottomStart,
+            ) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = ruleColor,
+                )
+            }
+
+            Box(modifier = scrollModifier) {
+                val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
+                val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
+
+                Row(
+                    modifier = if (stretchTabs) Modifier.fillMaxWidth() else Modifier,
+                    horizontalArrangement = Arrangement.spacedBy(if (scrollable) 16.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    options.forEachIndexed { index, label ->
+                        val isSelected = index == safeSelectedIndex
+                        val textColor by animateColorAsState(
+                            targetValue = if (isSelected) activeTextColor else inactiveTextColor,
+                            animationSpec = if (prefersReducedMotion) {
+                                snap()
+                            } else {
+                                tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
+                            },
+                            label = "underlinedTabText_$index",
+                        )
+                        val tagModifier = optionTestTag?.invoke(index)?.let { Modifier.testTag(it) } ?: Modifier
+                        Box(
+                            modifier = (if (stretchTabs) Modifier.weight(1f) else Modifier)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .then(tagModifier)
+                                .onPlaced { coords ->
+                                    tabBounds[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.Tab,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectIndex(index)
+                                    },
+                                )
+                                .padding(horizontal = if (scrollable) 4.dp else 10.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
                 if (activeW > 0f) {
                     Box(
                         modifier = Modifier
+                            .align(Alignment.BottomStart)
                             .offset { IntOffset(activeX.roundToInt(), 0) }
                             .width(with(density) { activeW.toDp() })
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(pillColor)
-                            .then(
-                                if (pillBorderColor != Color.Transparent) {
-                                    Modifier.border(1.dp, pillBorderColor, CircleShape)
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                            .height(2.dp)
+                            .background(indicatorColor),
                     )
-                }
-            }
-
-            Row(
-                modifier = if (stretchTabs) Modifier.fillMaxWidth() else Modifier,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                options.forEachIndexed { index, label ->
-                    val isSelected = index == safeSelectedIndex
-                    val textColor by animateColorAsState(
-                        targetValue = if (isSelected) activeTextColor else inactiveTextColor,
-                        animationSpec = if (prefersReducedMotion) {
-                            snap()
-                        } else {
-                            tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
-                        },
-                        label = "segmentedPillText_$index",
-                    )
-                    val tagModifier = optionTestTag?.invoke(index)?.let { Modifier.testTag(it) } ?: Modifier
-                    Box(
-                        modifier = (if (stretchTabs) Modifier.weight(1f) else Modifier)
-                            .defaultMinSize(minHeight = 30.dp)
-                            .clip(CircleShape)
-                            .then(tagModifier)
-                            .onPlaced { coords ->
-                                tabBounds[index] = coords.positionInParent().x to coords.size.width.toFloat()
-                            }
-                            .selectable(
-                                selected = isSelected,
-                                role = Role.Tab,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectIndex(index)
-                                },
-                            )
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
             }
         }
@@ -886,8 +768,8 @@ fun AtelierSlidingSegmentedPill(
 }
 
 /**
- * Design Spells favorite toggle button with spring overshoot scale (`1f -> 1.28f -> 1f`),
- * expanding fading bronze halo ring, and [HapticFeedbackType.LongPress] feedback on favorite.
+ * Architectural favorite toggle button (`4.dp` frame) with spring overshoot scale (`1f -> 1.28f -> 1f`),
+ * expanding fading bronze frame ring, and [HapticFeedbackType.LongPress] feedback on favorite.
  */
 @Composable
 fun AtelierHeartBurstButton(
@@ -955,6 +837,7 @@ fun AtelierHeartBurstButton(
         animationSpec = if (prefersReducedMotion) snap() else tween(180, easing = FitFolioMotion.EditorialEase),
         label = "heartBurstBorder",
     )
+    val buttonShape = RoundedCornerShape(4.dp)
 
     Box(
         modifier = Modifier.size(size),
@@ -964,14 +847,14 @@ fun AtelierHeartBurstButton(
         if (ring in 0.01f..0.99f) {
             val bronzeColor = semantic.bronzeAccent
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val baseRadius = this.size.minDimension * 0.5f
-                val maxRadius = baseRadius * 1.48f
-                val currentRadius = baseRadius * 0.72f + (maxRadius - baseRadius * 0.72f) * ring
+                val expand = 8.dp.toPx() * ring
                 val alpha = ((1f - ring) * 0.65f).coerceIn(0f, 1f)
-                drawCircle(
+                drawRoundRect(
                     color = bronzeColor.copy(alpha = alpha),
-                    radius = currentRadius,
-                    style = Stroke(width = ((1f - ring) * 2.2f + 0.6f).dp.toPx()),
+                    topLeft = Offset(-expand * 0.5f, -expand * 0.5f),
+                    size = Size(this.size.width + expand, this.size.height + expand),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    style = Stroke(width = ((1f - ring) * 2.0f + 0.6f).dp.toPx()),
                 )
             }
         }
@@ -984,9 +867,10 @@ fun AtelierHeartBurstButton(
                 onToggle()
             },
             enabled = enabled,
-            shape = CircleShape,
+            shape = buttonShape,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
+            shadowElevation = 0.dp,
             modifier = modifier
                 .size(size)
                 .semantics { selected = isFavorite }
@@ -994,11 +878,9 @@ fun AtelierHeartBurstButton(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (isFavorite) {
-                        Icons.Rounded.Favorite
-                    } else {
-                        Icons.Rounded.FavoriteBorder
-                    },
+                    painter = painterResource(
+                        if (isFavorite) R.drawable.ic_fitfolio_heart_filled else R.drawable.ic_fitfolio_heart,
+                    ),
                     contentDescription = if (isFavorite) {
                         favoriteContentDescription
                     } else {
@@ -1010,7 +892,7 @@ fun AtelierHeartBurstButton(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier
-                        .size(size * 0.5f)
+                        .size(size * 0.52f)
                         .graphicsLayer {
                             val s = heartScale.value
                             scaleX = s
@@ -1023,102 +905,59 @@ fun AtelierHeartBurstButton(
 }
 
 /**
- * Elastic lookbook pager indicator whose active obsidian/bronze pill stretches and glides
- * continuously across indicator dots driven by [currentPage] and [currentPageOffsetFraction].
+ * Calm editorial tabular counter (`01 / 06`) paired with an optional `2.dp` hairline progress bar
+ * (`0.dp` radius, solid ink fill, zero dots, zero gradients).
  */
 @Composable
-fun AtelierElasticPagerIndicator(
+fun EditorialPageCounter(
     pageCount: Int,
     currentPage: Int,
-    currentPageOffsetFraction: Float,
     modifier: Modifier = Modifier,
-    maxDots: Int = 8,
-    activeColor: Color = MaterialTheme.colorScheme.primary,
-    inactiveColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-    dotSize: Dp = 6.dp,
-    activeWidth: Dp = 20.dp,
-    dotSpacing: Dp = 10.dp,
+    currentPageOffsetFraction: Float = 0f,
+    showProgressRule: Boolean = true,
 ) {
     if (pageCount <= 1) return
     val prefersReducedMotion = rememberPrefersReducedMotion()
-    val visibleDots = pageCount.coerceAtMost(maxDots.coerceAtLeast(1))
     val safePage = currentPage.coerceIn(0, pageCount - 1)
     val effectiveOffset = if (prefersReducedMotion) 0f else currentPageOffsetFraction
-
     val rawPos = (safePage + effectiveOffset).coerceIn(0f, (pageCount - 1).toFloat())
-    val mappedPos = if (pageCount <= visibleDots || pageCount <= 1) {
-        rawPos.coerceIn(0f, (visibleDots - 1).toFloat())
-    } else {
-        (rawPos / (pageCount - 1).toFloat()) * (visibleDots - 1).toFloat()
-    }
+    val progressFraction = ((rawPos + 1f) / pageCount.toFloat()).coerceIn(0f, 1f)
+    val label = String.format(Locale.US, "%02d / %02d", safePage + 1, pageCount)
 
-    val stepDp = (activeWidth * 0.5f) + dotSpacing
-    val totalWidth = if (visibleDots == 1) {
-        activeWidth
-    } else {
-        activeWidth + stepDp * (visibleDots - 1)
-    }
-    val bronzeAccent = FitFolioThemeTokens.semantic.bronzeAccent
-
-    Box(
-        modifier = modifier
-            .semantics {
-                contentDescription = "Page ${safePage + 1} of $pageCount"
-            },
-        contentAlignment = Alignment.Center,
+    Column(
+        modifier = modifier.semantics {
+            contentDescription = "Page ${safePage + 1} of $pageCount"
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Canvas(
-            modifier = Modifier
-                .width(totalWidth)
-                .height(dotSize),
-        ) {
-            val dotPx = dotSize.toPx()
-            val dotRadius = dotPx * 0.5f
-            val activeWidthPx = activeWidth.toPx()
-            val stepPx = stepDp.toPx()
-            val centerY = size.height * 0.5f
-
-            // Inactive indicator track dots
-            for (i in 0 until visibleDots) {
-                val cx = activeWidthPx * 0.5f + i * stepPx
-                drawCircle(
-                    color = inactiveColor,
-                    radius = dotRadius,
-                    center = Offset(cx, centerY),
-                )
-            }
-
-            // Elastic stretching active pill bridging floor(mappedPos) -> ceil(mappedPos)
-            val baseIdx = floor(mappedPos).toInt().coerceIn(0, visibleDots - 1)
-            val nextIdx = min(baseIdx + 1, visibleDots - 1)
-            val frac = (mappedPos - baseIdx).coerceIn(0f, 1f)
-
-            val startCenter = activeWidthPx * 0.5f + baseIdx * stepPx
-            val endCenter = activeWidthPx * 0.5f + nextIdx * stepPx
-
-            val stretchT = if (frac <= 0.5f) frac * 2f else 1f
-            val catchupT = if (frac <= 0.5f) 0f else (frac - 0.5f) * 2f
-
-            val pillLeft = (startCenter + (endCenter - startCenter) * catchupT) - activeWidthPx * 0.5f
-            val pillRight = (startCenter + (endCenter - startCenter) * stretchT) + activeWidthPx * 0.5f
-            val pillWidth = (pillRight - pillLeft).coerceAtLeast(dotPx)
-
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(activeColor, bronzeAccent),
-                    startX = pillLeft,
-                    endX = pillLeft + pillWidth,
-                ),
-                topLeft = Offset(pillLeft, 0f),
-                size = Size(pillWidth, dotPx),
-                cornerRadius = CornerRadius(dotRadius, dotRadius),
+        Text(
+            text = label,
+            style = FitFolioEditorialText.tabularSpec,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (showProgressRule) {
+            val trackColor = MaterialTheme.colorScheme.outlineVariant
+            val fillColor = MaterialTheme.colorScheme.primary
+            Box(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(2.dp)
+                    .drawBehind {
+                        drawRect(color = trackColor)
+                        drawRect(
+                            color = fillColor,
+                            size = Size(size.width * progressFraction, size.height),
+                        )
+                    },
             )
         }
     }
 }
 
 /**
- * Curated editorial lookbook archetype naming & styling note derived deterministically
+ * Factual garment-grounded lookbook archetype naming & description derived deterministically
  * from an evaluated [OutfitCandidate].
  */
 data class LookArchetype(
@@ -1140,54 +979,54 @@ object LookArchetypeNamer {
         val hasDenim = garments.any { it.isDenim }
         val hasAthletic = garments.any { it.fabric == FabricClass.POLY_ATHLETIC }
         val layer = outfit.layer
+        val baseSummary = if (outfit.isOnePiece) {
+            outfit.onePiece?.name ?: "One-piece"
+        } else {
+            "${outfit.top?.name ?: "Top"} + ${outfit.bottom?.name ?: "Bottom"}"
+        }
 
         return when {
             lane == OccasionLane.GYM || hasAthletic -> LookArchetype(
-                title = "Studio Motion",
-                subtitle = "Technical proportions calibrated for movement and recovery.",
+                title = "Activewear Set",
+                subtitle = "$baseSummary with ${outfit.footwear.name.lowercase()}.",
             )
             allDark && maxFormality >= 3 -> LookArchetype(
-                title = "Noir Tailoring",
-                subtitle = "Tonal charcoal and obsidian depth with crisp structural lines.",
+                title = "Dark Monochrome",
+                subtitle = "$baseSummary in dark tones with ${outfit.footwear.name.lowercase()}.",
             )
             allNeutral && maxFormality >= 3 -> LookArchetype(
-                title = "Quiet Luxury",
-                subtitle = buildNeutralSummary(outfit),
+                title = "Tailored Neutrals",
+                subtitle = buildNeutralSummary(outfit, baseSummary),
             )
             lane == OccasionLane.DATE || maxFormality >= 4 -> LookArchetype(
-                title = "Evening Edit",
-                subtitle = "Elevated silhouette balance paired with a polished finish.",
+                title = "Evening Pairing",
+                subtitle = "$baseSummary paired with ${outfit.footwear.name.lowercase()}.",
             )
             layer != null && layer.warmth.rank >= WarmthTier.MID.rank -> LookArchetype(
-                title = "Layered Atelier",
-                subtitle = "Structured ${layer.subCategory.lowercase()} anchoring a tonal core.",
+                title = "Layered ${layer.subCategory}",
+                subtitle = "${layer.name} over $baseSummary.",
             )
             hasDenim -> LookArchetype(
-                title = "Off-Duty Archive",
-                subtitle = "Relaxed denim texture balanced against clean everyday staples.",
+                title = "Denim Pairing",
+                subtitle = "$baseSummary with ${outfit.footwear.name.lowercase()}.",
             )
             allNeutral -> LookArchetype(
-                title = "Clean Minimal",
-                subtitle = "Airy neutral contrast built for effortless daily rotation.",
+                title = "Neutral Basics",
+                subtitle = "$baseSummary with ${outfit.footwear.name.lowercase()}.",
             )
             else -> {
                 val focalPiece = outfit.onePiece ?: outfit.top ?: outfit.layer ?: outfit.footwear
-                val toneName = focalPiece.primaryColor.name.lowercase().replace('_', ' ')
                 LookArchetype(
-                    title = "Focal Accent",
-                    subtitle = if (outfit.isOnePiece) {
-                        "Single-piece silhouette framing expressive $toneName tone."
-                    } else {
-                        "Grounded base framing expressive $toneName tone."
-                    },
+                    title = "${focalPiece.primaryColor.displayName()} Accent",
+                    subtitle = "$baseSummary with ${outfit.footwear.name.lowercase()}.",
                 )
             }
         }
     }
 
-    private fun buildNeutralSummary(outfit: OutfitCandidate): String {
+    private fun buildNeutralSummary(outfit: OutfitCandidate, baseSummary: String): String {
         val layerText = outfit.layer?.let { "topped with ${it.name.lowercase()}." }
-            ?: "anchored by ${outfit.footwear.name.lowercase()}."
-        return "A restrained neutral palette with refined drape, $layerText"
+            ?: "paired with ${outfit.footwear.name.lowercase()}."
+        return "$baseSummary, $layerText"
     }
 }

@@ -10,15 +10,15 @@ import androidx.compose.ui.unit.sp
 import com.fitfolio.core.ui.R
 
 /**
- * Geometric Art Deco display typeface inspired by Instagram's Deco aesthetic,
- * used for display headlines, lookbook archetype titles, and stat hero numerals.
+ * Editorial serif display typeface for headlines, lookbook titles, and stat hero numerals.
  */
-val DecoDisplayFontFamily = FontFamily(
-    Font(R.font.poiret_one_regular, FontWeight.Normal, FontStyle.Normal),
+val InstrumentSerifFontFamily = FontFamily(
+    Font(R.font.instrument_serif_regular, FontWeight.Normal, FontStyle.Normal),
+    Font(R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic),
 )
 
 /**
- * Contemporary geometric sans-serif used for clean UI hierarchy, labels, pills, and body text.
+ * Contemporary geometric sans-serif used for UI hierarchy, labels, specs, and body text.
  */
 val PlusJakartaSansFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
@@ -37,57 +37,67 @@ object FitFolioEditorialText {
     )
 
     val lookTitle = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 30.sp,
         lineHeight = 34.sp,
-        letterSpacing = 0.5.sp,
+        letterSpacing = (-0.35).sp,
     )
 
     val statHero = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 38.sp,
         lineHeight = 40.sp,
-        letterSpacing = 0.3.sp,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    val tabularSpec = TextStyle(
+        fontFamily = PlusJakartaSansFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.2.sp,
+        fontFeatureSettings = "tnum",
     )
 }
 
 val FitFolioTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 48.sp,
         lineHeight = 52.sp,
-        letterSpacing = 0.6.sp,
+        letterSpacing = (-0.5).sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 40.sp,
         lineHeight = 44.sp,
-        letterSpacing = 0.5.sp,
+        letterSpacing = (-0.45).sp,
     ),
     displaySmall = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 34.sp,
-        lineHeight = 38.sp,
-        letterSpacing = 0.4.sp,
+        fontSize = 36.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.4).sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 31.sp,
-        lineHeight = 35.sp,
-        letterSpacing = 0.4.sp,
+        fontSize = 32.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.35).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = DecoDisplayFontFamily,
+        fontFamily = InstrumentSerifFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 26.sp,
-        lineHeight = 30.sp,
-        letterSpacing = 0.3.sp,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.3).sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
@@ -121,21 +131,21 @@ val FitFolioTypography = Typography(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp,
+        lineHeight = 23.sp,
         letterSpacing = 0.1.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
+        lineHeight = 21.sp,
         letterSpacing = 0.1.sp,
     ),
     bodySmall = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 17.sp,
+        lineHeight = 18.sp,
         letterSpacing = 0.15.sp,
     ),
     labelLarge = TextStyle(
@@ -144,6 +154,7 @@ val FitFolioTypography = Typography(
         fontSize = 13.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
+        fontFeatureSettings = "tnum",
     ),
     labelMedium = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
@@ -151,6 +162,7 @@ val FitFolioTypography = Typography(
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.2.sp,
+        fontFeatureSettings = "tnum",
     ),
     labelSmall = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
@@ -158,5 +170,6 @@ val FitFolioTypography = Typography(
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.3.sp,
+        fontFeatureSettings = "tnum",
     ),
 )

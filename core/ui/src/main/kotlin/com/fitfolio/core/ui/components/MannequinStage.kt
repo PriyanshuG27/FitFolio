@@ -1,24 +1,14 @@
 package com.fitfolio.core.ui.components
 
-import android.graphics.RuntimeShader
-import android.graphics.Shader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,21 +16,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,12 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -105,26 +85,6 @@ import kotlin.math.abs
 private const val STAGE_ASPECT_RATIO = 2f / 3f
 private const val LAYER_OVERLAY_SHIFT_DP = 6
 private const val LAYER_OVERLAY_ALPHA = 0.88f
-
-private const val MANNEQUIN_LIGHT_BASE_HEX = 0xFF1B1A1D
-private const val MANNEQUIN_DARK_BASE_HEX = 0xFFF1ECE5
-
-private const val MANNEQUIN_SHEEN_AGSL = """
-uniform float2 uResolution;
-uniform float4 uBaseColor;
-uniform float4 uSheenColor;
-uniform float uBreathe;
-half4 main(float2 fragCoord) {
-    float2 uv = fragCoord / max(uResolution, float2(1.0));
-    float scale = max(uBreathe, 0.5);
-    float dx = (uv.x - 0.50) * (2.10 / scale);
-    float dy = (uv.y - 0.44) * (1.40 / scale);
-    float dist = clamp(sqrt(dx * dx + dy * dy), 0.0, 1.0);
-    float glow = smoothstep(0.90, 0.0, dist);
-    float alpha = glow * uSheenColor.a * clamp(scale, 0.78, 1.10);
-    return half4(uSheenColor.rgb * alpha, alpha);
-}
-"""
 
 /**
  * Computes the normalized `[0f..1f]` horizontal alpha center-of-mass across [alphas]
@@ -314,54 +274,17 @@ private fun accessoryAnchorFor(subCategory: String?): MannequinSlotAnchor {
 }
 
 /**
- * Editorial 2:3 boutique mannequin silhouette featuring matte obsidian black resin in light theme
- * and matte alabaster white plaster in dark theme (head, neck, arms, articulated hands, legs, feet),
- * optional subtle [skinToneTint], API 33+ AGSL studio spotlight glow, optional [fadeFootTipsForFootwear]
- * when shoes cover bare feet, and optional calibration guides.
+ * Editorial 2:3 boutique mannequin silhouette featuring matte obsidian resin in light theme
+ * and matte alabaster plaster in dark theme, optional subtle [skinToneTint], and optional
+ * [fadeFootTipsForFootwear] when shoes cover bare feet.
  */
 @Composable
 fun MannequinSilhouetteCanvas(
     modifier: Modifier = Modifier,
     skinToneTint: Color? = null,
-    showProportionGuides: Boolean = false,
     fadeFootTipsForFootwear: Boolean = false,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val defaultBase = Color(if (isDark) MANNEQUIN_DARK_BASE_HEX else MANNEQUIN_LIGHT_BASE_HEX)
-    val baseColor = remember(defaultBase, skinToneTint, isDark) {
-        if (skinToneTint == null) {
-            defaultBase
-        } else {
-            lerp(defaultBase, skinToneTint, if (isDark) 0.20f else 0.14f)
-        }
-    }
-    val sheenColor = remember(baseColor, isDark) {
-        if (isDark) {
-            lerp(baseColor, Color(0xFFFFFFFF), 0.35f)
-        } else {
-            lerp(baseColor, Color(0xFF433F3C), 0.35f)
-        }
-    }
-    val outlineColor = remember(baseColor, isDark) {
-        if (isDark) {
-            Color(0xFFB5AA9D)
-        } else {
-            Color(0xFF3E3A36)
-        }
-    }
-    val guideColor = remember(outlineColor, isDark) {
-        outlineColor.copy(alpha = if (isDark) 0.38f else 0.40f)
-    }
-    val agslBrush = remember(baseColor, sheenColor, isDark) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            createAgslMannequinSheenBrush(
-                Color.Transparent,
-                sheenColor.copy(alpha = if (isDark) 0.11f else 0.08f),
-            )
-        } else {
-            null
-        }
-    }
     val mannequinTintFilter = remember(skinToneTint, isDark) {
         if (skinToneTint == null) {
             null
@@ -381,48 +304,7 @@ fun MannequinSilhouetteCanvas(
         }
     }
 
-    val prefersReducedMotion = rememberPrefersReducedMotion()
-    val spotlightBreathe: Float = if (prefersReducedMotion) {
-        1f
-    } else {
-        val infinite = rememberInfiniteTransition(label = "mannequinSpotlight")
-        val animatedBreathe by infinite.animateFloat(
-            initialValue = 0.82f,
-            targetValue = 1.05f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2800, easing = FitFolioMotion.SilkDrapeEase),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "spotlightBreathe",
-        )
-        animatedBreathe
-    }
-
     Box(modifier = modifier.aspectRatio(STAGE_ASPECT_RATIO)) {
-        // Subtle borderless radial studio spotlight fading to 0 alpha behind the figure
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = spotlightBreathe
-                    scaleY = spotlightBreathe
-                    alpha = (0.82f + (spotlightBreathe - 0.82f) * 0.78f).coerceIn(0.78f, 1f)
-                },
-        ) {
-            val w = size.width
-            val h = size.height
-            val cx = w * 0.5f
-            val haloBrush = agslBrush ?: Brush.radialGradient(
-                colors = listOf(
-                    sheenColor.copy(alpha = if (isDark) 0.10f else 0.07f),
-                    Color.Transparent,
-                ),
-                center = Offset(cx, h * 0.44f),
-                radius = (h * 0.42f).coerceAtLeast(1f),
-            )
-            drawRect(brush = haloBrush)
-        }
-
         val mannequinImageModifier = if (fadeFootTipsForFootwear) {
             Modifier
                 .fillMaxSize()
@@ -454,74 +336,8 @@ fun MannequinSilhouetteCanvas(
             colorFilter = mannequinTintFilter,
             modifier = mannequinImageModifier,
         )
-
-        if (showProportionGuides) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawAtelierProportionGuides(cx = size.width * 0.5f, stageW = size.width, stageH = size.height, guideColor = guideColor)
-            }
-        }
     }
 }
-
-private fun DrawScope.drawAtelierProportionGuides(
-    cx: Float,
-    stageW: Float,
-    stageH: Float,
-    guideColor: Color,
-) {
-    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
-    val strokeW = 0.8.dp.toPx()
-
-    // Subtle vertical spine seam
-    drawLine(
-        color = guideColor.copy(alpha = guideColor.alpha * 0.65f),
-        start = Offset(cx, stageH * 0.145f),
-        end = Offset(cx, stageH * 0.535f),
-        strokeWidth = strokeW,
-        pathEffect = dashEffect,
-    )
-
-    // Anatomical landmark guides: shoulder 0.18H, waist 0.43H, hip 0.50H, ankle 0.88H
-    val landmarks = listOf(
-        0.18f to 0.38f,
-        0.43f to 0.24f,
-        0.50f to 0.30f,
-        0.88f to 0.20f,
-    )
-    for ((yFrac, spanFrac) in landmarks) {
-        val y = stageH * yFrac
-        val halfSpan = stageW * spanFrac * 0.5f
-        drawLine(
-            color = guideColor,
-            start = Offset(cx - halfSpan, y),
-            end = Offset(cx + halfSpan, y),
-            strokeWidth = strokeW,
-            pathEffect = dashEffect,
-        )
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun createAgslMannequinSheenBrush(
-    baseColor: Color,
-    sheenColor: Color,
-): Brush? = runCatching {
-    val shader = RuntimeShader(MANNEQUIN_SHEEN_AGSL)
-    // Probe uniform binding up front so headless test runners without AGSL fall back safely.
-    shader.setFloatUniform("uResolution", 100f, 150f)
-    shader.setFloatUniform("uBaseColor", baseColor.red, baseColor.green, baseColor.blue, baseColor.alpha)
-    shader.setFloatUniform("uSheenColor", sheenColor.red, sheenColor.green, sheenColor.blue, sheenColor.alpha)
-    shader.setFloatUniform("uBreathe", 1.0f)
-    object : ShaderBrush() {
-        override fun createShader(size: Size): Shader {
-            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-            shader.setFloatUniform("uBaseColor", baseColor.red, baseColor.green, baseColor.blue, baseColor.alpha)
-            shader.setFloatUniform("uSheenColor", sheenColor.red, sheenColor.green, sheenColor.blue, sheenColor.alpha)
-            shader.setFloatUniform("uBreathe", 1.0f)
-            return shader
-        }
-    }
-}.getOrNull()
 
 /**
  * Static 2:3 read-only layered mannequin view rendering [outfit] cutouts in anatomical z-order
@@ -1036,27 +852,19 @@ fun MannequinGarmentLayer(
             .then(
                 when (garment.slot) {
                     GarmentSlot.FOOTWEAR -> Modifier.drawBehind {
-                        val shadowColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
+                        val shadowColor = Color(0xFF1B1815).copy(alpha = if (isDark) 0.28f else 0.14f)
                         drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(shadowColor, Color.Transparent),
-                                center = Offset(size.width * 0.5f, size.height * 0.94f),
-                                radius = (size.width * 0.45f).coerceAtLeast(1f),
-                            ),
-                            topLeft = Offset(size.width * 0.08f, size.height * 0.84f),
-                            size = Size(size.width * 0.84f, size.height * 0.16f),
+                            color = shadowColor,
+                            topLeft = Offset(size.width * 0.12f, size.height * 0.87f),
+                            size = Size(size.width * 0.76f, size.height * 0.11f),
                         )
                     }
                     GarmentSlot.LAYER -> Modifier.drawBehind {
-                        val elevationShadow = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f)
+                        val elevationShadow = Color(0xFF1B1815).copy(alpha = if (isDark) 0.22f else 0.10f)
                         drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(elevationShadow, Color.Transparent),
-                                center = Offset(size.width * 0.5f, size.height * 0.54f),
-                                radius = (size.maxDimension * 0.48f).coerceAtLeast(1f),
-                            ),
-                            topLeft = Offset(size.width * 0.08f, size.height * 0.12f),
-                            size = Size(size.width * 0.84f, size.height * 0.84f),
+                            color = elevationShadow,
+                            topLeft = Offset(size.width * 0.10f, size.height * 0.14f),
+                            size = Size(size.width * 0.80f, size.height * 0.80f),
                         )
                     }
                     else -> Modifier
@@ -1083,7 +891,7 @@ fun MannequinGarmentLayer(
             imageCutoutPath = garment.imageCutoutPath,
             contentDescription = if (exposeContentDescription) garment.name else null,
             slotFallback = garment.slot,
-            cornerRadius = 10.dp,
+            cornerRadius = 2.dp,
             contentScale = ContentScale.Fit,
             showFrame = false,
             alignment = when (garment.slot) {
@@ -1148,9 +956,10 @@ private fun StudioPagerBand(
             ) {
                 if ((slot == GarmentSlot.LAYER || slot == GarmentSlot.ACCESSORY) && pageItem == null) {
                     Surface(
-                        shape = CircleShape,
-                        color = semantic.studioCard.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(2.dp),
+                        color = semantic.studioCard.copy(alpha = 0.92f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = 44.dp),
@@ -1159,7 +968,7 @@ private fun StudioPagerBand(
                             text = if (slot == GarmentSlot.ACCESSORY) "No Accessory" else "No Layer",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                 }
@@ -1174,7 +983,7 @@ private fun StudioPagerBand(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StudioControlPillButton(
+            StudioControlButton(
                 onClick = onToggleLock,
                 enabled = true,
                 highlighted = locked,
@@ -1190,7 +999,7 @@ private fun StudioPagerBand(
                     modifier = Modifier.size(15.dp),
                 )
             }
-            StudioControlPillButton(
+            StudioControlButton(
                 onClick = {
                     if (canStepPrev) {
                         scope.launch {
@@ -1203,7 +1012,7 @@ private fun StudioPagerBand(
                 contentDescription = "Previous ${slot.displayName()}",
             ) { tint ->
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    painter = painterResource(R.drawable.ic_fitfolio_chevron_left),
                     contentDescription = null,
                     tint = tint,
                     modifier = Modifier.size(16.dp),
@@ -1211,7 +1020,7 @@ private fun StudioPagerBand(
             }
         }
 
-        // Right edge controls: Optional Laundry badge + Next (>) step button
+        // Right edge controls: Optional Laundry tag + Next (>) step button
         Row(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -1221,9 +1030,10 @@ private fun StudioPagerBand(
         ) {
             if (isCooldown) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(2.dp),
                     color = semantic.laundryContainer.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, semantic.laundryContent.copy(alpha = 0.25f)),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.semantics(mergeDescendants = true) {
                         contentDescription = "${slot.displayName()} in laundry cooldown"
                     },
@@ -1248,7 +1058,7 @@ private fun StudioPagerBand(
                     }
                 }
             }
-            StudioControlPillButton(
+            StudioControlButton(
                 onClick = {
                     if (canStepNext) {
                         scope.launch {
@@ -1261,7 +1071,7 @@ private fun StudioPagerBand(
                 contentDescription = "Next ${slot.displayName()}",
             ) { tint ->
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    painter = painterResource(R.drawable.ic_fitfolio_chevron_right),
                     contentDescription = null,
                     tint = tint,
                     modifier = Modifier.size(16.dp),
@@ -1272,7 +1082,7 @@ private fun StudioPagerBand(
 }
 
 @Composable
-private fun StudioControlPillButton(
+private fun StudioControlButton(
     onClick: () -> Unit,
     enabled: Boolean,
     highlighted: Boolean,
@@ -1283,7 +1093,7 @@ private fun StudioControlPillButton(
     val semantic = FitFolioThemeTokens.semantic
     val containerColor = when {
         highlighted -> MaterialTheme.colorScheme.primary
-        enabled -> semantic.studioCard.copy(alpha = 0.88f)
+        enabled -> semantic.studioCard.copy(alpha = 0.90f)
         else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f)
     }
     val contentTint = when {
@@ -1295,14 +1105,16 @@ private fun StudioControlPillButton(
         highlighted -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outlineVariant
     }
+    val buttonShape = RoundedCornerShape(4.dp)
 
     Surface(
-        shape = CircleShape,
+        shape = buttonShape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 0.dp,
         modifier = modifier
             .size(30.dp)
-            .clip(CircleShape)
+            .clip(buttonShape)
             .pressableScale(enabled = enabled, pressedScale = 0.90f)
             .semantics { this.contentDescription = contentDescription }
             .clickable(
