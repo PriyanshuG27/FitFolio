@@ -109,8 +109,9 @@ class DefaultMoonshineSpeechAdapter @Inject constructor(
 
 /**
  * Hybrid speech-to-text client wrapping `com.google.mlkit:genai-speech-recognition:1.0.0-beta1`
- * (`MODE_ADVANCED` -> `MODE_BASIC` guarded at `SDK_INT >= O`) with graceful fallback to
- * [MoonshineSpeechAdapter] when hardware or AICore services are absent.
+ * (`MODE_ADVANCED` -> `MODE_BASIC` guarded at `SDK_INT >= S` because `AudioSource.fromMic()`
+ * requires API 31) with graceful fallback to [MoonshineSpeechAdapter] when hardware, API level,
+ * or AICore services are absent.
  */
 @Singleton
 class HybridSpeechCaptureClient internal constructor(
@@ -128,30 +129,30 @@ class HybridSpeechCaptureClient internal constructor(
     ) : this(
         sdkIntProvider = { Build.VERSION.SDK_INT },
         genAiAvailabilityProbe = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Api26GenAiSpeechBridge.isAvailable()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Api31GenAiSpeechBridge.isAvailable()
             } else {
                 false
             }
         },
         genAiStreamFactory = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Api26GenAiSpeechBridge.listen(context.applicationContext)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Api31GenAiSpeechBridge.listen(context.applicationContext)
             } else {
                 flow {
                     emit(
                         SpeechCaptureStatus(
                             engine = SpeechCaptureEngineKind.UNAVAILABLE,
                             isListening = false,
-                            errorMessage = "Android 8.0+ required for GenAI speech",
+                            errorMessage = "Android 12+ required for GenAI speech",
                         ),
                     )
                 }
             }
         },
         genAiStopAction = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Api26GenAiSpeechBridge.stopActive()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Api31GenAiSpeechBridge.stopActive()
             }
         },
         moonshineAdapter = moonshineAdapter,
@@ -167,11 +168,16 @@ class HybridSpeechCaptureClient internal constructor(
     override val activeEngine: SpeechCaptureEngineKind
         get() = currentEngine
 
+    private suspend fun probeGenAiReady(): Boolean = try {
+        sdkIntProvider() >= Build.VERSION_CODES.S && genAiAvailabilityProbe()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        false
+    }
+
     override suspend fun isAvailable(): Boolean {
-        val genAiReady = runCatching {
-            sdkIntProvider() >= Build.VERSION_CODES.O && genAiAvailabilityProbe()
-        }.getOrDefault(false)
-        if (genAiReady) {
+        if (probeGenAiReady()) {
             currentEngine = SpeechCaptureEngineKind.GENAI_AICORE
             return true
         }
@@ -184,11 +190,7 @@ class HybridSpeechCaptureClient internal constructor(
     }
 
     override fun listen(): Flow<SpeechCaptureStatus> = flow {
-        val genAiReady = runCatching {
-            sdkIntProvider() >= Build.VERSION_CODES.O && genAiAvailabilityProbe()
-        }.getOrDefault(false)
-
-        if (genAiReady) {
+        if (probeGenAiReady()) {
             currentEngine = SpeechCaptureEngineKind.GENAI_AICORE
             genAiStreamFactory()
                 .catch { t ->
@@ -227,8 +229,8 @@ class HybridSpeechCaptureClient internal constructor(
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.O)
-private object Api26GenAiSpeechBridge {
+@RequiresApi(Build.VERSION_CODES.S)
+private object Api31GenAiSpeechBridge {
     @Volatile
     private var activeRecognizer: SpeechRecognizer? = null
 

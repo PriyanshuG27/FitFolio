@@ -360,6 +360,78 @@ class WaveBMlImprovementsTest {
     }
 
     @Test
+    fun `hybrid speech client enforces API 31 threshold and catches SecurityException cleanly`() = runTest {
+        var probeInvokedOnApi30 = false
+        val api30MoonshineClient = HybridSpeechCaptureClient(
+            sdkIntProvider = { 30 },
+            genAiAvailabilityProbe = {
+                probeInvokedOnApi30 = true
+                true
+            },
+            genAiStreamFactory = { flowOf() },
+            genAiStopAction = {},
+            moonshineAdapter = fakeMoonshineAdapter(ready = true),
+        )
+        assertTrue(api30MoonshineClient.isAvailable())
+        assertFalse(probeInvokedOnApi30)
+        assertEquals(SpeechCaptureEngineKind.MOONSHINE_TINY, api30MoonshineClient.activeEngine)
+        assertEquals("black jeans", api30MoonshineClient.listen().toList().last().finalTranscript)
+        assertFalse(probeInvokedOnApi30)
+
+        val api30UnavailableClient = HybridSpeechCaptureClient(
+            sdkIntProvider = { 30 },
+            genAiAvailabilityProbe = {
+                probeInvokedOnApi30 = true
+                true
+            },
+            genAiStreamFactory = { flowOf() },
+            genAiStopAction = {},
+            moonshineAdapter = fakeMoonshineAdapter(ready = false),
+        )
+        assertFalse(api30UnavailableClient.isAvailable())
+        assertFalse(probeInvokedOnApi30)
+        assertEquals(SpeechCaptureEngineKind.UNAVAILABLE, api30UnavailableClient.activeEngine)
+        assertEquals(SpeechCaptureEngineKind.UNAVAILABLE, api30UnavailableClient.listen().toList().single().engine)
+
+        val api31Client = HybridSpeechCaptureClient(
+            sdkIntProvider = { 31 },
+            genAiAvailabilityProbe = { true },
+            genAiStreamFactory = {
+                flowOf(SpeechCaptureStatus(SpeechCaptureEngineKind.GENAI_AICORE, isListening = false, finalTranscript = "navy blazer"))
+            },
+            genAiStopAction = {},
+            moonshineAdapter = fakeMoonshineAdapter(ready = false),
+        )
+        assertTrue(api31Client.isAvailable())
+        assertEquals(SpeechCaptureEngineKind.GENAI_AICORE, api31Client.activeEngine)
+        assertEquals("navy blazer", api31Client.listen().toList().single().finalTranscript)
+
+        val probeThrowsSecurityClient = HybridSpeechCaptureClient(
+            sdkIntProvider = { 34 },
+            genAiAvailabilityProbe = { throw SecurityException("RECORD_AUDIO not granted") },
+            genAiStreamFactory = { flowOf() },
+            genAiStopAction = {},
+            moonshineAdapter = fakeMoonshineAdapter(ready = true),
+        )
+        assertTrue(probeThrowsSecurityClient.isAvailable())
+        assertEquals(SpeechCaptureEngineKind.MOONSHINE_TINY, probeThrowsSecurityClient.activeEngine)
+        assertEquals("black jeans", probeThrowsSecurityClient.listen().toList().last().finalTranscript)
+
+        val streamThrowsSecurityClient = HybridSpeechCaptureClient(
+            sdkIntProvider = { 34 },
+            genAiAvailabilityProbe = { true },
+            genAiStreamFactory = { kotlinx.coroutines.flow.flow { throw SecurityException("RECORD_AUDIO missing") } },
+            genAiStopAction = {},
+            moonshineAdapter = fakeMoonshineAdapter(ready = false),
+        )
+        val securityErrorEvents = streamThrowsSecurityClient.listen().toList()
+        assertEquals(1, securityErrorEvents.size)
+        assertFalse(securityErrorEvents.single().isListening)
+        assertEquals(SpeechCaptureEngineKind.GENAI_AICORE, securityErrorEvents.single().engine)
+        assertEquals("RECORD_AUDIO missing", securityErrorEvents.single().errorMessage)
+    }
+
+    @Test
     fun `live mirror cosine matching, best swap suggestion, and pose framing threshold work cleanly`() {
         val vecA = orthogonalUnitVector(0)
         val vecB = orthogonalUnitVector(1)
