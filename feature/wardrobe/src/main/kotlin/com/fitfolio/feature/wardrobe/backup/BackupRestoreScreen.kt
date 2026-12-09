@@ -25,8 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -46,6 +46,7 @@ import com.fitfolio.core.ui.components.AtelierNoticeBanner
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.EditorialLedgerRow
 import com.fitfolio.core.ui.components.EditorialSection
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
@@ -220,9 +221,8 @@ fun BackupRestoreScreen(
                             .pressableScale(enabled = !uiState.isBusy),
                     ) {
                         if (uiState.isExporting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
+                            AtelierLoadingIndicator(
+                                modifier = Modifier.size(20.dp),
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -262,9 +262,9 @@ fun BackupRestoreScreen(
                             .pressableScale(enabled = !uiState.isBusy),
                     ) {
                         if (uiState.isRestoring) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
+                            AtelierLoadingIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = LocalContentColor.current,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Verifying & Restoring...")

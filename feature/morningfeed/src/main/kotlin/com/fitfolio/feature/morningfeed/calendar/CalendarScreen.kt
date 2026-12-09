@@ -40,10 +40,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -84,6 +84,7 @@ import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.AtelierHaptics
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
@@ -213,9 +214,9 @@ fun CalendarScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (uiState.isRefreshingForecast) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
+                                    AtelierLoadingIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = LocalContentColor.current,
                                     )
                                 } else {
                                     Icon(
@@ -1032,9 +1033,8 @@ private fun PlannedDaySectionCard(
                 .pressableScale(enabled = !uiState.isAutoPlanning),
         ) {
             if (uiState.isAutoPlanning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
+                AtelierLoadingIndicator(
+                    modifier = Modifier.size(20.dp),
                     color = MaterialTheme.colorScheme.onPrimary,
                 )
                 Spacer(modifier = Modifier.width(8.dp))

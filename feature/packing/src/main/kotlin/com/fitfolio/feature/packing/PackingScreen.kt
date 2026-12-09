@@ -34,10 +34,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -46,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +83,7 @@ import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
@@ -261,7 +264,10 @@ private fun EdgeAiWildcardSection(
                     .defaultMinSize(minHeight = 46.dp),
             ) {
                 if (isParsing) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    AtelierLoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = LocalContentColor.current,
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Parsing on-device...")
                 } else {
@@ -272,6 +278,7 @@ private fun EdgeAiWildcardSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TripInputsSection(
     uiState: PackingUiState,
@@ -330,10 +337,22 @@ private fun TripInputsSection(
                         style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                     )
                 }
+                val clampedTargetTemp = uiState.targetTempC.toFloat().coerceIn(-10f, 45f)
+                val tempSliderState = rememberSliderState(
+                    value = clampedTargetTemp,
+                    trackRange = -10f..45f,
+                )
+                LaunchedEffect(clampedTargetTemp) {
+                    if (tempSliderState.value != clampedTargetTemp) {
+                        tempSliderState.value = clampedTargetTemp
+                    }
+                }
                 Slider(
-                    value = uiState.targetTempC.toFloat().coerceIn(-10f, 45f),
-                    onValueChange = { onTargetTempChange(it.toDouble()) },
-                    valueRange = -10f..45f,
+                    state = tempSliderState,
+                    onValueChange = { next ->
+                        tempSliderState.value = next
+                        onTargetTempChange(next.toDouble())
+                    },
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -419,9 +438,8 @@ private fun TripInputsSection(
                     .pressableScale(enabled = !uiState.isSolving),
             ) {
                 if (uiState.isSolving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
+                    AtelierLoadingIndicator(
+                        modifier = Modifier.size(20.dp),
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                     Spacer(modifier = Modifier.width(8.dp))

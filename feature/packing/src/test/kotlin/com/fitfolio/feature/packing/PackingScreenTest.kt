@@ -6,6 +6,8 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.GarmentSlot
@@ -215,5 +218,53 @@ class PackingScreenTest {
 
         composeRule.onNodeWithTag("packing_row_${firstGarment.id}").performScrollTo().performClick()
         assertTrue(firstGarment.id in openedDetailIds)
+    }
+
+    @Test
+    fun temperatureSliderAndPresetSyncBidirectionallyAndSolvingIndicatorRenders() {
+        val repo = FakePackingRepository(seedPackingCloset())
+        val vm = PackingViewModel(
+            repository = repo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.UNAVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                PackingScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onTitleChange = vm::updateTitle,
+                    onDaysChange = vm::updateDays,
+                    onTargetTempChange = vm::updateTargetTempC,
+                    onPrecipProbChange = vm::updatePrecipProb,
+                    onLaneCountChange = vm::updateLaneCount,
+                    onWildcardPromptChange = vm::updateWildcardPrompt,
+                    onParseWildcard = vm::parseWildcardOccasion,
+                    onSolvePlan = vm::generatePlan,
+                    onToggleGarmentChecked = vm::toggleGarmentChecked,
+                    onSavePlan = vm::saveCurrentPlan,
+                    onLoadPack = vm::loadSavedPack,
+                    onDeletePack = vm::deleteSavedPack,
+                    onOpenGarmentDetail = {},
+                    onDismissBanner = vm::dismissBanner,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cool 12°C").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("12°C").assertIsDisplayed()
+
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .performSemanticsAction(SemanticsActions.SetProgress) { action ->
+                action(26f)
+            }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("26°C").assertIsDisplayed()
+        assertTrue(kotlin.math.abs(vm.uiState.value.targetTempC - 26.0) < 0.1)
     }
 }

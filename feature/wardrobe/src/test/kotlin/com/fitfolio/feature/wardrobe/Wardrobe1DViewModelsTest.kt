@@ -26,6 +26,7 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StylingTipResult
+import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
@@ -634,6 +635,94 @@ class Wardrobe1DViewModelsTest {
         val accessoryOutfits = vm.uiState.value.outfits
         assertTrue(accessoryOutfits.isNotEmpty())
         assertTrue(accessoryOutfits.all { it.accessory?.id == "acc_tote" })
+    }
+
+    @Test
+    fun gridMultiSelectBatchCleanLaundryPackAndDeleteWork() = runTest {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { 1_000_000L })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Enter via long-press seed item & toggle second item
+        vm.enterSelectionMode("t_blk")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isSelectionMode)
+        assertEquals(setOf("t_blk"), vm.uiState.value.selectedGarmentIds)
+
+        vm.toggleGarmentSelection("b_bge")
+        advanceUntilIdle()
+        assertEquals(setOf("t_blk", "b_bge"), vm.uiState.value.selectedGarmentIds)
+
+        // Batch Laundry -> moves both clean items into laundry & clears selection
+        vm.markSelectedInLaundry()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSelectionMode)
+        assertTrue(vm.uiState.value.selectedGarmentIds.isEmpty())
+        assertEquals(3, vm.uiState.value.inLaundryCount)
+        assertTrue(repo.getGarmentById("t_blk", 1_000_000L)!!.isOnCooldown(1_000_000L))
+        assertTrue(repo.getGarmentById("b_bge", 1_000_000L)!!.isOnCooldown(1_000_000L))
+
+        // Select all visible & Batch Clean -> marks all clean
+        vm.enterSelectionMode(null)
+        vm.selectAllVisible()
+        advanceUntilIdle()
+        assertEquals(5, vm.uiState.value.selectedGarmentIds.size)
+
+        vm.markSelectedClean()
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.inLaundryCount)
+        assertTrue(vm.uiState.value.selectedGarmentIds.isEmpty())
+
+        // Batch Pack with 0 packs -> creates a new TripPack
+        vm.enterSelectionMode("t_blk")
+        vm.toggleGarmentSelection("s_wht")
+        vm.requestBatchPack()
+        advanceUntilIdle()
+        assertEquals(1, repo.tripPacksFlow.value.size)
+        assertEquals(listOf("t_blk", "s_wht"), repo.tripPacksFlow.value.single().garmentIds)
+        assertTrue(vm.uiState.value.selectedGarmentIds.isEmpty())
+
+        // Batch Pack with 1 existing pack -> merges without duplicating IDs
+        vm.enterSelectionMode("s_wht")
+        vm.toggleGarmentSelection("b_bge")
+        vm.requestBatchPack()
+        advanceUntilIdle()
+        assertEquals(1, repo.tripPacksFlow.value.size)
+        assertEquals(listOf("t_blk", "s_wht", "b_bge"), repo.tripPacksFlow.value.single().garmentIds)
+
+        // Batch Pack with 2+ existing packs -> opens picker, then merges into chosen pack
+        repo.saveTripPack(
+            TripPack(
+                id = "pack_weekend",
+                title = "Weekend Escape",
+                days = 2,
+                targetTempC = 19.0,
+                garmentIds = listOf("t_laundry"),
+                createdAtEpochMs = 2_000_000L,
+            ),
+        )
+        advanceUntilIdle()
+        vm.enterSelectionMode("t_gym")
+        vm.requestBatchPack()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showBatchPackPicker)
+        vm.packSelectedIntoTrip("pack_weekend")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showBatchPackPicker)
+        assertEquals(listOf("t_laundry", "t_gym"), repo.getTripPack("pack_weekend")!!.garmentIds)
+
+        // Batch Delete confirmation -> deletes selected items
+        vm.enterSelectionMode("t_gym")
+        vm.requestBatchDelete()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showBatchDeleteConfirm)
+        vm.confirmBatchDelete()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showBatchDeleteConfirm)
+        assertFalse(vm.uiState.value.isSelectionMode)
+        assertTrue("t_gym" in repo.deletedIds)
+        assertNull(repo.getGarmentById("t_gym", 1_000_000L))
     }
 
     private class FakeWardrobeWeatherRepository(

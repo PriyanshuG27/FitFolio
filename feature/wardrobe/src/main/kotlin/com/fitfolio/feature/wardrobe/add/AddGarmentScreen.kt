@@ -55,10 +55,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -121,6 +121,7 @@ import com.fitfolio.core.ui.components.StockCountStepper
 import com.fitfolio.core.ui.components.Top3ColorOverrideBar
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierScanVeil
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
@@ -464,9 +465,8 @@ fun AddGarmentScreen(
                                 .pressableScale(enabled = !uiState.isSaving),
                         ) {
                             if (uiState.isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
+                                AtelierLoadingIndicator(
+                                    modifier = Modifier.size(20.dp),
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                             } else {
@@ -1195,9 +1195,8 @@ private fun LiveCameraCaptureView(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (isCapturingPhoto) {
-                        CircularProgressIndicator(
+                        AtelierLoadingIndicator(
                             modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.5.dp,
                             color = semantic.onBronzeAccent,
                         )
                     } else {
@@ -1801,9 +1800,9 @@ private fun AiTagStatusBar(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (isRunningEdgeAiTagFallback) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
+                    AtelierLoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = LocalContentColor.current,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Running Edge-AI Tag Fallback...")

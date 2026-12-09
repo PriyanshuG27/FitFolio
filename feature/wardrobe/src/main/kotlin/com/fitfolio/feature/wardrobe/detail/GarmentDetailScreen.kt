@@ -53,12 +53,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1007,7 +1009,10 @@ private fun AdjustMannequinFitModal(
     onDismiss: () -> Unit,
     onSaveFit: (offsetX: Float, offsetY: Float, scale: Float, rotationDegrees: Float) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
     val anchor = remember(garment.slot, garment.fit) { mannequinSlotAnchorFor(garment.slot, garment.fit) }
@@ -1345,6 +1350,7 @@ private fun AdjustMannequinFitModal(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MannequinFitSliderRow(
     label: String,
@@ -1354,6 +1360,16 @@ private fun MannequinFitSliderRow(
     sliderTestTag: String,
     onValueChange: (Float) -> Unit,
 ) {
+    val clampedValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val sliderState = rememberSliderState(
+        value = clampedValue,
+        trackRange = valueRange,
+    )
+    LaunchedEffect(clampedValue) {
+        if (sliderState.value != clampedValue) {
+            sliderState.value = clampedValue
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1373,9 +1389,11 @@ private fun MannequinFitSliderRow(
             )
         }
         Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
+            state = sliderState,
+            onValueChange = { next ->
+                sliderState.value = next
+                onValueChange(next)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(sliderTestTag),
