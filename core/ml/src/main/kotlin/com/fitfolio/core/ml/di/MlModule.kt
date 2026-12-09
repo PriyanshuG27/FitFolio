@@ -2,21 +2,30 @@ package com.fitfolio.core.ml.di
 
 import android.content.Context
 import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.ml.audio.HybridSpeechCaptureClient
+import com.fitfolio.core.ml.audio.SpeechCaptureClient
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.edgeai.AndroidAiCoreCapabilityProbe
 import com.fitfolio.core.ml.edgeai.DefaultEdgeAiAdvisor
 import com.fitfolio.core.ml.edgeai.EdgeAiCapabilityProbe
+import com.fitfolio.core.ml.edgeai.LiteRtLmGenAiClient
 import com.fitfolio.core.ml.edgeai.OnDeviceGenAiClient
 import com.fitfolio.core.ml.edgeai.ReflectiveMlKitGenAiClient
 import com.fitfolio.core.ml.face.FaceLandmarkDetector
 import com.fitfolio.core.ml.face.MediaPipeFaceLandmarkDetector
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
+import com.fitfolio.core.ml.mirror.DefaultLiveMirrorOutfitAnalyzer
+import com.fitfolio.core.ml.mirror.LiveMirrorOutfitAnalyzer
+import com.fitfolio.core.ml.mirror.MediaPipePoseFramingDetector
+import com.fitfolio.core.ml.mirror.PoseFramingDetector
 import com.fitfolio.core.ml.models.DefaultModelManager
 import com.fitfolio.core.ml.models.ModelFileDownloader
 import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.ml.neural.LiteRtVictorCompatibilityScorer
 import com.fitfolio.core.ml.neural.LiteRtVictorHeadBackend
 import com.fitfolio.core.ml.neural.VictorHeadBackend
+import com.fitfolio.core.ml.ocr.CareTagOcrClient
+import com.fitfolio.core.ml.ocr.MlKitCareTagOcrClient
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
 import com.fitfolio.core.ml.segmentation.GarmentOnlyMaskRefiner
 import com.fitfolio.core.ml.segmentation.LiteRtLumenCutoutBackend
@@ -114,6 +123,30 @@ abstract class MlModule {
         impl: DefaultEdgeAiAdvisor,
     ): EdgeAiAdvisor
 
+    @Binds
+    @Singleton
+    abstract fun bindCareTagOcrClient(
+        impl: MlKitCareTagOcrClient,
+    ): CareTagOcrClient
+
+    @Binds
+    @Singleton
+    abstract fun bindSpeechCaptureClient(
+        impl: HybridSpeechCaptureClient,
+    ): SpeechCaptureClient
+
+    @Binds
+    @Singleton
+    abstract fun bindPoseFramingDetector(
+        impl: MediaPipePoseFramingDetector,
+    ): PoseFramingDetector
+
+    @Binds
+    @Singleton
+    abstract fun bindLiveMirrorOutfitAnalyzer(
+        impl: DefaultLiveMirrorOutfitAnalyzer,
+    ): LiveMirrorOutfitAnalyzer
+
     companion object {
         @Provides
         @Singleton
@@ -136,6 +169,7 @@ abstract class MlModule {
             visionTagger: GarmentVisionTagger,
             outfitPartSegmenter: OutfitPartSegmenter,
             garmentMaskRefiner: GarmentOnlyMaskRefiner,
+            genAiClient: LiteRtLmGenAiClient,
         ): GarmentIngestionProcessor = GarmentIngestionProcessor(
             context = context.applicationContext,
             storagePaths = storagePaths,
@@ -144,6 +178,7 @@ abstract class MlModule {
             visionTagger = visionTagger,
             outfitPartSegmenter = outfitPartSegmenter,
             garmentMaskRefiner = garmentMaskRefiner,
+            beforePipelineAcquire = { genAiClient.closeEngine() },
         )
     }
 }

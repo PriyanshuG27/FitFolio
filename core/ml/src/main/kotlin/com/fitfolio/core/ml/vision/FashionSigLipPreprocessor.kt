@@ -38,6 +38,24 @@ object FashionSigLipPreprocessor {
     fun toCroppedNormalizedNchw(cutoutBitmap: Bitmap): FloatArray =
         encodeNchwInternal(cutoutBitmap = cutoutBitmap, forceTightCrop = true)
 
+    /**
+     * Applies the deterministic D65 studio normalization pass to [cutoutBitmap] before encoding to
+     * `Marqo-FashionSigLIP` NCHW float32 input.
+     */
+    fun toStudioNormalizedNchw(
+        cutoutBitmap: Bitmap,
+        forceTightCrop: Boolean = true,
+    ): FloatArray {
+        val studioBitmap = com.fitfolio.core.ml.color.StudioLightingNormalizer.normalizeCutoutBitmap(cutoutBitmap)
+        return try {
+            encodeNchwInternal(cutoutBitmap = studioBitmap, forceTightCrop = forceTightCrop)
+        } finally {
+            if (studioBitmap !== cutoutBitmap && !studioBitmap.isRecycled) {
+                studioBitmap.recycle()
+            }
+        }
+    }
+
     internal fun findOpaqueBounds(
         pixels: IntArray,
         width: Int,

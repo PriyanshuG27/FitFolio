@@ -10,6 +10,7 @@ import com.fitfolio.core.ml.capture.BitmapExifDecoder
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.color.CielabColorExtractor
+import com.fitfolio.core.ml.color.StudioLightingNormalizer
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
 import com.fitfolio.core.ml.vision.CutoutVisualDescriptors
 import com.fitfolio.core.ml.segmentation.GarmentOnlyMaskRefiner
@@ -57,6 +58,7 @@ class GarmentIngestionProcessor(
         outfitPartSegmenter = outfitPartSegmenter,
         faceLandmarkDetector = null,
     ),
+    private val beforePipelineAcquire: () -> Unit = {},
 ) {
     private val pipelineMutex = Mutex()
     private val defaultPreset: CategoryDefault =
@@ -75,8 +77,10 @@ class GarmentIngestionProcessor(
     suspend fun processImage(
         sourceUri: Uri,
         garmentId: String = generateSafeGarmentId(),
-    ): IngestionResult = pipelineMutex.withLock {
-        withContext(Dispatchers.IO) {
+    ): IngestionResult {
+        beforePipelineAcquire()
+        return pipelineMutex.withLock {
+            withContext(Dispatchers.IO) {
             storagePaths.ensureDirectories()
             var destinationFile: File? = null
             var uprightBitmap: Bitmap? = null
@@ -98,6 +102,14 @@ class GarmentIngestionProcessor(
                 if (segmentedBitmap !== uprightBitmap) {
                     uprightBitmap.recycle()
                     uprightBitmap = null
+                }
+
+                val studioBitmap = normalizeCutoutAndRecycleOld(segmentedBitmap)
+                if (studioBitmap !== segmentedBitmap) {
+                    if (segmentedBitmap === uprightBitmap) {
+                        uprightBitmap = null
+                    }
+                    segmentedBitmap = studioBitmap
                 }
 
                 val width = segmentedBitmap.width
@@ -185,6 +197,7 @@ class GarmentIngestionProcessor(
                 cameraTempFileHelper.cleanupStaleTempFiles(nowEpochMs = clockMs())
             }
         }
+        }
     }
 
     /**
@@ -196,8 +209,10 @@ class GarmentIngestionProcessor(
     suspend fun processOutfitPhoto(
         sourceUri: Uri,
         includeAccessories: Boolean = false,
-    ): List<IngestionResult> = pipelineMutex.withLock {
-        withContext(Dispatchers.IO) {
+    ): List<IngestionResult> {
+        beforePipelineAcquire()
+        return pipelineMutex.withLock {
+            withContext(Dispatchers.IO) {
             storagePaths.ensureDirectories()
             var uprightBitmap: Bitmap? = null
             try {
@@ -236,6 +251,7 @@ class GarmentIngestionProcessor(
                 cameraTempFileHelper.cleanupStaleTempFiles(nowEpochMs = clockMs())
             }
         }
+        }
     }
 
     /**
@@ -243,8 +259,10 @@ class GarmentIngestionProcessor(
      * segments subject, extracts CIELAB colors + `Marqo-FashionSigLIP` embedding + attributes,
      * and encodes an in-memory WebP preview without ever writing to `filesDir/cutouts/`.
      */
-    suspend fun analyzeEphemeralGarment(sourceUri: Uri): EphemeralGarmentAnalysis = pipelineMutex.withLock {
-        withContext(Dispatchers.IO) {
+    suspend fun analyzeEphemeralGarment(sourceUri: Uri): EphemeralGarmentAnalysis {
+        beforePipelineAcquire()
+        return pipelineMutex.withLock {
+            withContext(Dispatchers.IO) {
             var uprightBitmap: Bitmap? = null
             var segmentedBitmap: Bitmap? = null
             try {
@@ -254,6 +272,14 @@ class GarmentIngestionProcessor(
                 if (segmentedBitmap !== uprightBitmap) {
                     uprightBitmap.recycle()
                     uprightBitmap = null
+                }
+
+                val studioBitmap = normalizeCutoutAndRecycleOld(segmentedBitmap)
+                if (studioBitmap !== segmentedBitmap) {
+                    if (segmentedBitmap === uprightBitmap) {
+                        uprightBitmap = null
+                    }
+                    segmentedBitmap = studioBitmap
                 }
 
                 val width = segmentedBitmap.width
@@ -333,6 +359,7 @@ class GarmentIngestionProcessor(
                 cameraTempFileHelper.cleanupStaleTempFiles(nowEpochMs = clockMs())
             }
         }
+        }
     }
 
     private suspend fun isolateGarmentCutout(uprightBitmap: Bitmap): Bitmap {
@@ -396,6 +423,14 @@ class GarmentIngestionProcessor(
                 file.delete()
             }
         }
+    }
+
+    private fun normalizeCutoutAndRecycleOld(cutout: Bitmap): Bitmap {
+        val normalized = StudioLightingNormalizer.normalizeCutoutBitmap(cutout, inPlaceIfMutable = true)
+        if (normalized !== cutout && !cutout.isRecycled) {
+            cutout.recycle()
+        }
+        return normalized
     }
 
     private fun decodeScaledUprightBitmap(sourceUri: Uri): Bitmap =

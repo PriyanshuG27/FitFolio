@@ -39,7 +39,7 @@ class ModelFileDownloader internal constructor(
     private val storagePaths: StoragePaths,
     baseClient: OkHttpClient,
     private val hostChecker: (String) -> Boolean,
-    private val maxDownloadBytes: Long,
+    private val maxDownloadBytes: Long? = null,
 ) {
     @Inject
     constructor(
@@ -49,7 +49,7 @@ class ModelFileDownloader internal constructor(
         storagePaths = storagePaths,
         baseClient = okHttpClient,
         hostChecker = ModelCatalog::isAllowedHuggingFaceHost,
-        maxDownloadBytes = ModelCatalog.MAX_MODEL_DOWNLOAD_BYTES,
+        maxDownloadBytes = null,
     )
 
     private val hostGuardInterceptor = Interceptor { chain ->
@@ -84,12 +84,14 @@ class ModelFileDownloader internal constructor(
         validateHttpUrl(currentUrl)
 
         val expectedSize = spec.primaryChecksum.expectedSizeBytes
-        if (expectedSize > maxDownloadBytes) {
-            throw ModelDownloadSecurityException("Model spec size $expectedSize exceeds cap $maxDownloadBytes")
+        val effectiveMaxBytes = maxDownloadBytes ?: spec.maxDownloadBytes
+        if (expectedSize > effectiveMaxBytes) {
+            throw ModelDownloadSecurityException("Model spec size $expectedSize exceeds cap $effectiveMaxBytes")
         }
         val expectedDigest = spec.primaryChecksum.sha256Bytes()
 
         var moved = false
+        var shouldDeletePartOnAbort = false
         var activeCall: okhttp3.Call? = null
         val cancellationHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
             if (cause != null) {
@@ -97,17 +99,37 @@ class ModelFileDownloader internal constructor(
             }
         }
         try {
+            var resumeOffset = 0L
             if (partFile.exists()) {
-                partFile.delete()
+                val existingLen = partFile.length()
+                when {
+                    existingLen == expectedSize -> {
+                        val existingDigest = computeFileSha256(partFile)
+                        if (existingDigest != null && MessageDigest.isEqual(existingDigest, expectedDigest)) {
+                            atomicReplace(partFile, finalFile)
+                            moved = true
+                            onBytesProgress(expectedSize, expectedSize)
+                            return@withContext finalFile
+                        }
+                        partFile.delete()
+                    }
+                    existingLen in 1L until expectedSize -> {
+                        resumeOffset = existingLen
+                    }
+                    else -> {
+                        partFile.delete()
+                    }
+                }
             }
 
             var hops = 0
             lateinit var terminalResponse: okhttp3.Response
             while (true) {
-                val request = Request.Builder()
-                    .url(currentUrl)
-                    .get()
-                    .build()
+                val requestBuilder = Request.Builder().url(currentUrl).get()
+                if (resumeOffset > 0L) {
+                    requestBuilder.header("Range", "bytes=$resumeOffset-")
+                }
+                val request = requestBuilder.build()
                 validateRequest(request)
                 val call = client.newCall(request)
                 activeCall = call
@@ -121,15 +143,25 @@ class ModelFileDownloader internal constructor(
                     val location = resp.header("Location")
                     resp.close()
                     if (location.isNullOrBlank()) {
+                        shouldDeletePartOnAbort = true
                         throw ModelDownloadSecurityException("Redirect missing Location header for ${spec.fileName}")
                     }
                     if (++hops > MAX_REDIRECT_HOPS) {
+                        shouldDeletePartOnAbort = true
                         throw ModelNetworkException("Too many redirects ($hops) downloading ${spec.fileName}")
                     }
                     val nextUrl = currentUrl.resolve(location)
-                        ?: throw ModelDownloadSecurityException("Invalid redirect target for ${spec.fileName}")
+                        ?: run {
+                            shouldDeletePartOnAbort = true
+                            throw ModelDownloadSecurityException("Invalid redirect target for ${spec.fileName}")
+                        }
                     // Validate redirect target HTTPS + allowlist BEFORE creating next call/connection.
-                    validateHttpUrl(nextUrl)
+                    try {
+                        validateHttpUrl(nextUrl)
+                    } catch (se: ModelDownloadSecurityException) {
+                        shouldDeletePartOnAbort = true
+                        throw se
+                    }
                     currentUrl = nextUrl
                     continue
                 }
@@ -139,52 +171,105 @@ class ModelFileDownloader internal constructor(
 
             terminalResponse.use { resp ->
                 if (!resp.isSuccessful) {
+                    shouldDeletePartOnAbort = true
                     throw ModelNetworkException("Model download HTTP ${resp.code} for ${spec.fileName}")
                 }
                 val body = resp.body
-                    ?: throw ModelNetworkException("Empty response body for ${spec.fileName}")
+                    ?: run {
+                        shouldDeletePartOnAbort = true
+                        throw ModelNetworkException("Empty response body for ${spec.fileName}")
+                    }
+
+                val isPartialResume = resumeOffset > 0L && resp.code == 206
+                if (!isPartialResume) {
+                    resumeOffset = 0L
+                } else {
+                    val contentRange = resp.header("Content-Range")
+                    if (!contentRange.isNullOrBlank()) {
+                        val rangeMatch = CONTENT_RANGE_REGEX.find(contentRange)
+                        val start = rangeMatch?.groupValues?.getOrNull(1)?.toLongOrNull()
+                        val end = rangeMatch?.groupValues?.getOrNull(2)?.toLongOrNull()
+                        val total = rangeMatch?.groupValues?.getOrNull(3)?.toLongOrNull()
+                        if (start == null || end == null || total == null ||
+                            start != resumeOffset || total != expectedSize || end < start
+                        ) {
+                            shouldDeletePartOnAbort = true
+                            throw ModelVerificationException(
+                                "Invalid Content-Range '$contentRange' for ${spec.fileName} (expected start=$resumeOffset total=$expectedSize)",
+                            )
+                        }
+                    }
+                }
+
                 val declaredLength = body.contentLength()
-                if (declaredLength > maxDownloadBytes) {
+                if (declaredLength > effectiveMaxBytes || (declaredLength > 0L && resumeOffset + declaredLength > effectiveMaxBytes)) {
+                    shouldDeletePartOnAbort = true
                     throw ModelDownloadSecurityException(
-                        "Declared model size $declaredLength exceeds ceiling $maxDownloadBytes",
+                        "Declared model size ${resumeOffset + declaredLength} exceeds ceiling $effectiveMaxBytes",
                     )
                 }
-                if (declaredLength > 0L && declaredLength != expectedSize) {
+                if (declaredLength > 0L && resumeOffset + declaredLength != expectedSize) {
+                    shouldDeletePartOnAbort = true
                     throw ModelVerificationException(
-                        "Declared byte size $declaredLength != expected $expectedSize for ${spec.fileName}",
+                        "Declared byte size ${resumeOffset + declaredLength} != expected $expectedSize for ${spec.fileName}",
                     )
                 }
 
                 val digest = MessageDigest.getInstance("SHA-256")
                 val buffer = ByteArray(64 * 1024)
-                var totalRead = 0L
+                var totalRead = resumeOffset
 
-                FileOutputStream(partFile).use { out ->
-                    body.byteStream().use { input ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            totalRead += read
-                            if (totalRead > maxDownloadBytes || totalRead > expectedSize) {
-                                throw ModelVerificationException(
-                                    "Downloaded stream exceeded expected $expectedSize bytes for ${spec.fileName}",
-                                )
+                if (isPartialResume) {
+                    FileInputStream(partFile).use { existingIn ->
+                        var hashed = 0L
+                        while (hashed < resumeOffset) {
+                            val toRead = minOf(buffer.size.toLong(), resumeOffset - hashed).toInt()
+                            val n = existingIn.read(buffer, 0, toRead)
+                            if (n <= 0) {
+                                shouldDeletePartOnAbort = true
+                                throw ModelVerificationException("Partial cache truncated for ${spec.fileName}")
                             }
-                            digest.update(buffer, 0, read)
-                            out.write(buffer, 0, read)
-                            onBytesProgress(totalRead, expectedSize)
+                            digest.update(buffer, 0, n)
+                            hashed += n
                         }
+                    }
+                    onBytesProgress(totalRead, expectedSize)
+                }
+
+                FileOutputStream(partFile, isPartialResume).use { out ->
+                    try {
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                totalRead += read
+                                if (totalRead > effectiveMaxBytes || totalRead > expectedSize) {
+                                    shouldDeletePartOnAbort = true
+                                    throw ModelVerificationException(
+                                        "Downloaded stream exceeded expected $expectedSize bytes for ${spec.fileName}",
+                                    )
+                                }
+                                digest.update(buffer, 0, read)
+                                out.write(buffer, 0, read)
+                                onBytesProgress(totalRead, expectedSize)
+                            }
+                        }
+                    } catch (io: IOException) {
+                        runCatching { out.flush(); out.fd.sync() }
+                        throw ModelNetworkException("Stream interrupted for ${spec.fileName}: ${io.message}", io)
                     }
                     out.fd.sync()
                 }
 
                 if (totalRead != expectedSize) {
+                    shouldDeletePartOnAbort = true
                     throw ModelVerificationException(
                         "Incomplete download for ${spec.fileName}: $totalRead != $expectedSize bytes",
                     )
                 }
                 val actualDigest = digest.digest()
                 if (!MessageDigest.isEqual(actualDigest, expectedDigest)) {
+                    shouldDeletePartOnAbort = true
                     throw ModelVerificationException("SHA-256 verification failed for ${spec.fileName}")
                 }
             }
@@ -193,11 +278,13 @@ class ModelFileDownloader internal constructor(
             moved = true
             finalFile
         } catch (ve: ModelVerificationException) {
+            shouldDeletePartOnAbort = true
             if (finalFile.exists()) {
                 finalFile.delete()
             }
             throw ve
         } catch (se: ModelDownloadSecurityException) {
+            shouldDeletePartOnAbort = true
             if (finalFile.exists()) {
                 finalFile.delete()
             }
@@ -205,7 +292,7 @@ class ModelFileDownloader internal constructor(
         } finally {
             activeCall = null
             cancellationHandle?.dispose()
-            if (!moved && partFile.exists()) {
+            if (!moved && shouldDeletePartOnAbort && partFile.exists()) {
                 partFile.delete()
             }
         }
@@ -310,6 +397,7 @@ class ModelFileDownloader internal constructor(
 
     companion object {
         private val SAFE_MODEL_NAME_REGEX = Regex("^[A-Za-z0-9_.-]{1,128}$")
+        private val CONTENT_RANGE_REGEX = Regex("""^\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$""", RegexOption.IGNORE_CASE)
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private const val MAX_REDIRECT_HOPS = 5
 

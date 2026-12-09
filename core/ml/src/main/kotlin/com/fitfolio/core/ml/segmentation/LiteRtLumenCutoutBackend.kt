@@ -16,11 +16,16 @@ import kotlin.math.sqrt
 
 /**
  * LiteRT 2.4 `CompiledModel` runner for optional high-resolution `Lumen Cutout`
- * (`lumen_cutout_1024_int8.tflite`). Prefers `Accelerator.GPU` (`litert-gpu`) and gracefully
- * falls back to `CompiledModel.Options.CPU` if GPU delegation is unsupported on the device.
+ * (`lumen_cutout_1024_int8.tflite`). Sequentially attempts `Accelerator.NPU` -> `Accelerator.GPU`
+ * -> `Accelerator.CPU` delegation fallback when hardware delegates are unavailable on device.
  */
 @Singleton
-class LiteRtLumenCutoutBackend @Inject constructor() : LumenCutoutBackend {
+class LiteRtLumenCutoutBackend internal constructor(
+    private val modelOpener: (File, Accelerator) -> CompiledModel,
+) : LumenCutoutBackend {
+
+    @Inject
+    constructor() : this(::openCompiledModel)
 
     override suspend fun segmentMask(modelFile: File, sourceBitmap: Bitmap): Bitmap? =
         withContext(Dispatchers.Default) {
@@ -30,7 +35,7 @@ class LiteRtLumenCutoutBackend @Inject constructor() : LumenCutoutBackend {
             var inputs: List<TensorBuffer> = emptyList()
             var outputs: List<TensorBuffer> = emptyList()
             try {
-                model = createModelWithGpuFallback(modelFile)
+                model = createModelWithAcceleratorFallback(modelFile)
                 inputs = model.createInputBuffers()
                 outputs = model.createOutputBuffers()
                 if (inputs.isEmpty() || outputs.isEmpty()) return@withContext null
@@ -70,16 +75,42 @@ class LiteRtLumenCutoutBackend @Inject constructor() : LumenCutoutBackend {
             }
         }
 
-    private fun createModelWithGpuFallback(modelFile: File): CompiledModel =
-        try {
-            CompiledModel.create(modelFile.absolutePath, CompiledModel.Options(Accelerator.GPU))
-        } catch (gpuErr: Throwable) {
-            if (gpuErr is CancellationException) throw gpuErr
-            Log.w(TAG, "LiteRT GPU init failed for Lumen Cutout, falling back to CPU: ${gpuErr.message}")
-            CompiledModel.create(modelFile.absolutePath, CompiledModel.Options.CPU)
+    internal fun createModelWithAcceleratorFallback(modelFile: File): CompiledModel =
+        openWithAcceleratorFallback(ACCELERATOR_FALLBACK_ORDER) { accelerator ->
+            modelOpener(modelFile, accelerator)
         }
 
     companion object {
         private const val TAG = "FitFolioLumen"
+        internal val ACCELERATOR_FALLBACK_ORDER: List<Accelerator> = listOf(
+            Accelerator.NPU,
+            Accelerator.GPU,
+            Accelerator.CPU,
+        )
+
+        private fun openCompiledModel(modelFile: File, accelerator: Accelerator): CompiledModel {
+            val options = when (accelerator) {
+                Accelerator.CPU -> CompiledModel.Options.CPU
+                else -> CompiledModel.Options(accelerator)
+            }
+            return CompiledModel.create(modelFile.absolutePath, options)
+        }
+
+        internal fun <T> openWithAcceleratorFallback(
+            accelerators: List<Accelerator> = ACCELERATOR_FALLBACK_ORDER,
+            opener: (Accelerator) -> T,
+        ): T {
+            var lastError: Throwable? = null
+            for (accelerator in accelerators) {
+                try {
+                    return opener(accelerator)
+                } catch (err: Throwable) {
+                    if (err is CancellationException) throw err
+                    lastError = err
+                    runCatching { Log.w(TAG, "LiteRT ${accelerator.name} init failed for Lumen Cutout: ${err.message}") }
+                }
+            }
+            throw lastError ?: IllegalStateException("No LiteRT accelerators configured for Lumen Cutout")
+        }
     }
 }

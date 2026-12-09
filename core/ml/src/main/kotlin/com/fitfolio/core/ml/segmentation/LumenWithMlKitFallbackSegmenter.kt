@@ -8,9 +8,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Progressive foreground segmenter that uses verified on-device `Lumen Cutout` via LiteRT 2.4.0
- * when enabled & verified on disk, automatically falling back to ML Kit Subject Segmentation
- * whenever Lumen is disabled, not downloaded, fails SHA-256 verification, or fails inference.
+ * Progressive foreground segmenter that uses verified on-device `Lumen Cutout` via LiteRT 2.4
+ * whenever enabled (auto-activated by [ModelManager] once verified on disk unless explicitly
+ * disabled by the user), automatically falling back to ML Kit Subject Segmentation whenever Lumen
+ * is disabled, not downloaded, fails SHA-256 verification, or fails inference.
  */
 @Singleton
 class LumenWithMlKitFallbackSegmenter internal constructor(
@@ -31,7 +32,7 @@ class LumenWithMlKitFallbackSegmenter internal constructor(
     )
 
     override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap? {
-        if (modelManager.isLumenCutoutEnabled()) {
+        if (modelManager.isLumenCutoutEnabled() && !modelManager.isLumenCutoutDisabledByUser()) {
             val verifiedFile = modelManager.resolveVerifiedModelFile(
                 kind = ModelKind.LUMEN_CUTOUT,
                 verifyChecksum = true,
