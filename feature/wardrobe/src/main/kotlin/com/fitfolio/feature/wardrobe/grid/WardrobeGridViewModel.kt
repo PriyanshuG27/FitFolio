@@ -9,6 +9,7 @@ import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.feature.wardrobe.add.MAX_GARMENT_NAME_LENGTH
 import com.fitfolio.feature.wardrobe.add.sanitizeGarmentNameInput
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 data class WardrobeGridItemUi(
@@ -50,6 +52,12 @@ data class WardrobeGridUiState(
     val isUpdatingLaundry: Boolean = false,
     val isLoading: Boolean = true,
     val statusMessage: String? = null,
+    val isSelectionMode: Boolean = false,
+    val selectedGarmentIds: Set<String> = emptySet(),
+    val tripPacks: List<TripPack> = emptyList(),
+    val isBatchActionBusy: Boolean = false,
+    val showBatchDeleteConfirm: Boolean = false,
+    val showBatchPackPicker: Boolean = false,
 ) {
     val activeDraft: Garment?
         get() = draftGarments.getOrNull(activeDraftIndex)
@@ -70,6 +78,11 @@ private data class GridFilterState(
     val isDraftReviewOpen: Boolean = false,
     val isProcessingDraftAction: Boolean = false,
     val draftEditsById: Map<String, DraftEditRecord> = emptyMap(),
+    val isSelectionMode: Boolean = false,
+    val selectedGarmentIds: Set<String> = emptySet(),
+    val isBatchActionBusy: Boolean = false,
+    val showBatchDeleteConfirm: Boolean = false,
+    val showBatchPackPicker: Boolean = false,
 )
 
 @HiltViewModel
@@ -107,10 +120,13 @@ class WardrobeGridViewModel internal constructor(
         repository.observeGarments(),
         repository.observeDraftGarments(),
         batchProgressFlow,
+        repository.observeTripPacks(),
         filterState,
-    ) { garments, rawDrafts, batchProgress, filters ->
+    ) { garments, rawDrafts, batchProgress, tripPacks, filters ->
         val now = clockMs()
         val confirmedGarments = garments.filterNot { it.isDraft }
+        val confirmedIds = confirmedGarments.mapTo(HashSet()) { it.id }
+        val activeSelectedIds = filters.selectedGarmentIds.filterTo(LinkedHashSet()) { it in confirmedIds }
         val items = confirmedGarments.map { garment ->
             val onCooldown = garment.isOnCooldown(now)
             val daysLeft = computeDaysRemaining(garment.cooldownUntilEpochMs, now)
@@ -165,6 +181,12 @@ class WardrobeGridViewModel internal constructor(
             isUpdatingLaundry = filters.isUpdatingLaundry,
             isLoading = false,
             statusMessage = filters.statusMessage,
+            isSelectionMode = filters.isSelectionMode || activeSelectedIds.isNotEmpty(),
+            selectedGarmentIds = activeSelectedIds,
+            tripPacks = tripPacks.sortedByDescending { it.createdAtEpochMs },
+            isBatchActionBusy = filters.isBatchActionBusy,
+            showBatchDeleteConfirm = filters.showBatchDeleteConfirm && activeSelectedIds.isNotEmpty(),
+            showBatchPackPicker = filters.showBatchPackPicker && activeSelectedIds.isNotEmpty(),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -491,12 +513,261 @@ class WardrobeGridViewModel internal constructor(
         }
     }
 
+    fun enterSelectionMode(initialGarmentId: String? = null) {
+        if (uiState.value.allItems.isEmpty()) return
+        filterState.update { state ->
+            val nextIds = if (initialGarmentId != null &&
+                uiState.value.allItems.any { it.garment.id == initialGarmentId }
+            ) {
+                state.selectedGarmentIds + initialGarmentId
+            } else {
+                state.selectedGarmentIds
+            }
+            state.copy(
+                isSelectionMode = true,
+                selectedGarmentIds = nextIds,
+                showBatchDeleteConfirm = false,
+                showBatchPackPicker = false,
+            )
+        }
+    }
+
+    fun toggleGarmentSelection(garmentId: String) {
+        if (uiState.value.allItems.none { it.garment.id == garmentId }) return
+        filterState.update { state ->
+            val nextIds = if (garmentId in state.selectedGarmentIds) {
+                state.selectedGarmentIds - garmentId
+            } else {
+                state.selectedGarmentIds + garmentId
+            }
+            state.copy(
+                isSelectionMode = true,
+                selectedGarmentIds = nextIds,
+            )
+        }
+    }
+
+    fun selectAllVisible() {
+        val visibleIds = uiState.value.filteredItems.map { it.garment.id }
+        if (visibleIds.isEmpty()) return
+        filterState.update { state ->
+            state.copy(
+                isSelectionMode = true,
+                selectedGarmentIds = state.selectedGarmentIds + visibleIds,
+            )
+        }
+    }
+
+    fun clearSelection() {
+        filterState.update {
+            it.copy(
+                isSelectionMode = false,
+                selectedGarmentIds = emptySet(),
+                showBatchDeleteConfirm = false,
+                showBatchPackPicker = false,
+            )
+        }
+    }
+
+    fun markSelectedClean() = setSelectedCleanState(needsLaundry = false)
+
+    fun markSelectedInLaundry() = setSelectedCleanState(needsLaundry = true)
+
+    private fun resolveSelectedActiveIds(): List<String> {
+        val activeIds = uiState.value.allItems.mapTo(HashSet()) { it.garment.id }
+        return filterState.value.selectedGarmentIds.filter { it in activeIds }
+    }
+
+    fun setSelectedCleanState(needsLaundry: Boolean) {
+        if (filterState.value.isBatchActionBusy) return
+        val targetIds = resolveSelectedActiveIds()
+        if (targetIds.isEmpty()) return
+        val itemsById = uiState.value.allItems.associateBy { it.garment.id }
+
+        filterState.update { it.copy(isBatchActionBusy = true, statusMessage = null) }
+        viewModelScope.launch {
+            try {
+                if (needsLaundry) {
+                    val now = clockMs()
+                    val cooldownUntil = now + FIVE_DAYS_MS
+                    for (id in targetIds) {
+                        val current = itemsById[id]?.garment ?: repository.getGarmentById(id, now)
+                        if (current != null && !current.isDraft) {
+                            repository.upsertGarment(
+                                garment = current.copy(
+                                    inLaundry = true,
+                                    cooldownUntilEpochMs = maxOf(current.cooldownUntilEpochMs, cooldownUntil),
+                                ),
+                                embeddingFp16 = null,
+                            )
+                        }
+                    }
+                } else {
+                    for (id in targetIds) {
+                        repository.markCleanNow(id)
+                    }
+                }
+                val count = targetIds.size
+                val msg = if (needsLaundry) {
+                    "Moved $count item${if (count == 1) "" else "s"} to laundry."
+                } else {
+                    "Marked $count item${if (count == 1) "" else "s"} clean."
+                }
+                filterState.update {
+                    it.copy(
+                        isBatchActionBusy = false,
+                        isSelectionMode = false,
+                        selectedGarmentIds = emptySet(),
+                        showBatchDeleteConfirm = false,
+                        showBatchPackPicker = false,
+                        statusMessage = msg,
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                filterState.update {
+                    it.copy(
+                        isBatchActionBusy = false,
+                        statusMessage = if (needsLaundry) {
+                            "Unable to move selected items to laundry."
+                        } else {
+                            "Unable to mark selected items clean."
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestBatchPack() {
+        if (filterState.value.isBatchActionBusy) return
+        if (resolveSelectedActiveIds().isEmpty()) return
+        val packs = uiState.value.tripPacks
+        if (packs.size <= 1) {
+            packSelectedIntoTrip(packs.firstOrNull()?.id)
+        } else {
+            filterState.update { it.copy(showBatchPackPicker = true) }
+        }
+    }
+
+    fun dismissBatchPackPicker() {
+        filterState.update { it.copy(showBatchPackPicker = false) }
+    }
+
+    fun packSelectedIntoTrip(tripPackId: String?) {
+        if (filterState.value.isBatchActionBusy) return
+        val targetIds = resolveSelectedActiveIds()
+        if (targetIds.isEmpty()) return
+        val packsById = uiState.value.tripPacks.associateBy { it.id }
+
+        filterState.update {
+            it.copy(
+                isBatchActionBusy = true,
+                showBatchPackPicker = false,
+                statusMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val existing = if (tripPackId != null) {
+                    repository.getTripPack(tripPackId) ?: packsById[tripPackId]
+                } else {
+                    null
+                }
+                val targetPack = if (existing != null) {
+                    existing.copy(garmentIds = (existing.garmentIds + targetIds).distinct())
+                } else {
+                    TripPack(
+                        id = UUID.randomUUID().toString(),
+                        title = "Closet Trip Pack",
+                        days = 3,
+                        targetTempC = 21.0,
+                        garmentIds = targetIds.distinct(),
+                        createdAtEpochMs = clockMs(),
+                    )
+                }
+                repository.saveTripPack(targetPack)
+                val count = targetIds.size
+                filterState.update {
+                    it.copy(
+                        isBatchActionBusy = false,
+                        isSelectionMode = false,
+                        selectedGarmentIds = emptySet(),
+                        showBatchPackPicker = false,
+                        statusMessage = "Added $count item${if (count == 1) "" else "s"} to \"${targetPack.title}\".",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                filterState.update {
+                    it.copy(
+                        isBatchActionBusy = false,
+                        statusMessage = "Unable to pack selected items.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestBatchDelete() {
+        if (filterState.value.isBatchActionBusy) return
+        if (resolveSelectedActiveIds().isEmpty()) return
+        filterState.update { it.copy(showBatchDeleteConfirm = true) }
+    }
+
+    fun dismissBatchDelete() {
+        filterState.update { it.copy(showBatchDeleteConfirm = false) }
+    }
+
+    fun confirmBatchDelete() {
+        if (filterState.value.isBatchActionBusy) return
+        val targetIds = resolveSelectedActiveIds()
+        if (targetIds.isEmpty()) return
+
+        filterState.update {
+            it.copy(
+                isBatchActionBusy = true,
+                showBatchDeleteConfirm = false,
+                statusMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                for (id in targetIds) {
+                    repository.deleteGarment(id)
+                }
+                val count = targetIds.size
+                filterState.update {
+                    it.copy(
+                        isBatchActionBusy = false,
+                        isSelectionMode = false,
+                        selectedGarmentIds = emptySet(),
+                        showBatchDeleteConfirm = false,
+                        statusMessage = "Deleted $count item${if (count == 1) "" else "s"} from Closet.",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                filterState.update {
+                    it.copy(
+                        isBatchActionBusy = false,
+                        statusMessage = "Unable to delete selected items.",
+                    )
+                }
+            }
+        }
+    }
+
     fun dismissStatusMessage() {
         filterState.update { it.copy(statusMessage = null) }
     }
 
     internal companion object {
         private const val DAY_MS = 24L * 60L * 60L * 1000L
+        internal const val FIVE_DAYS_MS = 5L * DAY_MS
 
         fun computeDaysRemaining(cooldownUntilEpochMs: Long, nowEpochMs: Long): Int {
             if (cooldownUntilEpochMs <= nowEpochMs) return 0

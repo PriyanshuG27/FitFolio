@@ -204,6 +204,7 @@ class MannequinStudioScreenTest {
         composeRule.onNodeWithTag("studio_veto_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Veto: Rain", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Active: Black Crew Tee + Beige Chinos + Camel Suede Loafer").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_utility_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("studio_match_pill").assertIsDisplayed()
         composeRule.onNodeWithText(" Match", substring = true).assertIsDisplayed()
 

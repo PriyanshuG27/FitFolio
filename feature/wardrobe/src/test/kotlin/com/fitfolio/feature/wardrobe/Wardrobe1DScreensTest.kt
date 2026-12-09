@@ -10,7 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.model.CategoryDefaults
@@ -1206,5 +1210,105 @@ class Wardrobe1DScreensTest {
         composeRule.onNodeWithTag("processing_scan_veil").assertIsDisplayed()
         composeRule.onNodeWithText("Removing background & snapping CIELAB colors...").assertIsDisplayed()
         composeRule.onNodeWithText("Processing locally on-device.").assertIsDisplayed()
+    }
+
+    @Test
+    fun gridMultiSelectLongPressAndToolbarBatchCleanLaundryPackDeleteWork() {
+        val repo = FakeWardrobe1DRepository(initialGarments = Wardrobe1DFixtures.seedCloset())
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { 1_000_000L })
+        val openedDetails = mutableListOf<String>()
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                WardrobeGridScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenGarmentDetail = { openedDetails.add(it) },
+                    onOpenLockBuilder = {},
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectLaneFilter = vm::selectLaneFilter,
+                    onToggleLaundryOnly = vm::toggleLaundryOnly,
+                    onClearFilters = vm::clearFilters,
+                    onDidLaundry = vm::markDidLaundry,
+                    onCleanNow = vm::markCleanNow,
+                    onDismissStatus = vm::dismissStatusMessage,
+                    onEnterSelectionMode = vm::enterSelectionMode,
+                    onToggleGarmentSelection = vm::toggleGarmentSelection,
+                    onSelectAllVisible = vm::selectAllVisible,
+                    onClearSelection = vm::clearSelection,
+                    onBatchClean = vm::markSelectedClean,
+                    onBatchLaundry = vm::markSelectedInLaundry,
+                    onBatchPack = vm::requestBatchPack,
+                    onPackSelectedIntoTrip = vm::packSelectedIntoTrip,
+                    onDismissBatchPackPicker = vm::dismissBatchPackPicker,
+                    onRequestBatchDelete = vm::requestBatchDelete,
+                    onDismissBatchDelete = vm::dismissBatchDelete,
+                    onConfirmBatchDelete = vm::confirmBatchDelete,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("wardrobe_tile_t_blk").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Single tap navigates to garment details when not in selection mode
+        composeRule.onNodeWithTag("wardrobe_tile_t_blk").performClick()
+        assertEquals(listOf("t_blk"), openedDetails)
+        composeRule.onNodeWithTag("wardrobe_batch_action_bar").assertDoesNotExist()
+
+        // Long-press enters selection mode, shows check & batch bar
+        composeRule.onNodeWithTag("wardrobe_tile_t_blk").performTouchInput { longClick() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("wardrobe_batch_action_bar").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("wardrobe_tile_t_blk").assertIsSelected()
+        composeRule.onNodeWithText("1 selected").assertIsDisplayed()
+
+        // Tap second tile to add to selection, then move both to Laundry
+        composeRule.onNodeWithTag("wardrobe_tile_b_bge").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("2 selected").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("wardrobe_batch_laundry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.inLaundryCount == 3 &&
+                composeRule.onAllNodesWithTag("wardrobe_batch_action_bar").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Enter via compact "Select" toolbar action, select laundry item, and mark Clean
+        composeRule.onNodeWithTag("wardrobe_select_mode_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wardrobe_tile_t_laundry").performClick()
+        composeRule.onNodeWithTag("wardrobe_batch_clean").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.inLaundryCount == 2 &&
+                composeRule.onAllNodesWithTag("wardrobe_batch_action_bar").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Pack selected garment into a TripPack
+        composeRule.onNodeWithTag("wardrobe_select_mode_button").performClick()
+        composeRule.onNodeWithTag("wardrobe_tile_s_wht").performClick()
+        composeRule.onNodeWithTag("wardrobe_batch_pack").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.tripPacksFlow.value.isNotEmpty() &&
+                composeRule.onAllNodesWithTag("wardrobe_batch_action_bar").fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue("s_wht" in repo.tripPacksFlow.value.single().garmentIds)
+
+        // Delete with confirmation dialog
+        composeRule.onNodeWithTag("wardrobe_select_mode_button").performClick()
+        composeRule.onNodeWithTag("wardrobe_tile_t_gym").performClick()
+        composeRule.onNodeWithTag("wardrobe_batch_delete").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("wardrobe_batch_delete_confirm").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("wardrobe_batch_delete_confirm").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            "t_gym" in repo.deletedIds &&
+                composeRule.onAllNodesWithTag("wardrobe_tile_t_gym").fetchSemanticsNodes().isEmpty()
+        }
+        assertFalse(vm.uiState.value.isSelectionMode)
     }
 }

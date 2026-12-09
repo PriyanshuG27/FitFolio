@@ -20,16 +20,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -37,8 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -46,6 +50,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +73,8 @@ import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
+import com.fitfolio.core.ui.theme.AtelierHaptics
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
 import com.fitfolio.core.ui.theme.DisplayStageMode
@@ -77,6 +85,7 @@ import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemePreferences
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.StaggeredEntrance
+import com.fitfolio.core.ui.theme.editorialScrollEdgeBlur
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.launch
@@ -182,6 +191,22 @@ fun MorningFeedScreen(
     onOpenCalendar: (() -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val maxHeadlineScrollPx = remember(density) { with(density) { 72.dp.toPx() }.coerceAtLeast(1f) }
+    val feedListState = rememberLazyListState()
+    val hasFeedContent = !uiState.isLoading && uiState.totalGarments > 0 && uiState.outfits.isNotEmpty()
+    val headlineScrollFraction by remember(feedListState, hasFeedContent, maxHeadlineScrollPx) {
+        derivedStateOf {
+            if (!hasFeedContent) {
+                0f
+            } else if (feedListState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (feedListState.firstVisibleItemScrollOffset / maxHeadlineScrollPx).coerceIn(0f, 1f)
+            }
+        }
+    }
     val showWildcardToggle = uiState.edgeAiAvailable &&
         onWildcardQueryChange != null &&
         onApplyWildcardFilter != null
@@ -202,6 +227,7 @@ fun MorningFeedScreen(
                         "TODAY"
                     },
                     title = "Today's Outfits",
+                    headlineScrollFraction = headlineScrollFraction,
                     actions = {
                         WeatherPill(
                             weather = uiState.weather,
@@ -401,6 +427,8 @@ fun MorningFeedScreen(
 
                     LookbookFeedContent(
                         uiState = uiState,
+                        listState = feedListState,
+                        scrollFraction = headlineScrollFraction,
                         pagerState = pagerState,
                         displayStageMode = displayStageMode,
                         onSelectDisplayStageMode = onSelectDisplayStageMode,
@@ -444,6 +472,7 @@ fun MorningFeedScreen(
             slot = swapState.slot,
             candidates = swapState.candidates,
             onSelectCandidate = { replacement ->
+                AtelierHaptics.confirm(view)
                 onConfirmSwap(swapState.originalOutfit, swapState.slot, replacement)
             },
             onDismiss = onDismissSwapSheet,
@@ -453,7 +482,10 @@ fun MorningFeedScreen(
     uiState.neverPairTarget?.let { outfit ->
         NeverPairDialog(
             outfit = outfit,
-            onConfirmNeverPair = { id1, id2 -> onConfirmNeverPair(outfit, id1, id2) },
+            onConfirmNeverPair = { id1, id2 ->
+                AtelierHaptics.reject(view)
+                onConfirmNeverPair(outfit, id1, id2)
+            },
             onDismiss = onDismissNeverPair,
         )
     }
@@ -462,6 +494,8 @@ fun MorningFeedScreen(
 @Composable
 private fun LookbookFeedContent(
     uiState: MorningFeedUiState,
+    listState: LazyListState,
+    scrollFraction: Float,
     pagerState: PagerState,
     displayStageMode: DisplayStageMode,
     onSelectDisplayStageMode: ((DisplayStageMode) -> Unit)?,
@@ -478,13 +512,23 @@ private fun LookbookFeedContent(
 ) {
     val scope = rememberCoroutineScope()
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val outfits = uiState.outfits
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .editorialScrollEdgeBlur(
+                enabled = true,
+                scrollProgress = scrollFraction,
+                topBlurRadius = 10.dp,
+                bottomBlurRadius = 0.dp,
+                edgeFraction = 0.08f,
+            ),
     ) {
         // Editorial Lookbook Carousel Controls Row (Stage toggle + look pagination)
         item(key = "lookbook_header") {
@@ -525,7 +569,10 @@ private fun LookbookFeedContent(
                 ) {
                     DisplayStageModeSegmentedToggle(
                         selectedMode = displayStageMode,
-                        onSelectMode = { mode -> onSelectDisplayStageMode?.invoke(mode) },
+                        onSelectMode = { mode ->
+                            AtelierHaptics.segmentTick(view)
+                            onSelectDisplayStageMode?.invoke(mode)
+                        },
                         modifier = Modifier.width(186.dp),
                     )
                     if (outfits.size > 1) {
@@ -536,6 +583,7 @@ private fun LookbookFeedContent(
                             PagerStepButton(
                                 enabled = pagerState.currentPage > 0,
                                 onClick = {
+                                    AtelierHaptics.segmentTick(view)
                                     scope.launch {
                                         pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
                                     }
@@ -545,6 +593,7 @@ private fun LookbookFeedContent(
                             PagerStepButton(
                                 enabled = pagerState.currentPage < outfits.lastIndex,
                                 onClick = {
+                                    AtelierHaptics.segmentTick(view)
                                     scope.launch {
                                         pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
                                     }
@@ -820,6 +869,7 @@ private fun EdgeAiWildcardFilterBar(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -861,7 +911,10 @@ private fun EdgeAiWildcardFilterBar(
             modifier = Modifier.weight(1f),
         )
         FilledTonalButton(
-            onClick = onApply,
+            onClick = {
+                AtelierHaptics.confirm(view)
+                onApply()
+            },
             enabled = !isApplying && query.isNotBlank(),
             shape = RoundedCornerShape(14.dp),
             elevation = ButtonDefaults.buttonElevation(
@@ -873,7 +926,12 @@ private fun EdgeAiWildcardFilterBar(
                 .pressableScale(enabled = !isApplying && query.isNotBlank()),
         ) {
             if (isApplying) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                AtelierLoadingIndicator(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("morning_feed_wildcard_loading"),
+                    color = LocalContentColor.current,
+                )
             } else {
                 Text("Filter", maxLines = 1)
             }

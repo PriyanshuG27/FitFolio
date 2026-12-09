@@ -1,6 +1,9 @@
 package com.fitfolio.feature.wardrobe
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -432,5 +435,53 @@ class BatchIngestionWorkerTest {
         assertEquals(0, progress.failedCount)
         assertEquals(BatchIngestionWorker.MAX_BATCH_SIZE, repository.observeDraftGarments().first().size)
         assertEquals(0, repository.observeGarments().first().size)
+    }
+
+    @Test
+    fun createNotificationBuildsChannelAndPre36ProgressNotificationsAndForegroundInfo() = runBlocking {
+        val processor = GarmentIngestionProcessor(
+            context = context,
+            storagePaths = storagePaths,
+            foregroundSegmenter = object : ForegroundSegmenter {
+                override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap = sourceBitmap
+            },
+            cameraTempFileHelper = tempHelper,
+        )
+        val repository = FakeWardrobe1DRepository()
+        val factory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker = BatchIngestionWorker(
+                appContext = appContext,
+                workerParams = workerParameters,
+                ingestionProcessor = processor,
+                wardrobeRepository = repository,
+            )
+        }
+        val worker = TestListenableWorkerBuilder.from(context, BatchIngestionWorker::class.java)
+            .setWorkerFactory(factory)
+            .build()
+
+        val indeterminateNotification = worker.createNotification(completedCount = 0, totalCount = 0)
+        assertEquals("Importing Wardrobe Photos", indeterminateNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Preparing wardrobe batch import...", indeterminateNotification.extras.getString(Notification.EXTRA_TEXT))
+        assertTrue(indeterminateNotification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false))
+        assertTrue((indeterminateNotification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertTrue((indeterminateNotification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+
+        val determinateNotification = worker.createNotification(completedCount = 7, totalCount = 20)
+        assertEquals("Processed 7 of 20 garments", determinateNotification.extras.getString(Notification.EXTRA_TEXT))
+        assertFalse(determinateNotification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, true))
+        assertEquals(7, determinateNotification.extras.getInt(Notification.EXTRA_PROGRESS, -1))
+        assertEquals(20, determinateNotification.extras.getInt(Notification.EXTRA_PROGRESS_MAX, -1))
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertNotNull(manager.getNotificationChannel(BatchIngestionWorker.NOTIFICATION_CHANNEL_ID))
+
+        val fgInfo = worker.getForegroundInfo()
+        assertEquals(BatchIngestionWorker.NOTIFICATION_ID, fgInfo.notificationId)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, fgInfo.foregroundServiceType)
     }
 }

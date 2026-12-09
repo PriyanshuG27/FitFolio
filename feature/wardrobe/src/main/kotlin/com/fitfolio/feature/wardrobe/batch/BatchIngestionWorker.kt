@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
@@ -209,12 +211,12 @@ class BatchIngestionWorker @AssistedInject constructor(
         runCatching {
             val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            manager.notify(NOTIFICATION_ID, buildNotification(completedCount, totalCount))
+            manager.notify(NOTIFICATION_ID, createNotification(completedCount, totalCount))
         }
     }
 
     private fun createForegroundInfo(completedCount: Int, totalCount: Int): ForegroundInfo {
-        val notification = buildNotification(completedCount, totalCount)
+        val notification = createNotification(completedCount, totalCount)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
                 NOTIFICATION_ID,
@@ -226,21 +228,88 @@ class BatchIngestionWorker @AssistedInject constructor(
         }
     }
 
-    private fun buildNotification(completedCount: Int, totalCount: Int): Notification {
+    @VisibleForTesting
+    internal fun createNotification(completedCount: Int, totalCount: Int): Notification {
         ensureNotificationChannel()
-        val contentText = if (totalCount > 0) {
-            "Processed $completedCount of $totalCount garments"
+        val safeTotal = totalCount.coerceAtLeast(0)
+        val safeCompleted = completedCount.coerceIn(0, safeTotal)
+        val contentText = if (safeTotal > 0) {
+            "Processed $safeCompleted of $safeTotal garments"
         } else {
             "Preparing wardrobe batch import..."
         }
-        return NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(CoreUiR.drawable.ic_fitfolio_garment)
-            .setContentTitle("Importing Wardrobe Photos")
-            .setContentText(contentText)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(totalCount.coerceAtLeast(0), completedCount.coerceAtLeast(0), totalCount <= 0)
-            .build()
+        return if (Build.VERSION.SDK_INT >= 36) {
+            Api36ProgressNotificationHelper.build(
+                context = applicationContext,
+                channelId = NOTIFICATION_CHANNEL_ID,
+                title = "Importing Wardrobe Photos",
+                contentText = contentText,
+                completedCount = safeCompleted,
+                totalCount = safeTotal,
+                smallIconRes = CoreUiR.drawable.ic_fitfolio_garment,
+            )
+        } else {
+            NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(CoreUiR.drawable.ic_fitfolio_garment)
+                .setContentTitle("Importing Wardrobe Photos")
+                .setContentText(contentText)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setProgress(safeTotal, safeCompleted, safeTotal <= 0)
+                .build()
+        }
+    }
+
+    @RequiresApi(36)
+    private object Api36ProgressNotificationHelper {
+        fun build(
+            context: Context,
+            channelId: String,
+            title: String,
+            contentText: String,
+            completedCount: Int,
+            totalCount: Int,
+            smallIconRes: Int,
+        ): Notification {
+            val style = Notification.ProgressStyle().apply {
+                setStyledByProgress(true)
+                if (totalCount > 0) {
+                    val percent = ((completedCount.toFloat() / totalCount.toFloat()) * 100f)
+                        .toInt()
+                        .coerceIn(0, 100)
+                    setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
+                    setProgress(percent)
+                } else {
+                    setProgressIndeterminate(true)
+                }
+            }
+            val builder = Notification.Builder(context, channelId)
+                .setSmallIcon(smallIconRes)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setStyle(style)
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+                Api361PromotedOngoingHelper.apply(builder)
+            } else {
+                builder.addExtras(
+                    Bundle().apply {
+                        putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                    },
+                )
+            }
+            return builder.build()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES_FULL.BAKLAVA_1)
+    private object Api361PromotedOngoingHelper {
+        fun apply(builder: Notification.Builder) {
+            builder.setRequestPromotedOngoing(true)
+        }
     }
 
     private fun ensureNotificationChannel() {
@@ -300,6 +369,7 @@ class BatchIngestionWorker @AssistedInject constructor(
         const val WORK_TAG = "fitfolio_batch_ingestion"
         const val NOTIFICATION_CHANNEL_ID = "fitfolio_batch_ingestion"
         const val NOTIFICATION_ID = 4102
+        private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
         fun buildInputData(uris: List<Uri>): Data = Data.Builder()
             .putStringArray(

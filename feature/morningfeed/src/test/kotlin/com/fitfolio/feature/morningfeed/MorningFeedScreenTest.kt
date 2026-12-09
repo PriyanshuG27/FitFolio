@@ -747,6 +747,55 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithTag("morning_feed_loading_skeleton").assertIsDisplayed()
     }
 
+    @Test
+    fun applyingWildcardRendersAtelierLoadingIndicatorWithoutBlockingTestClock() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state.copy(
+                        edgeAiAvailable = true,
+                        wildcardQuery = "coffee run",
+                        isApplyingWildcard = true,
+                    ),
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onWildcardQueryChange = {},
+                    onApplyWildcardFilter = {},
+                    onClearWildcardFilter = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Context filter").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("coffee run").assertIsDisplayed()
+        composeRule.onNodeWithTag("morning_feed_wildcard_loading").assertIsDisplayed()
+        composeRule.onNodeWithText("Filter").assertDoesNotExist()
+    }
+
     private fun SemanticsNodeInteractionCollection.firstDisplayed(): SemanticsNodeInteraction {
         val count = fetchSemanticsNodes().size
         return (0 until count)
