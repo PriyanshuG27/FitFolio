@@ -34,6 +34,8 @@ ortQnn = "1.29.0"
 mediapipe = "0.10.35"
 mlkitSeg = "16.0.0-beta1"
 mlkitGenai = "1.0.0-beta5"
+mlkitTextRecognition = "16.0.1"
+mlkitGenaiSpeech = "1.0.0-beta1"
 okhttp = "4.12.0"
 
 [libraries]
@@ -116,11 +118,16 @@ coil-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", versio
 
 litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
+litert-npu-google-tensor = { group = "com.google.ai.edge.litert", name = "litert-npu-runtime-google-tensor", version.ref = "litert" }
+litert-npu-qualcomm = { group = "com.google.ai.edge.litert", name = "litert-npu-runtime-qualcomm", version.ref = "litert" }
+litert-npu-mediatek = { group = "com.google.ai.edge.litert", name = "litert-npu-runtime-mediatek", version.ref = "litert" }
 litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
 onnxruntime-qnn = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android-qnn", version.ref = "ortQnn" }
 mediapipe-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipe" }
 mlkit-subject-seg = { group = "com.google.android.gms", name = "play-services-mlkit-subject-segmentation", version.ref = "mlkitSeg" }
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenai" }
+mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+mlkit-genai-speech = { group = "com.google.mlkit", name = "genai-speech-recognition", version.ref = "mlkitGenaiSpeech" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

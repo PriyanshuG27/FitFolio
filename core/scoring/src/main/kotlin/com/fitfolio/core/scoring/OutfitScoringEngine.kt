@@ -208,8 +208,9 @@ class OutfitScoringEngine(
     )
 
     /**
-     * Evaluates Stage 2 `S_rules`, optional Stage 3 4-slot VICTOR `[onePiece, onePiece, footwear, layer]`
-     * & MID diagnosis, and Stage 4 personal/UCB1 scores for a one-piece outfit tuple.
+     * Evaluates Stage 2 `S_rules`, optional Stage 3 6-slot `OutfitTransformerLite` (`isOnePiece = true`,
+     * optional `accessory`) / 4-slot VICTOR fallback & MID diagnosis, and Stage 4 personal/UCB1
+     * scores for a one-piece outfit tuple.
      */
     fun scoreOnePieceOutfit(
         onePiece: Garment,
@@ -308,10 +309,18 @@ class OutfitScoringEngine(
     ): OutfitCandidate {
         val faceArray = buildFaceModifierArray(context)
         val edgeIndex = PairEdgeIndex.build(context.pairEdges)
+        val isOnePiece = onePiece != null
         val tupleTop = onePiece ?: requireNotNull(top)
         val tupleBottom = onePiece ?: requireNotNull(bottom)
         val resolvedPrediction = resolveNeuralPrediction(
-            tuple = NeuralOutfitTuple(top = tupleTop, bottom = tupleBottom, footwear = footwear, layer = layer),
+            tuple = NeuralOutfitTuple(
+                top = tupleTop,
+                bottom = tupleBottom,
+                footwear = footwear,
+                layer = layer,
+                accessory = accessory,
+                isOnePiece = isOnePiece,
+            ),
             context = context,
             neuralScore = neuralScore,
             neuralPrediction = neuralPrediction,
@@ -1829,7 +1838,14 @@ class OutfitScoringEngine(
                 val c = sortedPassed[idx]
                 val tupleTop = c.onePiece ?: requireNotNull(c.top)
                 val tupleBottom = c.onePiece ?: requireNotNull(c.bottom)
-                NeuralOutfitTuple(top = tupleTop, bottom = tupleBottom, footwear = c.footwear, layer = c.layer)
+                NeuralOutfitTuple(
+                    top = tupleTop,
+                    bottom = tupleBottom,
+                    footwear = c.footwear,
+                    layer = c.layer,
+                    accessory = c.accessory,
+                    isOnePiece = c.isOnePiece,
+                )
             }
             val predictions = activeNeuralScorer.scoreOutfits(tuples, context.embeddingsByGarmentId)
             val predCount = minOf(batchCount, predictions.size)
@@ -2147,19 +2163,19 @@ class OutfitScoringEngine(
         var bestSlot: GarmentSlot? = null
         var bestProb = MISMATCH_PROBABILITY_THRESHOLD
 
+        val fwProb = slotMismatchProbs[GarmentSlot.FOOTWEAR]
+        if (fwProb != null && fwProb.isFinite() && fwProb > bestProb) {
+            bestProb = fwProb
+            bestSlot = GarmentSlot.FOOTWEAR
+        }
+        if (candidate.layer != null) {
+            val layerProb = slotMismatchProbs[GarmentSlot.LAYER]
+            if (layerProb != null && layerProb.isFinite() && layerProb > bestProb) {
+                bestProb = layerProb
+                bestSlot = GarmentSlot.LAYER
+            }
+        }
         if (candidate.isOnePiece) {
-            val fwProb = slotMismatchProbs[GarmentSlot.FOOTWEAR]?.takeIf { it.isFinite() }
-            if (fwProb != null && fwProb > bestProb) {
-                bestProb = fwProb
-                bestSlot = GarmentSlot.FOOTWEAR
-            }
-            if (candidate.layer != null) {
-                val layerProb = slotMismatchProbs[GarmentSlot.LAYER]?.takeIf { it.isFinite() }
-                if (layerProb != null && layerProb > bestProb) {
-                    bestProb = layerProb
-                    bestSlot = GarmentSlot.LAYER
-                }
-            }
             val directOnePieceProb = slotMismatchProbs[GarmentSlot.ONE_PIECE]?.takeIf { it.isFinite() }
             val fallbackOnePieceProb = if (directOnePieceProb != null) {
                 directOnePieceProb
@@ -2177,18 +2193,22 @@ class OutfitScoringEngine(
                 bestSlot = GarmentSlot.ONE_PIECE
             }
         } else {
-            val presentSlots = if (candidate.layer != null) {
-                listOf(GarmentSlot.FOOTWEAR, GarmentSlot.LAYER, GarmentSlot.TOP, GarmentSlot.BOTTOM)
-            } else {
-                listOf(GarmentSlot.FOOTWEAR, GarmentSlot.TOP, GarmentSlot.BOTTOM)
+            val topProb = slotMismatchProbs[GarmentSlot.TOP]
+            if (topProb != null && topProb.isFinite() && topProb > bestProb) {
+                bestProb = topProb
+                bestSlot = GarmentSlot.TOP
             }
-            for (slot in presentSlots) {
-                val prob = slotMismatchProbs[slot] ?: continue
-                if (!prob.isFinite()) continue
-                if (prob > bestProb) {
-                    bestProb = prob
-                    bestSlot = slot
-                }
+            val bottomProb = slotMismatchProbs[GarmentSlot.BOTTOM]
+            if (bottomProb != null && bottomProb.isFinite() && bottomProb > bestProb) {
+                bestProb = bottomProb
+                bestSlot = GarmentSlot.BOTTOM
+            }
+        }
+        if (candidate.accessory != null) {
+            val accProb = slotMismatchProbs[GarmentSlot.ACCESSORY]
+            if (accProb != null && accProb.isFinite() && accProb > bestProb) {
+                bestProb = accProb
+                bestSlot = GarmentSlot.ACCESSORY
             }
         }
         return if (bestSlot != null) bestSlot to bestProb else null
