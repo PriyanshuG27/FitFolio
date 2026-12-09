@@ -1,10 +1,18 @@
 package com.fitfolio.core.ml
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.Data
+import androidx.work.ForegroundInfo
+import androidx.work.ForegroundUpdater
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
+import androidx.work.ProgressUpdater
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
@@ -14,6 +22,7 @@ import androidx.work.workDataOf
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.ml.models.DefaultModelManager
 import com.fitfolio.core.ml.models.ModelCatalog
+import com.fitfolio.core.ml.models.ModelDownloadNotifications
 import com.fitfolio.core.ml.models.ModelDownloadSecurityException
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelDownloadWorker
@@ -23,6 +32,8 @@ import com.fitfolio.core.ml.models.ModelNetworkException
 import com.fitfolio.core.ml.models.ModelSpec
 import com.fitfolio.core.ml.models.ModelVariantChecksum
 import com.fitfolio.core.ml.models.ModelVerificationException
+import com.fitfolio.core.ml.models.ProgressNotificationThrottler
+import com.google.common.util.concurrent.Futures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.runBlocking
@@ -41,9 +52,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -366,5 +379,192 @@ class ModelDownloaderAndWorkerTest {
         val failResult = buildWorker(runAttempt = 0).startWork().await()
         assertTrue(failResult is ListenableWorker.Result.Failure)
         assertFalse(File(storagePaths.modelsDir, "vision_model_q4f16.onnx.part").exists())
+    }
+
+    @Test
+    fun `notificationChannelAndPre36CompatFallbackNotificationsConfigureProgressCorrectly`() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        assertNull(manager.getNotificationChannel(ModelDownloadWorker.NOTIFICATION_CHANNEL_ID))
+
+        val determinate = ModelDownloadNotifications.buildProgressNotification(
+            context = context,
+            title = "Downloading AI Models",
+            text = "Downloading Vision • 42%",
+            percent = 42,
+            indeterminate = false,
+        )
+        val channel = manager.getNotificationChannel(ModelDownloadWorker.NOTIFICATION_CHANNEL_ID)
+        assertNotNull(channel)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel!!.importance)
+        assertEquals(ModelDownloadWorker.NOTIFICATION_CHANNEL_NAME, channel.name.toString())
+        assertFalse(channel.canShowBadge())
+
+        assertEquals(ModelDownloadWorker.NOTIFICATION_CHANNEL_ID, determinate.channelId)
+        assertEquals(NotificationCompat.CATEGORY_PROGRESS, determinate.category)
+        assertTrue((determinate.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertTrue((determinate.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+        assertEquals(42, determinate.extras.getInt(Notification.EXTRA_PROGRESS, -1))
+        assertEquals(100, determinate.extras.getInt(Notification.EXTRA_PROGRESS_MAX, -1))
+        assertFalse(determinate.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, true))
+        val detShadow = shadowOf(determinate)
+        assertTrue(detShadow.isOngoing)
+        assertEquals(42, detShadow.progress)
+        assertEquals(100, detShadow.max)
+        assertFalse(detShadow.isIndeterminate)
+        assertEquals("Downloading AI Models", detShadow.contentTitle.toString())
+        assertEquals("Downloading Vision • 42%", detShadow.contentText.toString())
+
+        val clamped = ModelDownloadNotifications.buildProgressNotification(
+            context = context,
+            title = "Downloading AI Models",
+            text = "Completed",
+            percent = 140,
+            indeterminate = false,
+        )
+        assertEquals(100, clamped.extras.getInt(Notification.EXTRA_PROGRESS, -1))
+
+        val indeterminate = ModelDownloadNotifications.buildProgressNotification(
+            context = context,
+            title = "Downloading AI Models",
+            text = "Preparing download...",
+            percent = 35,
+            indeterminate = true,
+        )
+        assertEquals(NotificationCompat.CATEGORY_PROGRESS, indeterminate.category)
+        assertTrue((indeterminate.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertTrue((indeterminate.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+        assertTrue(indeterminate.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false))
+        assertEquals(0, indeterminate.extras.getInt(Notification.EXTRA_PROGRESS, -1))
+        assertEquals(100, indeterminate.extras.getInt(Notification.EXTRA_PROGRESS_MAX, -1))
+        assertTrue(shadowOf(indeterminate).isIndeterminate)
+    }
+
+    @Test
+    fun `progressNotificationThrottlerDeduplicatesRapidUpdatesAndEmitsTransitions`() {
+        var nowMs = 1_000L
+        val throttler = ProgressNotificationThrottler(minIntervalMs = 250L, clockMs = { nowMs })
+
+        assertTrue(throttler.shouldNotify(modelIndex = 0, percent = 0, indeterminate = true, force = true))
+        // Transition from indeterminate -> determinate emits immediately.
+        nowMs = 1_010L
+        assertTrue(throttler.shouldNotify(modelIndex = 0, percent = 10, indeterminate = false))
+        // Rapid chunk within 250ms is throttled.
+        nowMs = 1_100L
+        assertFalse(throttler.shouldNotify(modelIndex = 0, percent = 20, indeterminate = false))
+        // After 250ms with identical percent, no duplicate notification.
+        nowMs = 1_300L
+        assertFalse(throttler.shouldNotify(modelIndex = 0, percent = 10, indeterminate = false))
+        // After 250ms with new percent, notification emits.
+        assertTrue(throttler.shouldNotify(modelIndex = 0, percent = 35, indeterminate = false))
+        // Reaching 100% emits immediately even within the throttle window.
+        nowMs = 1_310L
+        assertTrue(throttler.shouldNotify(modelIndex = 0, percent = 100, indeterminate = false))
+    }
+
+    @Test
+    fun `workerGetForegroundInfoPromotesWithDataSyncAndHandlesFgsFallbackCleanly`() = runBlocking {
+        val downloader = downloaderForLocalhost()
+        val manager = DefaultModelManager(context, storagePaths, downloader)
+        val payload = ByteArray(256 * 1024) { (it * 13 + 3).toByte() }
+        val testSpec = ModelSpec(
+            kind = ModelKind.FASHION_SIGLIP_Q4F16,
+            displayName = "Test Vision Q4F16",
+            fileName = "vision_model_q4f16.onnx",
+            downloadUrl = localhostUrl("/vision_large.onnx"),
+            primaryChecksum = ModelVariantChecksum(payload.size.toLong(), sha256Hex(payload)),
+        )
+
+        val foregroundInfos = mutableListOf<ForegroundInfo>()
+        val progressDataUpdates = mutableListOf<Data>()
+        var fakeClockMs = 5_000L
+
+        val factory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker = ModelDownloadWorker(
+                appContext = appContext,
+                workerParams = workerParameters,
+                downloader = downloader,
+                modelManager = manager,
+            ).apply {
+                specResolverForTest = { testSpec }
+                clockMs = {
+                    fakeClockMs += 50L
+                    fakeClockMs
+                }
+            }
+        }
+
+        val worker = TestListenableWorkerBuilder.from(context, ModelDownloadWorker::class.java)
+            .setWorkerFactory(factory)
+            .setInputData(workDataOf(ModelDownloadWorker.KEY_MODEL_KINDS to arrayOf(ModelKind.FASHION_SIGLIP_Q4F16.name)))
+            .setForegroundUpdater(
+                ForegroundUpdater { _, _: UUID, foregroundInfo: ForegroundInfo ->
+                    foregroundInfos.add(foregroundInfo)
+                    Futures.immediateFuture(null)
+                },
+            )
+            .setProgressUpdater(
+                ProgressUpdater { _, _: UUID, data: Data ->
+                    progressDataUpdates.add(data)
+                    Futures.immediateFuture(null)
+                },
+            )
+            .build()
+
+        val initialFgInfo = worker.getForegroundInfo()
+        assertEquals(ModelDownloadWorker.NOTIFICATION_ID, initialFgInfo.notificationId)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, initialFgInfo.foregroundServiceType)
+        assertEquals(ModelDownloadWorker.NOTIFICATION_CHANNEL_ID, initialFgInfo.notification.channelId)
+        assertTrue((initialFgInfo.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertEquals(NotificationCompat.CATEGORY_PROGRESS, initialFgInfo.notification.category)
+
+        val notificationManager = context.getSystemService(NotificationManager::class.java)
+        assertNotNull(notificationManager.getNotificationChannel(ModelDownloadWorker.NOTIFICATION_CHANNEL_ID))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payload)))
+        val result = worker.startWork().await()
+        assertEquals(ListenableWorker.Result.success(), result)
+        assertEquals(1, foregroundInfos.size)
+        assertEquals(ModelDownloadWorker.NOTIFICATION_ID, foregroundInfos.single().notificationId)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, foregroundInfos.single().foregroundServiceType)
+
+        val postedNotification = shadowOf(notificationManager).getNotification(ModelDownloadWorker.NOTIFICATION_ID)
+        assertNotNull(postedNotification)
+        assertEquals(100, postedNotification!!.extras.getInt(Notification.EXTRA_PROGRESS, -1))
+        assertFalse(postedNotification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, true))
+        assertTrue((postedNotification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+
+        assertEquals(1, progressDataUpdates.size)
+        val progressData = progressDataUpdates.single()
+        assertEquals(ModelKind.FASHION_SIGLIP_Q4F16.name, progressData.getString(ModelDownloadWorker.KEY_CURRENT_MODEL))
+        assertEquals(1, progressData.getInt(ModelDownloadWorker.KEY_COMPLETED_COUNT, -1))
+        assertEquals(1, progressData.getInt(ModelDownloadWorker.KEY_TOTAL_COUNT, -1))
+
+        // Simulated Android 14+ FGS promotion denial never breaks worker execution.
+        manager.deleteDownloadedModels()
+        val fgsDeniedFactory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker = ModelDownloadWorker(
+                appContext = appContext,
+                workerParams = workerParameters,
+                downloader = downloader,
+                modelManager = manager,
+            ).apply {
+                specResolverForTest = { testSpec }
+                forceForegroundErrorForTest = IllegalStateException("Simulated FGS restriction")
+            }
+        }
+        val deniedWorker = TestListenableWorkerBuilder.from(context, ModelDownloadWorker::class.java)
+            .setWorkerFactory(fgsDeniedFactory)
+            .setInputData(workDataOf(ModelDownloadWorker.KEY_MODEL_KINDS to arrayOf(ModelKind.FASHION_SIGLIP_Q4F16.name)))
+            .build()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payload)))
+        assertEquals(ListenableWorker.Result.success(), deniedWorker.startWork().await())
     }
 }
