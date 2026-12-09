@@ -16,9 +16,11 @@ import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelNetworkException
 import com.fitfolio.core.ml.models.ModelSpec
 import com.fitfolio.core.ml.models.ModelVariantChecksum
+import com.fitfolio.core.ml.models.ModelVerificationException
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -100,6 +102,8 @@ class WaveBMlRobolectricTest {
 
         val tls = MlTestTlsSupport.createLocalhostTls()
         val server = MockWebServer()
+        // Force HTTP/1.1 so Content-Length mismatch on premature socket close raises IOException instead of HTTP/2 END_STREAM EOF.
+        server.protocols = listOf(Protocol.HTTP_1_1)
         server.useHttps(tls.serverSocketFactory, false)
         server.start()
         try {
@@ -113,9 +117,12 @@ class WaveBMlRobolectricTest {
                 isChecksumVerified = true,
                 maxDownloadBytes = payload.size.toLong() + 1024L,
             )
+            val http1Client = tls.clientOkHttp.newBuilder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .build()
             val downloader = ModelFileDownloader(
                 storagePaths = storagePaths,
-                baseClient = tls.clientOkHttp,
+                baseClient = http1Client,
                 hostChecker = { true },
                 maxDownloadBytes = null,
             )
@@ -188,6 +195,25 @@ class WaveBMlRobolectricTest {
                 failedNetworkNotCap = true
             }
             assertTrue("Expected >512 MiB spec to pass ceiling check and reach HTTP", failedNetworkNotCap)
+
+            // Invalid Content-Range on HTTP 206 rejects transfer and cleans up corrupt .part file
+            val corruptPart = downloader.resolveModelFile("${spec.fileName}.part")
+            corruptPart.writeBytes(ByteArray(128))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Length", (payload.size - 128).toString())
+                    .setHeader("Content-Range", "bytes 0-${payload.size - 1}/${payload.size}")
+                    .setBody(Buffer().write(payload, 128, payload.size - 128)),
+            )
+            var rejectedInvalidRange = false
+            try {
+                downloader.downloadAndVerify(spec)
+            } catch (_: ModelVerificationException) {
+                rejectedInvalidRange = true
+            }
+            assertTrue("Expected mismatched Content-Range start offset to throw ModelVerificationException", rejectedInvalidRange)
+            assertFalse("Expected corrupt .part file to be deleted on invalid Content-Range", corruptPart.exists())
         } finally {
             server.shutdown()
         }
@@ -203,7 +229,9 @@ class WaveBMlRobolectricTest {
         )
         val manager = DefaultModelManager(context, storagePaths, downloader)
         val genAiClient = LiteRtLmGenAiClient(context, manager)
-        genAiClient.handleTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        @Suppress("DEPRECATION")
+        val trimLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        genAiClient.handleTrimMemory(trimLevel)
 
         val events = ArrayList<String>()
         val sourceBitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {

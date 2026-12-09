@@ -287,6 +287,7 @@ class LiteRtLmGenAiClient @Inject constructor(
     companion object {
         private const val TAG = "FitFolioLiteRtLM"
         private const val MAX_NUM_TOKENS = 512
+        @Suppress("DEPRECATION")
         internal const val TRIM_MEMORY_THRESHOLD_LEVEL = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 
         internal fun isGoogleTensorSoc(

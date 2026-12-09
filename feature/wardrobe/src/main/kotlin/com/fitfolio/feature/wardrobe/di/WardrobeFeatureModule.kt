@@ -9,9 +9,13 @@ import android.os.Build
 import com.fitfolio.core.database.backup.BackupExportResult
 import com.fitfolio.core.database.backup.BackupRestoreManager
 import com.fitfolio.core.database.backup.BackupRestoreResult
+import com.fitfolio.core.ml.audio.SpeechCaptureClient
+import com.fitfolio.core.ml.audio.SpeechCaptureEngineKind
+import com.fitfolio.core.ml.audio.SpeechCaptureStatus
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
 import com.fitfolio.core.ml.ingestion.IngestionResult
+import com.fitfolio.core.ml.ocr.CareTagOcrClient
 import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
 import com.fitfolio.core.ui.components.AtelierSpeechStatus
@@ -24,7 +28,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Singleton
@@ -55,22 +59,27 @@ interface WardrobeSpeechGateway {
     fun stop()
 }
 
-class HiltWardrobeSpeechGateway : WardrobeSpeechGateway {
-    // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.audio.SpeechCaptureClient` and map
-    // `activeEngine`, `isAvailable()`, `listen()`, and `stop()` directly to `SpeechCaptureClient`.
-    override val activeEngine: AtelierSpeechEngineKind = AtelierSpeechEngineKind.UNAVAILABLE
+class HiltWardrobeSpeechGateway(
+    private val speechCaptureClient: SpeechCaptureClient,
+) : WardrobeSpeechGateway {
+    override val activeEngine: AtelierSpeechEngineKind
+        get() = speechCaptureClient.activeEngine.toAtelierEngine()
 
-    override suspend fun isAvailable(): Boolean = false
+    override suspend fun isAvailable(): Boolean = speechCaptureClient.isAvailable()
 
-    override fun listen(): Flow<AtelierSpeechStatus> = emptyFlow()
+    override fun listen(): Flow<AtelierSpeechStatus> =
+        speechCaptureClient.listen().map { it.toAtelierStatus() }
 
-    override fun stop() = Unit
+    override fun stop() {
+        speechCaptureClient.stop()
+    }
 }
 
 class HiltGarmentIngestionGateway(
     private val context: Context,
     private val processor: GarmentIngestionProcessor,
     private val cameraTempFileHelper: CameraTempFileHelper,
+    private val careTagOcrClient: CareTagOcrClient,
 ) : GarmentIngestionGateway {
 
     override fun createCameraCaptureTarget(): CameraTempFileHelper.CameraCaptureTarget =
@@ -90,9 +99,12 @@ class HiltGarmentIngestionGateway(
         var bitmap: Bitmap? = null
         try {
             bitmap = decodeScaledTagBitmap(context, sourceUri, maxDimensionPx = 1024)
-            // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.ocr.CareTagOcrClient` and
-            // return `careTagOcrClient.recognizeAndParse(bitmap)`.
-            CareTagInfo()
+            val decoded = bitmap
+            if (decoded == null || decoded.isRecycled) {
+                CareTagInfo()
+            } else {
+                careTagOcrClient.recognizeAndParse(decoded)
+            }
         } finally {
             if (bitmap != null && !bitmap.isRecycled) {
                 bitmap.recycle()
@@ -184,6 +196,20 @@ class HiltBackupStreamGateway(
     }
 }
 
+internal fun SpeechCaptureEngineKind.toAtelierEngine(): AtelierSpeechEngineKind = when (this) {
+    SpeechCaptureEngineKind.GENAI_AICORE -> AtelierSpeechEngineKind.GENAI_AICORE
+    SpeechCaptureEngineKind.MOONSHINE_TINY -> AtelierSpeechEngineKind.MOONSHINE_TINY
+    SpeechCaptureEngineKind.UNAVAILABLE -> AtelierSpeechEngineKind.UNAVAILABLE
+}
+
+internal fun SpeechCaptureStatus.toAtelierStatus(): AtelierSpeechStatus = AtelierSpeechStatus(
+    engine = engine.toAtelierEngine(),
+    isListening = isListening,
+    partialTranscript = partialTranscript,
+    finalTranscript = finalTranscript,
+    errorMessage = errorMessage,
+)
+
 @Module
 @InstallIn(SingletonComponent::class)
 object WardrobeFeatureModule {
@@ -194,15 +220,21 @@ object WardrobeFeatureModule {
         @ApplicationContext context: Context,
         processor: GarmentIngestionProcessor,
         cameraTempFileHelper: CameraTempFileHelper,
+        careTagOcrClient: CareTagOcrClient,
     ): GarmentIngestionGateway = HiltGarmentIngestionGateway(
         context = context.applicationContext,
         processor = processor,
         cameraTempFileHelper = cameraTempFileHelper,
+        careTagOcrClient = careTagOcrClient,
     )
 
     @Provides
     @Singleton
-    fun provideWardrobeSpeechGateway(): WardrobeSpeechGateway = HiltWardrobeSpeechGateway()
+    fun provideWardrobeSpeechGateway(
+        speechCaptureClient: SpeechCaptureClient,
+    ): WardrobeSpeechGateway = HiltWardrobeSpeechGateway(
+        speechCaptureClient = speechCaptureClient,
+    )
 
     @Provides
     @Singleton

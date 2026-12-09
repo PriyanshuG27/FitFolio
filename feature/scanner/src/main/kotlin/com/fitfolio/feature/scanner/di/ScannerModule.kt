@@ -6,9 +6,16 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import com.fitfolio.core.ml.audio.SpeechCaptureClient
+import com.fitfolio.core.ml.audio.SpeechCaptureEngineKind
+import com.fitfolio.core.ml.audio.SpeechCaptureStatus
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.ingestion.EphemeralGarmentAnalysis
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
+import com.fitfolio.core.ml.mirror.LiveMirrorOutfitAnalyzer
+import com.fitfolio.core.ml.mirror.PoseFramingAssessment
+import com.fitfolio.core.ml.mirror.PoseFramingDetector
+import com.fitfolio.core.ml.ocr.CareTagOcrClient
 import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
@@ -24,7 +31,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Singleton
@@ -68,22 +75,29 @@ interface ScannerSpeechGateway {
     fun stop()
 }
 
-class HiltScannerSpeechGateway : ScannerSpeechGateway {
-    // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.audio.SpeechCaptureClient` and map
-    // `activeEngine`, `isAvailable()`, `listen()`, and `stop()` directly to `SpeechCaptureClient`.
-    override val activeEngine: AtelierSpeechEngineKind = AtelierSpeechEngineKind.UNAVAILABLE
+class HiltScannerSpeechGateway(
+    private val speechCaptureClient: SpeechCaptureClient,
+) : ScannerSpeechGateway {
+    override val activeEngine: AtelierSpeechEngineKind
+        get() = speechCaptureClient.activeEngine.toAtelierEngine()
 
-    override suspend fun isAvailable(): Boolean = false
+    override suspend fun isAvailable(): Boolean = speechCaptureClient.isAvailable()
 
-    override fun listen(): Flow<AtelierSpeechStatus> = emptyFlow()
+    override fun listen(): Flow<AtelierSpeechStatus> =
+        speechCaptureClient.listen().map { it.toAtelierStatus() }
 
-    override fun stop() = Unit
+    override fun stop() {
+        speechCaptureClient.stop()
+    }
 }
 
 class HiltStoreScannerGateway(
     private val context: Context,
     private val processor: GarmentIngestionProcessor,
     private val cameraTempFileHelper: CameraTempFileHelper,
+    private val careTagOcrClient: CareTagOcrClient,
+    private val poseFramingDetector: PoseFramingDetector,
+    private val liveMirrorOutfitAnalyzer: LiveMirrorOutfitAnalyzer,
 ) : StoreScannerGateway {
 
     override fun createCameraCaptureTarget(): CameraTempFileHelper.CameraCaptureTarget =
@@ -96,30 +110,24 @@ class HiltStoreScannerGateway(
     override suspend fun analyzeEphemeralGarment(sourceUri: Uri): EphemeralGarmentAnalysis =
         processor.analyzeEphemeralGarment(sourceUri)
 
-    override suspend fun scanHangTag(sourceUri: Uri): CareTagInfo = withContext(Dispatchers.IO) {
-        var bitmap: Bitmap? = null
-        try {
-            bitmap = decodeScaledScannerBitmap(context, sourceUri, maxDimensionPx = 1024)
-            // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.ocr.CareTagOcrClient` and
-            // return `careTagOcrClient.recognizeAndParse(bitmap)`.
-            CareTagInfo()
-        } finally {
-            if (bitmap != null && !bitmap.isRecycled) {
-                bitmap.recycle()
-            }
-            cameraTempFileHelper.deleteIfOwnedTempUri(context, sourceUri)
+    override suspend fun scanHangTag(sourceUri: Uri): CareTagInfo =
+        withDecodedScannerBitmap(
+            sourceUri = sourceUri,
+            onDecodeFailure = { CareTagInfo() },
+        ) { bitmap ->
+            careTagOcrClient.recognizeAndParse(bitmap)
         }
-    }
 
     override suspend fun assessMirrorFraming(bitmap: Bitmap): MirrorFramingAssessment =
         withContext(Dispatchers.Default) {
-            // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.mirror.PoseFramingDetector`
-            // and map `poseFramingDetector.assessFraming(bitmap)` -> `MirrorFramingAssessment`.
-            MirrorFramingAssessment(
-                isFullBodyVisible = false,
-                confidence = 0f,
-                message = "Step back so head to ankles fit in frame",
-            )
+            if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+                return@withContext MirrorFramingAssessment(
+                    isFullBodyVisible = false,
+                    confidence = 0f,
+                    message = "Invalid camera frame",
+                )
+            }
+            poseFramingDetector.assessFraming(bitmap).toMirrorFramingAssessment()
         }
 
     override suspend fun analyzeMirrorCheck(
@@ -128,11 +136,17 @@ class HiltStoreScannerGateway(
         closetEmbeddings: List<GarmentEmbedding>,
         scoringContext: ScoringContext,
     ): LiveMirrorCheckResult = withContext(Dispatchers.Default) {
-        // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.mirror.LiveMirrorOutfitAnalyzer`
-        // and return `liveMirrorOutfitAnalyzer.analyzeMirrorPhoto(bitmap, closetGarments, closetEmbeddings, scoringContext)`.
-        LiveMirrorCheckResult(
-            isFullBodyFraming = false,
-            summary = "Live mirror analyzer unavailable until Wave 2 ML merge completes.",
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            return@withContext LiveMirrorCheckResult(
+                isFullBodyFraming = false,
+                summary = "Invalid camera frame.",
+            )
+        }
+        liveMirrorOutfitAnalyzer.analyzeMirrorPhoto(
+            bitmap = bitmap,
+            closetGarments = closetGarments,
+            closetEmbeddings = closetEmbeddings,
+            scoringContext = scoringContext,
         )
     }
 
@@ -141,20 +155,38 @@ class HiltStoreScannerGateway(
         closetGarments: List<Garment>,
         closetEmbeddings: List<GarmentEmbedding>,
         scoringContext: ScoringContext,
-    ): LiveMirrorCheckResult = withContext(Dispatchers.IO) {
-        var bitmap: Bitmap? = null
-        try {
-            bitmap = decodeScaledScannerBitmap(context, sourceUri, maxDimensionPx = 1024)
-                ?: return@withContext LiveMirrorCheckResult(
+    ): LiveMirrorCheckResult =
+        withDecodedScannerBitmap(
+            sourceUri = sourceUri,
+            onDecodeFailure = {
+                LiveMirrorCheckResult(
                     isFullBodyFraming = false,
                     summary = "Unable to decode mirror photo.",
                 )
+            },
+        ) { bitmap ->
             analyzeMirrorCheck(
                 bitmap = bitmap,
                 closetGarments = closetGarments,
                 closetEmbeddings = closetEmbeddings,
                 scoringContext = scoringContext,
             )
+        }
+
+    private suspend fun <T> withDecodedScannerBitmap(
+        sourceUri: Uri,
+        onDecodeFailure: () -> T,
+        block: suspend (Bitmap) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        var bitmap: Bitmap? = null
+        try {
+            bitmap = decodeScaledScannerBitmap(context, sourceUri, maxDimensionPx = 1024)
+            val decoded = bitmap
+            if (decoded == null || decoded.isRecycled) {
+                onDecodeFailure()
+            } else {
+                block(decoded)
+            }
         } finally {
             if (bitmap != null && !bitmap.isRecycled) {
                 bitmap.recycle()
@@ -203,6 +235,27 @@ private fun decodeScaledScannerBitmap(
     }
 }
 
+internal fun SpeechCaptureEngineKind.toAtelierEngine(): AtelierSpeechEngineKind = when (this) {
+    SpeechCaptureEngineKind.GENAI_AICORE -> AtelierSpeechEngineKind.GENAI_AICORE
+    SpeechCaptureEngineKind.MOONSHINE_TINY -> AtelierSpeechEngineKind.MOONSHINE_TINY
+    SpeechCaptureEngineKind.UNAVAILABLE -> AtelierSpeechEngineKind.UNAVAILABLE
+}
+
+internal fun SpeechCaptureStatus.toAtelierStatus(): AtelierSpeechStatus = AtelierSpeechStatus(
+    engine = engine.toAtelierEngine(),
+    isListening = isListening,
+    partialTranscript = partialTranscript,
+    finalTranscript = finalTranscript,
+    errorMessage = errorMessage,
+)
+
+internal fun PoseFramingAssessment.toMirrorFramingAssessment(): MirrorFramingAssessment =
+    MirrorFramingAssessment(
+        isFullBodyVisible = isFullBodyVisible,
+        confidence = if (confidence.isFinite()) confidence.coerceIn(0f, 1f) else 0f,
+        message = message,
+    )
+
 @Module
 @InstallIn(SingletonComponent::class)
 object ScannerModule {
@@ -213,13 +266,23 @@ object ScannerModule {
         @ApplicationContext context: Context,
         processor: GarmentIngestionProcessor,
         cameraTempFileHelper: CameraTempFileHelper,
+        careTagOcrClient: CareTagOcrClient,
+        poseFramingDetector: PoseFramingDetector,
+        liveMirrorOutfitAnalyzer: LiveMirrorOutfitAnalyzer,
     ): StoreScannerGateway = HiltStoreScannerGateway(
         context = context.applicationContext,
         processor = processor,
         cameraTempFileHelper = cameraTempFileHelper,
+        careTagOcrClient = careTagOcrClient,
+        poseFramingDetector = poseFramingDetector,
+        liveMirrorOutfitAnalyzer = liveMirrorOutfitAnalyzer,
     )
 
     @Provides
     @Singleton
-    fun provideScannerSpeechGateway(): ScannerSpeechGateway = HiltScannerSpeechGateway()
+    fun provideScannerSpeechGateway(
+        speechCaptureClient: SpeechCaptureClient,
+    ): ScannerSpeechGateway = HiltScannerSpeechGateway(
+        speechCaptureClient = speechCaptureClient,
+    )
 }
