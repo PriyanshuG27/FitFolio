@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Lightweight periodic morning (~7:30 AM local) refresh worker.
- * Evaluates today's weather-filtered picks in pure Kotlin with zero vision models loaded.
+ * Preserves each widget's persisted [com.fitfolio.core.model.OccasionLane], prioritizes today's
+ * scheduled [com.fitfolio.core.model.PlannedOutfit], and evaluates weather-filtered picks in pure Kotlin.
  */
 @HiltWorker
 class MorningWidgetRefreshWorker @AssistedInject constructor(
