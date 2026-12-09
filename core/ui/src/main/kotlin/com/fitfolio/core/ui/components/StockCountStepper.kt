@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,12 +40,12 @@ fun StockCountStepper(
 ) {
     val clamped = stockCount.coerceIn(min, max)
     val semantic = FitFolioThemeTokens.semantic
-    EditorialSection(
+    AtelierStudioCard(
         modifier = modifier,
         containerColor = semantic.studioCard,
-        showTopDivider = true,
-        showBottomDivider = true,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 14.dp),
+        cornerRadius = 18.dp,
+        shadowElevation = 1.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -78,7 +79,7 @@ fun StockCountStepper(
                 Surface(
                     onClick = { onStockCountChange((clamped - 1).coerceIn(min, max)) },
                     enabled = clamped > min,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = CircleShape,
                     color = semantic.cutoutStage,
                     border = BorderStroke(1.dp, semantic.cutoutBorder),
                     shadowElevation = 0.dp,
@@ -110,9 +111,9 @@ fun StockCountStepper(
                 Surface(
                     onClick = { onStockCountChange((clamped + 1).coerceIn(min, max)) },
                     enabled = clamped < max,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 0.dp,
+                    shadowElevation = 1.dp,
                     modifier = Modifier
                         .size(38.dp)
                         .pressableScale(enabled = clamped < max, pressedScale = 0.9f),

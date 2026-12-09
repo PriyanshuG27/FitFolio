@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,6 +79,7 @@ import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberGyroParallaxOffset
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -364,10 +366,15 @@ fun MannequinStage(
             .clipToBounds(),
     ) {
         val density = LocalDensity.current
+        val parallaxNorm by rememberGyroParallaxOffset()
         val stageW = if (maxWidth != Dp.Infinity) maxWidth else 220.dp
         val stageH = if (maxHeight != Dp.Infinity) maxHeight else 330.dp
         val stageWPx = with(density) { stageW.toPx() }
         val stageHPx = with(density) { stageH.toPx() }
+        val parallaxPx = Offset(
+            x = parallaxNorm.x * with(density) { 4.dp.toPx() },
+            y = parallaxNorm.y * with(density) { 2.5.dp.toPx() },
+        )
 
         // z = 0: Mannequin Base (0.03H..0.96H, fades bare toe tips cleanly under worn footwear)
         MannequinSilhouetteCanvas(
@@ -375,7 +382,11 @@ fun MannequinStage(
             fadeFootTipsForFootwear = true,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(0f),
+                .zIndex(0f)
+                .graphicsLayer {
+                    translationX = parallaxPx.x * 0.25f
+                    translationY = parallaxPx.y * 0.25f
+                },
         )
 
         // z = 1: FOOTWEAR
@@ -386,6 +397,7 @@ fun MannequinStage(
             stageWPx = stageWPx,
             stageHPx = stageHPx,
             openLayerOverlay = false,
+            parallaxOffsetProvider = { parallaxPx },
             exposeContentDescription = true,
             onClick = onGarmentClick?.let { cb -> { cb(outfit.footwear) } },
             sharedKey = sharedKeyFor(outfit.footwear),
@@ -402,6 +414,7 @@ fun MannequinStage(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = false,
+                parallaxOffsetProvider = { parallaxPx },
                 exposeContentDescription = true,
                 onClick = onGarmentClick?.let { cb -> { cb(onePiece) } },
                 sharedKey = sharedKeyFor(onePiece),
@@ -417,6 +430,7 @@ fun MannequinStage(
                     stageWPx = stageWPx,
                     stageHPx = stageHPx,
                     openLayerOverlay = false,
+                    parallaxOffsetProvider = { parallaxPx },
                     exposeContentDescription = true,
                     onClick = onGarmentClick?.let { cb -> { cb(bottom) } },
                     sharedKey = sharedKeyFor(bottom),
@@ -433,6 +447,7 @@ fun MannequinStage(
                     stageWPx = stageWPx,
                     stageHPx = stageHPx,
                     openLayerOverlay = false,
+                    parallaxOffsetProvider = { parallaxPx },
                     exposeContentDescription = true,
                     onClick = onGarmentClick?.let { cb -> { cb(top) } },
                     sharedKey = sharedKeyFor(top),
@@ -450,6 +465,7 @@ fun MannequinStage(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
+                parallaxOffsetProvider = { parallaxPx },
                 exposeContentDescription = true,
                 onClick = onGarmentClick?.let { cb -> { cb(layer) } },
                 sharedKey = sharedKeyFor(layer),
@@ -466,6 +482,7 @@ fun MannequinStage(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = false,
+                parallaxOffsetProvider = { parallaxPx },
                 exposeContentDescription = true,
                 onClick = onGarmentClick?.let { cb -> { cb(accessory) } },
                 sharedKey = sharedKeyFor(accessory),
@@ -766,6 +783,7 @@ fun MannequinGarmentLayer(
     openLayerOverlay: Boolean,
     dragTranslationXProvider: () -> Float = { 0f },
     dragAlphaProvider: () -> Float = { 1f },
+    parallaxOffsetProvider: () -> Offset = { Offset.Zero },
     exposeContentDescription: Boolean = true,
     manualOverrideOffset: MannequinAnchorOffset? = null,
     preferAutoBestWhenIdentity: Boolean = manualOverrideOffset == null,
@@ -837,39 +855,28 @@ fun MannequinGarmentLayer(
             .then(if (layerTestTag != null) Modifier.testTag(layerTestTag) else Modifier)
             .graphicsLayer {
                 transformOrigin = TransformOrigin.Center
+                val parallaxDepth = when {
+                    anchor.zIndex >= 5f -> 1.35f
+                    anchor.zIndex >= 4f -> 1.15f
+                    anchor.zIndex >= 3f -> 0.85f
+                    anchor.zIndex >= 2f -> 0.55f
+                    else -> 0.35f
+                }
+                val gyroPx = parallaxOffsetProvider()
                 translationX = (resolved.slotOffsetX * slotWidthPx) +
                     (resolved.stageOffsetX * stageWPx) +
                     layerShiftPx +
+                    (gyroPx.x * parallaxDepth) +
                     dragTranslationXProvider()
                 translationY = (resolved.slotOffsetY * slotHeightPx) +
-                    (resolved.stageOffsetY * stageHPx)
+                    (resolved.stageOffsetY * stageHPx) +
+                    (gyroPx.y * parallaxDepth)
                 val finalScale = resolved.scale * slotEntranceScale.value
                 scaleX = finalScale
                 scaleY = finalScale
                 rotationZ = resolved.rotationDegrees
                 alpha = (layerAlpha * dragAlphaProvider()).coerceIn(0f, 1f)
             }
-            .then(
-                when (garment.slot) {
-                    GarmentSlot.FOOTWEAR -> Modifier.drawBehind {
-                        val shadowColor = Color(0xFF1B1815).copy(alpha = if (isDark) 0.28f else 0.14f)
-                        drawOval(
-                            color = shadowColor,
-                            topLeft = Offset(size.width * 0.12f, size.height * 0.87f),
-                            size = Size(size.width * 0.76f, size.height * 0.11f),
-                        )
-                    }
-                    GarmentSlot.LAYER -> Modifier.drawBehind {
-                        val elevationShadow = Color(0xFF1B1815).copy(alpha = if (isDark) 0.22f else 0.10f)
-                        drawOval(
-                            color = elevationShadow,
-                            topLeft = Offset(size.width * 0.10f, size.height * 0.14f),
-                            size = Size(size.width * 0.80f, size.height * 0.80f),
-                        )
-                    }
-                    else -> Modifier
-                },
-            )
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -891,7 +898,7 @@ fun MannequinGarmentLayer(
             imageCutoutPath = garment.imageCutoutPath,
             contentDescription = if (exposeContentDescription) garment.name else null,
             slotFallback = garment.slot,
-            cornerRadius = 2.dp,
+            cornerRadius = 0.dp,
             contentScale = ContentScale.Fit,
             showFrame = false,
             alignment = when (garment.slot) {
@@ -901,6 +908,7 @@ fun MannequinGarmentLayer(
             },
             innerPadding = 0.dp,
             sharedKey = sharedKey,
+            castShadow = true,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -956,10 +964,10 @@ private fun StudioPagerBand(
             ) {
                 if ((slot == GarmentSlot.LAYER || slot == GarmentSlot.ACCESSORY) && pageItem == null) {
                     Surface(
-                        shape = RoundedCornerShape(2.dp),
+                        shape = CircleShape,
                         color = semantic.studioCard.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 0.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        shadowElevation = 1.dp,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = 44.dp),
@@ -1030,7 +1038,7 @@ private fun StudioPagerBand(
         ) {
             if (isCooldown) {
                 Surface(
-                    shape = RoundedCornerShape(2.dp),
+                    shape = CircleShape,
                     color = semantic.laundryContainer.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, semantic.laundryContent.copy(alpha = 0.25f)),
                     shadowElevation = 0.dp,
@@ -1105,15 +1113,15 @@ private fun StudioControlButton(
         highlighted -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outlineVariant
     }
-    val buttonShape = RoundedCornerShape(4.dp)
+    val buttonShape = CircleShape
 
     Surface(
         shape = buttonShape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, borderColor.copy(alpha = if (highlighted) 1f else 0.7f)),
+        shadowElevation = if (enabled) 1.5.dp else 0.dp,
         modifier = modifier
-            .size(30.dp)
+            .size(34.dp)
             .clip(buttonShape)
             .pressableScale(enabled = enabled, pressedScale = 0.90f)
             .semantics { this.contentDescription = contentDescription }

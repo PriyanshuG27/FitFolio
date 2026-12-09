@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -45,7 +47,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -70,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,10 +95,10 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
-import com.fitfolio.core.ui.components.EditorialLedgerRow
 import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.MannequinGarmentLayer
@@ -220,12 +223,15 @@ fun GarmentDetailScreen(
                         Surface(
                             onClick = onRequestDelete,
                             enabled = !uiState.isSaving,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.studioCard,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 0.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            ),
+                            shadowElevation = 1.dp,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .pressableScale(enabled = !uiState.isSaving, pressedScale = 0.92f),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -245,62 +251,56 @@ fun GarmentDetailScreen(
             if (uiState.garment != null) {
                 Surface(
                     color = semantic.studioCard,
-                    shadowElevation = 0.dp,
+                    shadowElevation = 8.dp,
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
-                        Row(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onBuildOutfitWithThis,
+                            enabled = !uiState.isSaving,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pressableScale(enabled = !uiState.isSaving),
                         ) {
-                            OutlinedButton(
-                                onClick = onBuildOutfitWithThis,
-                                enabled = !uiState.isSaving,
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .pressableScale(enabled = !uiState.isSaving),
-                            ) {
-                                Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_lock),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Lock & Build", maxLines = 1)
-                            }
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSaveChanges()
-                                },
-                                enabled = !uiState.isSaving,
-                                shape = RoundedCornerShape(4.dp),
-                                elevation = ButtonDefaults.buttonElevation(
-                                    defaultElevation = 0.dp,
-                                    pressedElevation = 0.dp,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .pressableScale(enabled = !uiState.isSaving),
-                            ) {
-                                Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save Changes", maxLines = 1)
-                            }
+                            Icon(
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_lock),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Lock & Build", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSaveChanges()
+                            },
+                            enabled = !uiState.isSaving,
+                            shape = RoundedCornerShape(14.dp),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 1.dp,
+                                pressedElevation = 0.dp,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pressableScale(enabled = !uiState.isSaving),
+                        ) {
+                            Icon(
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Changes", maxLines = 1)
                         }
                     }
                 }
@@ -332,9 +332,9 @@ fun GarmentDetailScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = onBackClick,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.dp,
                             pressedElevation = 0.dp,
                         ),
                     ) {
@@ -351,57 +351,82 @@ fun GarmentDetailScreen(
                         .padding(innerPadding)
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     AtelierNoticeBanner(
                         text = uiState.statusMessage,
                         onDismiss = onDismissStatus,
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .height(246.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(semantic.cutoutStage),
+                    // 1. Hero Studio Showcase
+                    AtelierStudioCard(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        containerColor = semantic.studioCard,
+                        cornerRadius = 24.dp,
+                        shadowElevation = 2.dp,
+                        contentPadding = PaddingValues(12.dp),
                     ) {
-                        CutoutImage(
-                            imageCutoutPath = garment.imageCutoutPath,
-                            contentDescription = garment.name,
-                            slotFallback = garment.slot,
-                            cornerRadius = 2.dp,
-                            showFrame = false,
-                            innerPadding = 12.dp,
-                            sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenMannequinFitModal,
-                            enabled = !uiState.isSaving,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 44.dp)
-                                .pressableScale(enabled = !uiState.isSaving),
+                                .height(296.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(semantic.cutoutStage)
+                                .border(
+                                    1.dp,
+                                    semantic.cutoutBorder.copy(alpha = 0.65f),
+                                    RoundedCornerShape(18.dp),
+                                ),
                         ) {
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_layers),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                            CutoutImage(
+                                imageCutoutPath = garment.imageCutoutPath,
+                                contentDescription = garment.name,
+                                slotFallback = garment.slot,
+                                cornerRadius = 18.dp,
+                                showFrame = false,
+                                innerPadding = 14.dp,
+                                castShadow = true,
+                                sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
+                                modifier = Modifier.fillMaxSize(),
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Adjust Mannequin Fit", maxLines = 1)
+
+                            Surface(
+                                onClick = onOpenMannequinFitModal,
+                                enabled = !uiState.isSaving,
+                                shape = CircleShape,
+                                color = semantic.studioCard.copy(alpha = 0.94f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    semantic.bronzeAccent.copy(alpha = 0.45f),
+                                ),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(12.dp)
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .pressableScale(enabled = !uiState.isSaving, pressedScale = 0.95f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_layers),
+                                        contentDescription = null,
+                                        tint = semantic.bronzeAccent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Adjust Mannequin Fit",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
+
                         AnimatedVisibility(
                             visible = garment.mannequinOffset != MannequinAnchorOffset.IDENTITY,
                             enter = if (prefersReducedMotion) {
@@ -421,6 +446,7 @@ fun GarmentDetailScreen(
                                     "Scale ${formatScaleLabel(garment.mannequinOffset.scale)}",
                                 style = FitFolioEditorialText.tabularSpec,
                                 color = semantic.bronzeAccent,
+                                modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
                             )
                         }
                     }
@@ -439,11 +465,13 @@ fun GarmentDetailScreen(
                         label = "detailLaundryCardBg",
                     )
 
-                    EditorialSection(
+                    // 2. Compact Wear & Clean Summary Card
+                    AtelierStudioCard(
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         containerColor = laundryCardBg,
-                        showTopDivider = true,
-                        showBottomDivider = true,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                        cornerRadius = 20.dp,
+                        shadowElevation = 1.5.dp,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                     ) {
                         Column(
                             modifier = Modifier
@@ -458,51 +486,79 @@ fun GarmentDetailScreen(
                                         )
                                     },
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = "CARE & WEAR LEDGER",
-                                style = FitFolioEditorialText.eyebrow,
-                                color = if (uiState.isInLaundry) {
-                                    semantic.laundryContent
-                                } else {
-                                    semantic.bronzeAccent
-                                },
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "CARE & WEAR",
+                                            style = FitFolioEditorialText.eyebrow,
+                                            color = if (uiState.isInLaundry) {
+                                                semantic.laundryContent
+                                            } else {
+                                                semantic.bronzeAccent
+                                            },
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = semantic.cutoutStage,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                semantic.cutoutBorder.copy(alpha = 0.7f),
+                                            ),
+                                            shadowElevation = 0.dp,
+                                            modifier = Modifier.testTag("detail_stock_badge"),
+                                        ) {
+                                            EditorialRollingCounter(
+                                                value = garment.stockCount,
+                                                suffix = "x stock",
+                                                style = FitFolioEditorialText.tabularSpec,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                     if (uiState.isInLaundry) {
                                         EditorialRollingCounter(
                                             value = uiState.daysRemainingInLaundry,
                                             prefix = "In Laundry (",
                                             suffix = "d left)",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleMedium,
                                             color = semantic.laundryContent,
                                         )
                                     } else {
                                         Text(
                                             text = "Clean & In Rotation",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
-                                    val rotationSummary = if (garment.wearLimit <= 0) {
-                                        "Logged ${garment.totalWears} total wears · Unlimited clean cycle"
-                                    } else {
-                                        "Worn ${garment.wearsSinceWash}/${garment.totalCleanWearsCapacity} since wash · ${garment.totalWears} total"
+                                    val careNote = when {
+                                        garment.rainSensitive -> "Avoid rain (suede / canvas)"
+                                        garment.wearLimit <= 0 -> "Unlimited clean cycle"
+                                        else -> "${garment.wearLimit} wear${if (garment.wearLimit == 1) "" else "s"} per wash"
                                     }
                                     Text(
-                                        text = rotationSummary,
-                                        style = FitFolioEditorialText.tabularSpec,
+                                        text = "${garment.fabric.displayName()} · $careNote",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = if (uiState.isInLaundry) {
                                             semantic.laundryContent.copy(alpha = 0.85f)
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 AnimatedVisibility(
@@ -524,38 +580,29 @@ fun GarmentDetailScreen(
                                             onCleanNow()
                                         },
                                         enabled = !uiState.isSaving,
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = CircleShape,
                                         elevation = ButtonDefaults.buttonElevation(
                                             defaultElevation = 0.dp,
                                             pressedElevation = 0.dp,
                                         ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.pressableScale(enabled = !uiState.isSaving),
                                     ) {
-                                        Text("Clean Now")
+                                        Text("Clean Now", maxLines = 1)
                                     }
                                 }
                             }
 
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
-
-                            // Swiss care & wear ledger rows
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                DetailTelemetryTile(
+                                    label = "WEARS",
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 10.dp)
+                                        .weight(1f)
                                         .testTag("detail_wear_count_badge"),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = "TOTAL WEARS",
-                                        style = FitFolioEditorialText.eyebrow,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                     EditorialRollingCounter(
                                         value = garment.totalWears,
                                         suffix = if (garment.totalWears == 1) " wear" else " wears",
@@ -563,27 +610,15 @@ fun GarmentDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                )
-
                                 if (garment.wearLimit > 0) {
                                     val cleanRemaining = (garment.totalCleanWearsCapacity - garment.wearsSinceWash)
                                         .coerceAtLeast(0)
-                                    Row(
+                                    DetailTelemetryTile(
+                                        label = "CYCLE",
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 10.dp, bottom = 8.dp)
+                                            .weight(1f)
                                             .testTag("detail_cycle_badge"),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(
-                                            text = "CLEAN CYCLE",
-                                            style = FitFolioEditorialText.eyebrow,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
                                         EditorialRollingCounter(
                                             value = cleanRemaining,
                                             suffix = "/${garment.totalCleanWearsCapacity} clean",
@@ -591,106 +626,89 @@ fun GarmentDetailScreen(
                                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         )
                                     }
-                                    val capacity = garment.totalCleanWearsCapacity.coerceAtLeast(1)
-                                    val targetCycleFraction = if (uiState.isInLaundry) {
-                                        0f
-                                    } else {
-                                        (capacity - garment.wearsSinceWash).coerceIn(0, capacity).toFloat() /
-                                            capacity.toFloat()
-                                    }
-                                    val animatedCycleFraction by animateFloatAsState(
-                                        targetValue = targetCycleFraction,
-                                        animationSpec = if (prefersReducedMotion) {
-                                            snap()
-                                        } else {
-                                            tween(durationMillis = 340, easing = FitFolioMotion.EditorialEase)
-                                        },
-                                        label = "detailCleanCycleBar",
-                                    )
-                                    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                    val fillColor = if (uiState.isInLaundry) {
-                                        semantic.laundryContent
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 10.dp)
-                                            .height(2.dp)
-                                            .drawBehind {
-                                                drawRect(color = trackColor)
-                                                val fillW = size.width * animatedCycleFraction.coerceIn(0f, 1f)
-                                                if (fillW > 0f) {
-                                                    drawRect(
-                                                        color = fillColor,
-                                                        size = Size(fillW, size.height),
-                                                    )
-                                                }
-                                            },
-                                    )
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                    )
                                 }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 10.dp)
-                                        .testTag("detail_stock_badge"),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                DetailTelemetryTile(
+                                    label = "FORMALITY",
+                                    modifier = Modifier.weight(1f),
                                 ) {
                                     Text(
-                                        text = "STOCK",
-                                        style = FitFolioEditorialText.eyebrow,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    EditorialRollingCounter(
-                                        value = garment.stockCount,
-                                        suffix = "x stock",
+                                        text = "F${garment.formality} / 5",
                                         style = FitFolioEditorialText.tabularSpec,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
                                     )
                                 }
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                )
+                            }
 
-                                EditorialLedgerRow(
-                                    label = "FORMALITY",
-                                    value = "F${garment.formality} / 5",
-                                )
-                                EditorialLedgerRow(
-                                    label = "MATERIAL",
-                                    value = garment.fabric.displayName(),
-                                )
-                                EditorialLedgerRow(
-                                    label = "CARE",
-                                    value = when {
-                                        garment.rainSensitive -> "Avoid rain (suede / canvas)"
-                                        garment.wearLimit <= 0 -> "Unlimited clean cycle"
-                                        else -> "${garment.wearLimit} wear${if (garment.wearLimit == 1) "" else "s"} per wash"
+                            if (garment.wearLimit > 0) {
+                                val capacity = garment.totalCleanWearsCapacity.coerceAtLeast(1)
+                                val targetCycleFraction = if (uiState.isInLaundry) {
+                                    0f
+                                } else {
+                                    (capacity - garment.wearsSinceWash).coerceIn(0, capacity).toFloat() /
+                                        capacity.toFloat()
+                                }
+                                val animatedCycleFraction by animateFloatAsState(
+                                    targetValue = targetCycleFraction,
+                                    animationSpec = if (prefersReducedMotion) {
+                                        snap()
+                                    } else {
+                                        tween(durationMillis = 340, easing = FitFolioMotion.EditorialEase)
                                     },
-                                    showBottomDivider = false,
+                                    label = "detailCleanCycleBar",
+                                )
+                                val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                val fillColor = if (uiState.isInLaundry) {
+                                    semantic.laundryContent
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .drawBehind {
+                                            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                            drawRoundRect(color = trackColor, cornerRadius = radius)
+                                            val fillW = size.width * animatedCycleFraction.coerceIn(0f, 1f)
+                                            if (fillW > 0f) {
+                                                drawRoundRect(
+                                                    color = fillColor,
+                                                    size = Size(fillW, size.height),
+                                                    cornerRadius = radius,
+                                                )
+                                            }
+                                        },
                                 )
                             }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = garment.name,
-                        onValueChange = onUpdateName,
-                        label = { Text("Garment label") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                    )
+                    // 3. Name & Stock Controls
+                    AtelierStudioCard(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        containerColor = semantic.studioCard,
+                        cornerRadius = 20.dp,
+                        shadowElevation = 1.5.dp,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "IDENTITY",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.bronzeAccent,
+                            )
+                            OutlinedTextField(
+                                value = garment.name,
+                                onValueChange = onUpdateName,
+                                label = { Text("Garment label") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
 
                     StockCountStepper(
                         stockCount = garment.stockCount,
@@ -702,10 +720,11 @@ fun GarmentDetailScreen(
                     )
 
                     EditorialSection(
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         containerColor = semantic.studioCard,
-                        showTopDivider = true,
-                        showBottomDivider = true,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                        showTopDivider = false,
+                        showBottomDivider = false,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
@@ -738,10 +757,11 @@ fun GarmentDetailScreen(
                     }
 
                     EditorialSection(
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         containerColor = semantic.studioCard,
-                        showTopDivider = true,
-                        showBottomDivider = true,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                        showTopDivider = false,
+                        showBottomDivider = false,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
@@ -945,9 +965,9 @@ fun GarmentDetailScreen(
             confirmButton = {
                 Button(
                     onClick = onConfirmDelete,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 0.dp,
+                        defaultElevation = 1.dp,
                         pressedElevation = 0.dp,
                     ),
                     colors = ButtonDefaults.buttonColors(
@@ -1069,7 +1089,7 @@ private fun AdjustMannequinFitModal(
             }
 
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = semantic.cutoutStage,
                 border = BorderStroke(1.dp, semantic.cutoutBorder),
                 shadowElevation = 0.dp,
@@ -1129,10 +1149,11 @@ private fun AdjustMannequinFitModal(
 
             if (rotationVariants.isNotEmpty()) {
                 EditorialSection(
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     containerColor = semantic.studioCard,
-                    showTopDivider = true,
-                    showBottomDivider = true,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    showTopDivider = false,
+                    showBottomDivider = false,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -1193,10 +1214,11 @@ private fun AdjustMannequinFitModal(
             }
 
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp),
                 containerColor = semantic.studioCard,
-                showTopDivider = true,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                showTopDivider = false,
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     MannequinFitSliderRow(
@@ -1279,8 +1301,8 @@ private fun AdjustMannequinFitModal(
                         draftRotationDegrees = MannequinAnchorOffset.IDENTITY.rotationDegrees
                     },
                     enabled = !isSaving,
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 46.dp)
@@ -1300,9 +1322,9 @@ private fun AdjustMannequinFitModal(
                         onSaveFit(draftOffsetX, draftOffsetY, draftScale, draftRotationDegrees)
                     },
                     enabled = !isSaving,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 0.dp,
+                        defaultElevation = 1.dp,
                         pressedElevation = 0.dp,
                     ),
                     modifier = Modifier
@@ -1372,4 +1394,36 @@ private fun formatScaleLabel(value: Float): String =
 private fun formatRotationLabel(value: Float): String {
     val rounded = value.roundToInt()
     return if (rounded == 0) "0°" else String.format(Locale.US, "%+d°", rounded)
+}
+
+@Composable
+private fun DetailTelemetryTile(
+    label: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = semantic.cutoutStage,
+        border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.65f)),
+        shadowElevation = 0.dp,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = label,
+                style = FitFolioEditorialText.eyebrow,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            content()
+        }
+    }
 }

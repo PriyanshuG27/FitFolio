@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -12,10 +13,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -110,6 +121,7 @@ import com.fitfolio.core.scoring.StyleQuizArchetype
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierCameraPreview
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
 import com.fitfolio.core.ui.components.ColorDot
@@ -334,9 +346,9 @@ fun OnboardingScreen(
                         Surface(
                             onClick = onDoneClick,
                             enabled = !uiState.isBackBlocked,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary,
-                            shadowElevation = 0.dp,
+                            shadowElevation = 1.dp,
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 38.dp)
                                 .pressableScale(enabled = !uiState.isBackBlocked, pressedScale = 0.95f),
@@ -368,7 +380,7 @@ fun OnboardingScreen(
                 onSelectStep = onSelectStep,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             )
 
             AtelierNoticeBanner(
@@ -382,65 +394,86 @@ fun OnboardingScreen(
                 onDismiss = onDismissBanner,
             )
 
-            when (uiState.step) {
-                OnboardingStep.WELCOME -> {
-                    WelcomeStepContent(
-                        modelsStatus = uiState.modelsStatus,
-                        onDownloadWifiModels = onDownloadAllModels,
-                        onGetStarted = onGetStarted,
-                        onSkip = onSkipOnboarding,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+            val prefersReducedMotion = rememberPrefersReducedMotion()
+            AnimatedContent(
+                targetState = uiState.step,
+                transitionSpec = {
+                    if (prefersReducedMotion) {
+                        (EnterTransition.None togetherWith ExitTransition.None)
+                            .using(SizeTransform(clip = false))
+                    } else {
+                        val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (slideInHorizontally(tween(260, easing = FitFolioMotion.EditorialEase)) { width ->
+                            direction * (width / 6)
+                        } + fadeIn(tween(220, easing = FitFolioMotion.EditorialEase))) togetherWith
+                            (slideOutHorizontally(tween(200, easing = FitFolioMotion.EditorialEase)) { width ->
+                                -direction * (width / 8)
+                            } + fadeOut(tween(160, easing = FitFolioMotion.EditorialEase)))
+                    }
+                },
+                label = "onboardingStepTransition",
+                modifier = Modifier.weight(1f),
+            ) { currentStep ->
+                when (currentStep) {
+                    OnboardingStep.WELCOME -> {
+                        WelcomeStepContent(
+                            modelsStatus = uiState.modelsStatus,
+                            onDownloadWifiModels = onDownloadAllModels,
+                            onGetStarted = onGetStarted,
+                            onSkip = onSkipOnboarding,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
 
-                OnboardingStep.AI_MODELS_SETUP -> {
-                    AiModelsSetupStepContent(
-                        modelsStatus = uiState.modelsStatus,
-                        onDownloadAllModels = onDownloadAllModels,
-                        onContinueToFaceScan = { onSelectStep(OnboardingStep.FACE_SCAN) },
-                        onConfirmSkipAiSetup = onConfirmSkipAiSetup,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    OnboardingStep.AI_MODELS_SETUP -> {
+                        AiModelsSetupStepContent(
+                            modelsStatus = uiState.modelsStatus,
+                            onDownloadAllModels = onDownloadAllModels,
+                            onContinueToFaceScan = { onSelectStep(OnboardingStep.FACE_SCAN) },
+                            onConfirmSkipAiSetup = onConfirmSkipAiSetup,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
 
-                OnboardingStep.STYLE_QUIZ -> {
-                    StyleQuizStepContent(
-                        uiState = uiState,
-                        onRateCard = onQuizRateCard,
-                        onSkipCard = onQuizSkipCard,
-                        onSkipQuiz = onQuizSkipAll,
-                        onUndoCard = onQuizUndoCard,
-                        onRetakeQuiz = onQuizRetake,
-                        onContinueToFaceScan = { onSelectStep(OnboardingStep.FACE_SCAN) },
-                        onFinishOnboarding = onDoneClick,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    OnboardingStep.STYLE_QUIZ -> {
+                        StyleQuizStepContent(
+                            uiState = uiState,
+                            onRateCard = onQuizRateCard,
+                            onSkipCard = onQuizSkipCard,
+                            onSkipQuiz = onQuizSkipAll,
+                            onUndoCard = onQuizUndoCard,
+                            onRetakeQuiz = onQuizRetake,
+                            onContinueToFaceScan = { onSelectStep(OnboardingStep.FACE_SCAN) },
+                            onFinishOnboarding = onDoneClick,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
 
-                OnboardingStep.FACE_SCAN -> {
-                    FaceScanStepContent(
-                        uiState = uiState,
-                        onRequestCameraPermission = onRequestCameraPermission,
-                        onOpenAppSettings = onOpenAppSettings,
-                        onPickFromGallery = onPickFromGallery,
-                        onCapturePhoto = onCapturePhoto,
-                        onDownloadFaceModel = onDownloadFaceModel,
-                        onRescan = onRescan,
-                        onProceedToCalibration = { onSelectStep(OnboardingStep.COLOR_CALIBRATION) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    OnboardingStep.FACE_SCAN -> {
+                        FaceScanStepContent(
+                            uiState = uiState,
+                            onRequestCameraPermission = onRequestCameraPermission,
+                            onOpenAppSettings = onOpenAppSettings,
+                            onPickFromGallery = onPickFromGallery,
+                            onCapturePhoto = onCapturePhoto,
+                            onDownloadFaceModel = onDownloadFaceModel,
+                            onRescan = onRescan,
+                            onProceedToCalibration = { onSelectStep(OnboardingStep.COLOR_CALIBRATION) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
 
-                OnboardingStep.COLOR_CALIBRATION -> {
-                    VisualCalibrationStepContent(
-                        profilesByBucket = uiState.colorProfilesByBucket,
-                        overrideCount = uiState.overrideCount,
-                        autoScanCount = uiState.autoScanCount,
-                        onSetColorOverride = onSetColorOverride,
-                        onResetOverrides = { onResetProfiles(true) },
-                        onDoneClick = onDoneClick,
-                        modifier = Modifier.weight(1f),
-                    )
+                    OnboardingStep.COLOR_CALIBRATION -> {
+                        VisualCalibrationStepContent(
+                            profilesByBucket = uiState.colorProfilesByBucket,
+                            overrideCount = uiState.overrideCount,
+                            autoScanCount = uiState.autoScanCount,
+                            onSetColorOverride = onSetColorOverride,
+                            onResetOverrides = { onResetProfiles(true) },
+                            onDoneClick = onDoneClick,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }
@@ -502,19 +535,21 @@ private fun WelcomeStepContent(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        val topWhitespace = (maxHeight * 0.24f).coerceAtLeast(120.dp)
+        val topWhitespace = (maxHeight * 0.10f).coerceIn(36.dp, 88.dp)
 
         Column(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
             ) {
                 Spacer(modifier = Modifier.height(topWhitespace))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -530,121 +565,162 @@ private fun WelcomeStepContent(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
                     text = "Your closet, organized.",
                     style = MaterialTheme.typography.displayMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                WelcomeWorkflowLine(index = "01", label = "Photograph garments")
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                WelcomeWorkflowLine(index = "02", label = "Build daily looks")
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                WelcomeWorkflowLine(index = "03", label = "Audit store buys")
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
-                when {
-                    modelsStatus.allFullStackReady -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                                contentDescription = null,
-                                tint = semantic.scorePositiveContent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "Local AI models ready",
-                                style = FitFolioEditorialText.tabularSpec,
-                                color = semantic.scorePositiveContent,
-                            )
-                        }
+                AtelierStudioCard(
+                    containerColor = semantic.studioCard,
+                    cornerRadius = 24.dp,
+                    shadowElevation = 2.dp,
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        WelcomeWorkflowBadgeRow(
+                            index = "01",
+                            label = "Photograph garments",
+                            iconRes = CoreUiR.drawable.ic_fitfolio_garment,
+                        )
+                        WelcomeWorkflowBadgeRow(
+                            index = "02",
+                            label = "Build daily looks",
+                            iconRes = CoreUiR.drawable.ic_fitfolio_layers,
+                        )
+                        WelcomeWorkflowBadgeRow(
+                            index = "03",
+                            label = "Audit store buys",
+                            iconRes = CoreUiR.drawable.ic_fitfolio_search,
+                        )
                     }
+                }
 
-                    modelsStatus.downloadState == ModelDownloadState.QUEUED_WIFI -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            EditorialIndeterminateRule()
-                            Text(
-                                text = modelsStatus.statusMessage ?: "Queued local AI download...",
-                                style = FitFolioEditorialText.tabularSpec,
-                                color = semantic.bronzeAccent,
-                            )
-                        }
-                    }
+                Spacer(modifier = Modifier.height(14.dp))
 
-                    modelsStatus.downloadState == ModelDownloadState.DOWNLOADING -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            EditorialFlatProgressBar(progress = modelsStatus.progressFraction)
-                            Text(
-                                text = "Downloading local AI (${(modelsStatus.progressFraction * 100f).roundToInt()}%)",
-                                style = FitFolioEditorialText.tabularSpec,
-                                color = semantic.bronzeAccent,
-                            )
-                        }
-                    }
-
-                    else -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 52.dp)
-                                .clickable(
-                                    enabled = !isDownloading,
-                                    role = Role.Button,
-                                    onClick = onDownloadWifiModels,
-                                )
-                                .padding(vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                AtelierStudioCard(
+                    containerColor = semantic.studioCard,
+                    cornerRadius = 20.dp,
+                    shadowElevation = 1.5.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    onClick = if (!modelsStatus.allFullStackReady && !isDownloading) {
+                        onDownloadWifiModels
+                    } else {
+                        null
+                    },
+                ) {
+                    when {
+                        modelsStatus.allFullStackReady -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = semantic.scorePositiveContainer,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                            contentDescription = null,
+                                            tint = semantic.scorePositiveContent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "Download Local AI on Wi-Fi",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Text(
-                                    text = "Optional · ~524 MB background download",
+                                    text = "Local AI models ready",
                                     style = FitFolioEditorialText.tabularSpec,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = semantic.scorePositiveContent,
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_right),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
+                        }
+
+                        modelsStatus.downloadState == ModelDownloadState.QUEUED_WIFI -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                EditorialIndeterminateRule()
+                                Text(
+                                    text = modelsStatus.statusMessage ?: "Queued local AI download...",
+                                    style = FitFolioEditorialText.tabularSpec,
+                                    color = semantic.bronzeAccent,
+                                )
+                            }
+                        }
+
+                        modelsStatus.downloadState == ModelDownloadState.DOWNLOADING -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                EditorialFlatProgressBar(progress = modelsStatus.progressFraction)
+                                Text(
+                                    text = "Downloading local AI (${(modelsStatus.progressFraction * 100f).roundToInt()}%)",
+                                    style = FitFolioEditorialText.tabularSpec,
+                                    color = semantic.bronzeAccent,
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 40.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Download Local AI on Wi-Fi",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                    Text(
+                                        text = "Optional · ~524 MB background download",
+                                        style = FitFolioEditorialText.tabularSpec,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Surface(
+                                    shape = CircleShape,
+                                    color = semantic.cutoutStage,
+                                    border = BorderStroke(1.dp, semantic.cutoutBorder),
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_chevron_right),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
@@ -653,7 +729,6 @@ private fun WelcomeStepContent(
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.background),
             ) {
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -663,21 +738,21 @@ private fun WelcomeStepContent(
                 ) {
                     Button(
                         onClick = onGetStarted,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 50.dp)
                             .pressableScale(),
                     ) {
                         Text("Continue", style = MaterialTheme.typography.labelLarge)
                     }
                     TextButton(
                         onClick = onSkip,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 44.dp)
@@ -696,30 +771,59 @@ private fun WelcomeStepContent(
 }
 
 @Composable
-private fun WelcomeWorkflowLine(
+private fun WelcomeWorkflowBadgeRow(
     index: String,
     label: String,
+    @DrawableRes iconRes: Int,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = semantic.cutoutStage,
+        border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.7f)),
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = index,
-            style = FitFolioEditorialText.tabularSpec,
-            color = semantic.bronzeAccent,
-            modifier = Modifier.width(24.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = semantic.studioCard,
+                border = BorderStroke(1.dp, semantic.cutoutBorder),
+                shadowElevation = 0.5.dp,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = semantic.bronzeAccent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "$index ·",
+                    style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                    color = semantic.bronzeAccent,
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
     }
 }
 
@@ -734,7 +838,8 @@ private fun EditorialFlatProgressBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(2.dp)
+            .height(4.dp)
+            .clip(CircleShape)
             .background(trackColor)
             .semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
@@ -744,6 +849,7 @@ private fun EditorialFlatProgressBar(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(clamped)
+                .clip(CircleShape)
                 .background(fillColor),
         )
     }
@@ -754,10 +860,11 @@ private fun EditorialIndeterminateRule(modifier: Modifier = Modifier) {
     LinearProgressIndicator(
         modifier = modifier
             .fillMaxWidth()
-            .height(2.dp),
+            .height(4.dp)
+            .clip(CircleShape),
         color = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.outlineVariant,
-        strokeCap = StrokeCap.Butt,
+        strokeCap = StrokeCap.Round,
     )
 }
 
@@ -884,14 +991,14 @@ private fun StyleQuizStepContent(
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onUndoCard()
                                     },
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = CircleShape,
                                 ) {
                                     Text("Undo")
                                 }
                             }
                             TextButton(
                                 onClick = onSkipQuiz,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = CircleShape,
                             ) {
                                 Text("Skip Quiz")
                             }
@@ -920,10 +1027,10 @@ private fun StyleQuizStepContent(
                         ) {
                             if (nextCard != null) {
                                 Surface(
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = RoundedCornerShape(22.dp),
                                     color = semantic.studioCard,
-                                    border = BorderStroke(1.dp, semantic.cutoutBorder),
-                                    shadowElevation = 0.dp,
+                                    border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.75f)),
+                                    shadowElevation = 1.dp,
                                     modifier = Modifier
                                         .matchParentSize()
                                         .zIndex(0f)
@@ -1021,19 +1128,19 @@ private fun StyleQuizStepContent(
                                     },
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = RoundedCornerShape(22.dp),
                                     color = semantic.studioCard,
                                     border = BorderStroke(
                                         1.dp,
                                         when {
                                             swipeStampAlpha > 0.12f && isPositiveDrag ->
-                                                semantic.scorePositiveContent.copy(alpha = 0.25f + 0.4f * swipeStampAlpha)
+                                                semantic.scorePositiveContent.copy(alpha = 0.35f + 0.45f * swipeStampAlpha)
                                             swipeStampAlpha > 0.12f && !isPositiveDrag ->
-                                                MaterialTheme.colorScheme.error.copy(alpha = 0.25f + 0.4f * swipeStampAlpha)
-                                            else -> MaterialTheme.colorScheme.outlineVariant
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.35f + 0.45f * swipeStampAlpha)
+                                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                         },
                                     ),
-                                    shadowElevation = 0.dp,
+                                    shadowElevation = 2.dp,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Box(modifier = Modifier.padding(18.dp)) {
@@ -1057,10 +1164,10 @@ private fun StyleQuizStepContent(
                                     }
                                     val stampScale = 0.86f + 0.14f * swipeStampAlpha
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = stampBg.copy(alpha = 0.94f),
                                         border = BorderStroke(1.5.dp, stampFg.copy(alpha = 0.85f)),
-                                        shadowElevation = 0.dp,
+                                        shadowElevation = 1.dp,
                                         modifier = Modifier
                                             .align(if (isPositiveDrag) Alignment.TopStart else Alignment.TopEnd)
                                             .padding(16.dp)
@@ -1110,7 +1217,10 @@ private fun StyleQuizStepContent(
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.background),
                 ) {
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1134,7 +1244,7 @@ private fun StyleQuizStepContent(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onRateCard(OutfitRatingLevel.PASS)
                                 },
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                                 modifier = Modifier
@@ -1154,7 +1264,7 @@ private fun StyleQuizStepContent(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSkipCard()
                                 },
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
@@ -1173,7 +1283,7 @@ private fun StyleQuizStepContent(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onRateCard(OutfitRatingLevel.GOOD)
                                 },
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 elevation = ButtonDefaults.filledTonalButtonElevation(
                                     defaultElevation = 0.dp,
                                     pressedElevation = 0.dp,
@@ -1195,9 +1305,9 @@ private fun StyleQuizStepContent(
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onRateCard(OutfitRatingLevel.LOVE)
                                 },
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 elevation = ButtonDefaults.buttonElevation(
-                                    defaultElevation = 0.dp,
+                                    defaultElevation = 1.5.dp,
                                     pressedElevation = 0.dp,
                                 ),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
@@ -1318,9 +1428,9 @@ private fun StyleQuizArchetypeCardBody(
         )
 
         Surface(
-            shape = RoundedCornerShape(2.dp),
+            shape = RoundedCornerShape(18.dp),
             color = semantic.cutoutStage,
-            border = BorderStroke(1.dp, semantic.cutoutBorder),
+            border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.7f)),
             shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1348,26 +1458,36 @@ private fun StyleQuizArchetypeCardBody(
                 HorizontalDivider(thickness = 1.dp, color = semantic.cutoutBorder)
 
                 pieces.forEach { garment ->
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = semantic.studioCard.copy(alpha = 0.75f),
+                        border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.5f)),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ColorDot(colorBucket = garment.primaryColor, size = 18.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${slotLabel(garment.slot)} · ${garment.name}",
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${garment.primaryColor.displayName()} · ${garment.fit.displayName()} · ${garment.fabric.displayName()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ColorDot(colorBucket = garment.primaryColor, size = 18.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${slotLabel(garment.slot)} · ${garment.name}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${garment.primaryColor.displayName()} · ${garment.fit.displayName()} · ${garment.fabric.displayName()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -1395,10 +1515,11 @@ private fun StyleQuizCompletedContent(
     ) {
         StaggeredEntrance(key = "style_quiz_completed", index = 0) {
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = true,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -1447,9 +1568,9 @@ private fun StyleQuizCompletedContent(
 
                     Button(
                         onClick = onContinueToFaceScan,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
@@ -1462,8 +1583,8 @@ private fun StyleQuizCompletedContent(
 
                     OutlinedButton(
                         onClick = onFinishOnboarding,
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
@@ -1478,7 +1599,7 @@ private fun StyleQuizCompletedContent(
                     ) {
                         TextButton(
                             onClick = onRetakeQuiz,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                         ) {
                             Icon(
                                 painter = painterResource(CoreUiR.drawable.ic_fitfolio_refresh),
@@ -1520,7 +1641,7 @@ private fun AiModelsSetupStepContent(
     if (showSkipWarningDialog) {
         AlertDialog(
             onDismissRequest = { showSkipWarningDialog = false },
-            shape = RoundedCornerShape(4.dp),
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Skip AI Model Downloads?") },
             text = {
                 Text(
@@ -1533,9 +1654,9 @@ private fun AiModelsSetupStepContent(
                         showSkipWarningDialog = false
                         onDownloadAllModels()
                     },
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 0.dp,
+                        defaultElevation = 1.5.dp,
                         pressedElevation = 0.dp,
                     ),
                 ) {
@@ -1548,7 +1669,7 @@ private fun AiModelsSetupStepContent(
                         showSkipWarningDialog = false
                         onConfirmSkipAiSetup()
                     },
-                    shape = RoundedCornerShape(4.dp),
+                    shape = CircleShape,
                 ) {
                     Text(
                         text = "Skip Anyway (Poor Results)",
@@ -1567,12 +1688,13 @@ private fun AiModelsSetupStepContent(
             .padding(vertical = 8.dp),
     ) {
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             containerColor = semantic.studioCard,
             showTopDivider = true,
             showBottomDivider = true,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "REQUIRED FOR BEST RESULTS",
                     style = FitFolioEditorialText.eyebrow,
@@ -1588,7 +1710,7 @@ private fun AiModelsSetupStepContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(2.dp))
 
                 AiModelRow("YOLOv8s-Seg + SegFormer-B3 + Matcher", "Bundled Ready", ready = true)
                 AiModelRow("Marqo-FashionSigLIP Vision (INT8 · 94 MB)", if (modelsStatus.visionReady) "Ready" else "Required", ready = modelsStatus.visionReady)
@@ -1598,7 +1720,6 @@ private fun AiModelsSetupStepContent(
                     title = "SmolVLM2-500M Edge-VLM (346 MB)",
                     status = if (modelsStatus.smolVlmReady) "Ready" else "Required",
                     ready = modelsStatus.smolVlmReady,
-                    showBottomDivider = false,
                 )
 
                 when (modelsStatus.downloadState) {
@@ -1626,9 +1747,9 @@ private fun AiModelsSetupStepContent(
                 if (modelsStatus.allFullStackReady) {
                     Button(
                         onClick = onContinueToFaceScan,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
@@ -1642,9 +1763,9 @@ private fun AiModelsSetupStepContent(
                     Button(
                         onClick = onDownloadAllModels,
                         enabled = !isDownloading,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
@@ -1667,7 +1788,7 @@ private fun AiModelsSetupStepContent(
                     ) {
                         TextButton(
                             onClick = { showSkipWarningDialog = true },
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                         ) {
                             Text(
                                 text = "Skip for now",
@@ -1687,31 +1808,45 @@ private fun AiModelRow(
     title: String,
     status: String,
     ready: Boolean,
-    showBottomDivider: Boolean = true,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = semantic.cutoutStage,
+        border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.7f)),
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = status,
-                style = FitFolioEditorialText.tabularSpec,
-                color = if (ready) semantic.bronzeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (showBottomDivider) {
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Surface(
+                shape = CircleShape,
+                color = if (ready) semantic.scorePositiveContainer else semantic.studioCard,
+                border = BorderStroke(
+                    1.dp,
+                    if (ready) semantic.scorePositiveContent.copy(alpha = 0.25f) else semantic.cutoutBorder,
+                ),
+                shadowElevation = 0.dp,
+            ) {
+                Text(
+                    text = status,
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = if (ready) semantic.scorePositiveContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }
@@ -1774,7 +1909,7 @@ private fun FaceScanStepContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PrivacyAndDaylightBanner(
-                    modifier = Modifier.padding(horizontal = 20.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
 
                 if (!uiState.modelsStatus.faceLandmarkerReady) {
@@ -1798,7 +1933,7 @@ private fun FaceScanStepContent(
                                 onPickFromGallery = onPickFromGallery,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 20.dp),
+                                    .padding(horizontal = 16.dp),
                             )
                         }
 
@@ -1816,6 +1951,7 @@ private fun FaceScanStepContent(
                                     onRequestPermissionAgain = onRequestCameraPermission,
                                     onPickFromGallery = onPickFromGallery,
                                     onOpenAppSettings = onOpenAppSettings,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                 )
                             }
                         }
@@ -1828,17 +1964,18 @@ private fun FaceScanStepContent(
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 EditorialSection(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                     containerColor = semantic.studioCard,
                                     showTopDivider = true,
                                     showBottomDivider = true,
-                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
+                                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 24.dp),
                                 ) {
                                     Column(
                                         horizontalAlignment = Alignment.Start,
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(4.dp),
+                                            shape = CircleShape,
                                             color = semantic.cutoutStage,
                                             border = BorderStroke(1.dp, semantic.cutoutBorder),
                                             shadowElevation = 0.dp,
@@ -1867,9 +2004,9 @@ private fun FaceScanStepContent(
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Button(
                                             onClick = onRequestCameraPermission,
-                                            shape = RoundedCornerShape(4.dp),
+                                            shape = RoundedCornerShape(16.dp),
                                             elevation = ButtonDefaults.buttonElevation(
-                                                defaultElevation = 0.dp,
+                                                defaultElevation = 1.5.dp,
                                                 pressedElevation = 0.dp,
                                             ),
                                             modifier = Modifier
@@ -1887,8 +2024,8 @@ private fun FaceScanStepContent(
                                         }
                                         OutlinedButton(
                                             onClick = onPickFromGallery,
-                                            shape = RoundedCornerShape(4.dp),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 48.dp)
@@ -1917,10 +2054,10 @@ private fun FaceScanStepContent(
 private fun PrivacyAndDaylightBanner(modifier: Modifier = Modifier) {
     val semantic = FitFolioThemeTokens.semantic
     Surface(
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(16.dp),
         color = semantic.bronzeSoft,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        shadowElevation = 0.5.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1957,10 +2094,11 @@ private fun FaceLandmarkerDownloadCard(
     onSkipToCalibration: () -> Unit,
 ) {
     EditorialSection(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         containerColor = FitFolioThemeTokens.semantic.studioCard,
         showTopDivider = true,
         showBottomDivider = true,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -1980,7 +2118,7 @@ private fun FaceLandmarkerDownloadCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(
                             onClick = onDownloadFaceModel,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(14.dp),
                             elevation = ButtonDefaults.filledTonalButtonElevation(
                                 defaultElevation = 0.dp,
                                 pressedElevation = 0.dp,
@@ -1990,7 +2128,7 @@ private fun FaceLandmarkerDownloadCard(
                         }
                         TextButton(
                             onClick = onSkipToCalibration,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                         ) {
                             Text("Skip to Visual Calibration", maxLines = 1)
                         }
@@ -2020,9 +2158,9 @@ private fun FrontCameraSelfieView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(semantic.cutoutStage)
-                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(4.dp)),
+                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (!cameraBindFailed) {
@@ -2037,23 +2175,23 @@ private fun FrontCameraSelfieView(
                         .size(width = 210.dp, height = 270.dp)
                         .border(
                             width = 1.5.dp,
-                            color = semantic.studioCard.copy(alpha = 0.78f),
-                            shape = RoundedCornerShape(4.dp),
+                            color = semantic.studioCard.copy(alpha = 0.82f),
+                            shape = RoundedCornerShape(percent = 50),
                         ),
                 )
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp),
-                    shape = RoundedCornerShape(4.dp),
-                    color = semantic.studioCard.copy(alpha = 0.92f),
+                    shape = CircleShape,
+                    color = semantic.studioCard.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, semantic.cutoutBorder),
-                    shadowElevation = 0.dp,
+                    shadowElevation = 1.dp,
                 ) {
                     Text(
                         text = "Face a daylight window directly",
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
             } else {
@@ -2069,9 +2207,9 @@ private fun FrontCameraSelfieView(
                     )
                     Button(
                         onClick = onPickFromGallery,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                     ) {
@@ -2091,7 +2229,7 @@ private fun FrontCameraSelfieView(
         ) {
             FilledTonalButton(
                 onClick = onPickFromGallery,
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(14.dp),
                 elevation = ButtonDefaults.filledTonalButtonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,
@@ -2108,13 +2246,13 @@ private fun FrontCameraSelfieView(
             }
 
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = CircleShape,
                 color = semantic.bronzeAccent,
-                border = BorderStroke(2.dp, semantic.bronzeSoft),
-                shadowElevation = 0.dp,
+                border = BorderStroke(2.5.dp, semantic.bronzeSoft),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .pressableScale(enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed, pressedScale = 0.92f)
                     .clickable(
                         enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed,
@@ -2164,6 +2302,7 @@ private fun FaceScanResultView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp),
             containerColor = semantic.studioCard,
             showTopDivider = true,
             showBottomDivider = true,
@@ -2219,8 +2358,8 @@ private fun FaceScanResultView(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = onRescan,
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 46.dp),
@@ -2229,9 +2368,9 @@ private fun FaceScanResultView(
                     }
                     Button(
                         onClick = onProceedToCalibration,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
@@ -2245,6 +2384,7 @@ private fun FaceScanResultView(
         }
 
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp),
             containerColor = semantic.studioCard,
             showTopDivider = true,
             showBottomDivider = true,
@@ -2324,6 +2464,7 @@ private fun VisualCalibrationStepContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp),
             containerColor = semantic.studioCard,
             showTopDivider = true,
             showBottomDivider = true,
@@ -2356,7 +2497,7 @@ private fun VisualCalibrationStepContent(
                     if (overrideCount > 0 || autoScanCount > 0) {
                         TextButton(
                             onClick = onResetOverrides,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                         ) {
                             Text("Reset All")
                         }
@@ -2374,70 +2515,77 @@ private fun VisualCalibrationStepContent(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
             )
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = true,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
             ) {
-                buckets.forEachIndexed { index, bucket ->
-                    val profile = profilesByBucket[bucket]
-                    val currentValue = profile?.faceModifier ?: 0.0
-                    val isOverride = profile?.source == ColorProfileSource.USER_OVERRIDE
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    buckets.forEach { bucket ->
+                        val profile = profilesByBucket[bucket]
+                        val currentValue = profile?.faceModifier ?: 0.0
+                        val isOverride = profile?.source == ColorProfileSource.USER_OVERRIDE
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = semantic.cutoutStage,
+                            border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.65f)),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            ColorDot(colorBucket = bucket, size = 28.dp)
-                            Column {
-                                Text(
-                                    text = bucket.displayName(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = if (isOverride) {
-                                        "User Override (${formatSignedModifier(currentValue)})"
-                                    } else if (profile != null) {
-                                        "Auto-Scan (${formatSignedModifier(currentValue)})"
-                                    } else {
-                                        "Default (0.00)"
-                                    },
-                                    style = FitFolioEditorialText.tabularSpec,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    ColorDot(colorBucket = bucket, size = 28.dp)
+                                    Column {
+                                        Text(
+                                            text = bucket.displayName(),
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        Text(
+                                            text = if (isOverride) {
+                                                "User Override (${formatSignedModifier(currentValue)})"
+                                            } else if (profile != null) {
+                                                "Auto-Scan (${formatSignedModifier(currentValue)})"
+                                            } else {
+                                                "Default (0.00)"
+                                            },
+                                            style = FitFolioEditorialText.tabularSpec,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    EditorialColorVoteButton(
+                                        label = "+1 Flatters me",
+                                        selected = isOverride && currentValue >= 0.5,
+                                        onClick = { onSetColorOverride(bucket, 1.0) },
+                                    )
+                                    EditorialColorVoteButton(
+                                        label = "0 Neutral",
+                                        selected = isOverride && currentValue in -0.25..0.25,
+                                        onClick = { onSetColorOverride(bucket, 0.0) },
+                                    )
+                                    EditorialColorVoteButton(
+                                        label = "-1 Washes me out",
+                                        selected = isOverride && currentValue <= -0.5,
+                                        onClick = { onSetColorOverride(bucket, -1.0) },
+                                    )
+                                }
                             }
                         }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            EditorialColorVoteButton(
-                                label = "+1 Flatters me",
-                                selected = isOverride && currentValue >= 0.5,
-                                onClick = { onSetColorOverride(bucket, 1.0) },
-                            )
-                            EditorialColorVoteButton(
-                                label = "0 Neutral",
-                                selected = isOverride && currentValue in -0.25..0.25,
-                                onClick = { onSetColorOverride(bucket, 0.0) },
-                            )
-                            EditorialColorVoteButton(
-                                label = "-1 Washes me out",
-                                selected = isOverride && currentValue <= -0.5,
-                                onClick = { onSetColorOverride(bucket, -1.0) },
-                            )
-                        }
-                    }
-
-                    if (index < buckets.lastIndex) {
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
@@ -2445,14 +2593,14 @@ private fun VisualCalibrationStepContent(
 
         Button(
             onClick = onDoneClick,
-            shape = RoundedCornerShape(4.dp),
+            shape = RoundedCornerShape(16.dp),
             elevation = ButtonDefaults.buttonElevation(
-                defaultElevation = 0.dp,
+                defaultElevation = 1.5.dp,
                 pressedElevation = 0.dp,
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .defaultMinSize(minHeight = 48.dp)
                 .pressableScale(),
         ) {
@@ -2473,13 +2621,13 @@ private fun EditorialColorVoteButton(
     val semantic = FitFolioThemeTokens.semantic
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         color = if (selected) MaterialTheme.colorScheme.primary else semantic.studioCard,
         border = BorderStroke(
             1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
         ),
-        shadowElevation = 0.dp,
+        shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .semantics { this.selected = selected }

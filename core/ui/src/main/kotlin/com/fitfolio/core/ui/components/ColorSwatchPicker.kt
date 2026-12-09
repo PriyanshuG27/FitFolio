@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,13 +56,13 @@ fun ColorDot(
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
 ) {
-    val swatchShape = RoundedCornerShape(4.dp)
+    val swatchShape = CircleShape
     Box(
         modifier = modifier
             .size(size)
             .clip(swatchShape)
             .background(Color(colorBucket.argbHex))
-            .border(1.dp, MaterialTheme.colorScheme.outline, swatchShape),
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), swatchShape),
     )
 }
 
@@ -77,7 +78,7 @@ fun ColorSwatchChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         color = if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
@@ -85,9 +86,9 @@ fun ColorSwatchChip(
         },
         border = BorderStroke(
             1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
         ),
-        shadowElevation = 0.dp,
+        shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .pressableScale(pressedScale = 0.95f),
@@ -232,7 +233,7 @@ fun FullColorPaletteBottomSheet(
                             onSelectColor(null)
                             onDismiss()
                         },
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("Clear")
                     }

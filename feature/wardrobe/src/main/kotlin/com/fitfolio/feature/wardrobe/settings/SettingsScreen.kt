@@ -15,11 +15,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -119,7 +120,7 @@ fun SettingsScreen(
         topBar = {
             AtelierTopHeader(
                 eyebrow = "PREFERENCES",
-                title = "Phase 3 Tools & Settings",
+                title = "Studio Settings",
                 onBackClick = onBackClick,
             )
         },
@@ -138,10 +139,11 @@ fun SettingsScreen(
 
             // 0. Appearance Selector
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -172,10 +174,11 @@ fun SettingsScreen(
 
             // 1. Face Undertone & Color Calibration Entry
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -183,11 +186,11 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.cutoutStage,
                             border = BorderStroke(1.dp, semantic.cutoutBorder),
                             shadowElevation = 0.dp,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -204,7 +207,7 @@ fun SettingsScreen(
                         )
                     }
                     val profileSummary = if (uiState.autoScanColorCount == 0 && uiState.manualOverrideColorCount == 0) {
-                        "Not calibrated yet. Run an ephemeral daylight scan or 2-minute visual color check."
+                        "Not calibrated yet. Run a quick daylight scan or 2-minute color check."
                     } else {
                         "${uiState.autoScanColorCount} auto-scan colors · ${uiState.manualOverrideColorCount} manual overrides active."
                     }
@@ -216,7 +219,7 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         FilledTonalButton(
                             onClick = onOpenFaceScan,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(14.dp),
                             elevation = ButtonDefaults.buttonElevation(
                                 defaultElevation = 0.dp,
                                 pressedElevation = 0.dp,
@@ -230,8 +233,8 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             onClick = onOpenColorCalibration,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 44.dp)
@@ -245,10 +248,11 @@ fun SettingsScreen(
 
             // 2. Trip Packing Entry
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -256,11 +260,11 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.cutoutStage,
                             border = BorderStroke(1.dp, semantic.cutoutBorder),
                             shadowElevation = 0.dp,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -272,18 +276,18 @@ fun SettingsScreen(
                             }
                         }
                         Text(
-                            text = "Set-Cover Trip Packing",
+                            text = "Trip Packing",
                             style = MaterialTheme.typography.titleMedium,
                         )
                     }
                     Text(
-                        text = "Optimize minimal bag slots for multi-day & multi-lane travel (${uiState.savedTripPackCount} saved pack${if (uiState.savedTripPackCount == 1) "" else "s"}).",
+                        text = "Build a capsule wardrobe packed cleanly for multi-day travel (${uiState.savedTripPackCount} saved pack${if (uiState.savedTripPackCount == 1) "" else "s"}).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FilledTonalButton(
                         onClick = onOpenTripPacking,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         elevation = ButtonDefaults.buttonElevation(
                             defaultElevation = 0.dp,
                             pressedElevation = 0.dp,
@@ -300,10 +304,11 @@ fun SettingsScreen(
 
             // 2b. Local Backup & Restore Entry
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -311,11 +316,11 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.cutoutStage,
                             border = BorderStroke(1.dp, semantic.cutoutBorder),
                             shadowElevation = 0.dp,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -332,13 +337,13 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Export or restore your local SQLite wardrobe, cutout archive, and wishlist as an offline .zip bundle.",
+                        text = "Back up or restore your wardrobe, cutouts, and saved looks as an offline .zip archive.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FilledTonalButton(
                         onClick = onOpenBackupRestore,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         elevation = ButtonDefaults.buttonElevation(
                             defaultElevation = 0.dp,
                             pressedElevation = 0.dp,
@@ -355,10 +360,11 @@ fun SettingsScreen(
 
             // 3. Lumen Cutout High-Res Mode + ML Kit Fallback Note
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -395,9 +401,11 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = onDownloadLumenCutout,
                             enabled = uiState.modelsStatus.downloadState != ModelDownloadState.DOWNLOADING,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 46.dp),
                         ) {
                             Text("Download Lumen Cutout")
                         }
@@ -407,10 +415,11 @@ fun SettingsScreen(
 
             // 4. Optional Edge-AI (AICore / ML Kit GenAI) Status & Toggle
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -441,7 +450,7 @@ fun SettingsScreen(
                         EdgeAiCapability.DISABLED_BY_USER -> "Disabled by user"
                     }
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = semantic.bronzeSoft,
                         shadowElevation = 0.dp,
                     ) {
@@ -449,7 +458,7 @@ fun SettingsScreen(
                             text = "Status: $statusText",
                             style = FitFolioEditorialText.tabularSpec,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
                     Text(
@@ -461,9 +470,11 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = onPrepareEdgeAi,
                             enabled = !uiState.isPreparingEdgeAi,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 46.dp),
                         ) {
                             Text(
                                 if (uiState.isPreparingEdgeAi) {
@@ -479,10 +490,11 @@ fun SettingsScreen(
 
             // 5. On-Device AI Models Storage
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -502,13 +514,21 @@ fun SettingsScreen(
                     )
                     when (uiState.modelsStatus.downloadState) {
                         ModelDownloadState.QUEUED_WIFI -> {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
+                            )
                             TextButton(onClick = onCancelDownloads) { Text("Cancel Download") }
                         }
                         ModelDownloadState.DOWNLOADING -> {
                             LinearProgressIndicator(
                                 progress = { uiState.modelsStatus.progressFraction.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
                             )
                             Text(
                                 text = "Downloading ${(uiState.modelsStatus.progressFraction * 100f).roundToInt()}%",
@@ -519,17 +539,19 @@ fun SettingsScreen(
                         else -> Unit
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     if (!uiState.modelsStatus.allFullStackReady) {
                         FilledTonalButton(
                             onClick = onDownloadAllModels,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(14.dp),
                             elevation = ButtonDefaults.buttonElevation(
                                 defaultElevation = 0.dp,
                                 pressedElevation = 0.dp,
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 46.dp),
                         ) {
                             Text("Download Full AI Suite (Vision + Cutout + Face + Edge-VLM)")
                         }
@@ -539,8 +561,11 @@ fun SettingsScreen(
                         if (!uiState.modelsStatus.allRequiredReady) {
                             OutlinedButton(
                                 onClick = onDownloadCoreVision,
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp),
                             ) {
                                 Text("Core Vision", maxLines = 1)
                             }
@@ -548,8 +573,11 @@ fun SettingsScreen(
                         if (!uiState.modelsStatus.faceLandmarkerReady) {
                             OutlinedButton(
                                 onClick = onDownloadFaceLandmarker,
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp),
                             ) {
                                 Text("Face Model", maxLines = 1)
                             }
@@ -558,11 +586,14 @@ fun SettingsScreen(
 
                     OutlinedButton(
                         onClick = onDeleteModels,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 46.dp),
                     ) {
                         Text("Clear Downloaded Models")
                     }

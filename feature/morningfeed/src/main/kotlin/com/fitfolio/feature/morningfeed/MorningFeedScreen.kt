@@ -23,11 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,8 +59,8 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierEmptyState
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
-import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.OutfitCandidateCard
@@ -191,24 +191,17 @@ fun MorningFeedScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            val subtitle = if (uiState.totalGarments > 0) {
-                val count = uiState.outfits.size
-                if (count > 0) {
-                    "${uiState.selectedLane.displayName} · $count ${if (count == 1) "look" else "looks"}"
-                } else {
-                    "${uiState.selectedLane.displayName} · No ready looks"
-                }
-            } else {
-                "5 daily lanes · Local wardrobe"
-            }
             val headerTypography = MaterialTheme.typography.copy(
                 bodySmall = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             )
             MaterialTheme(typography = headerTypography) {
                 AtelierTopHeader(
-                    eyebrow = "TODAY",
+                    eyebrow = if (uiState.totalGarments > 0) {
+                        "TODAY · ${uiState.selectedLane.displayName.uppercase()}"
+                    } else {
+                        "TODAY"
+                    },
                     title = "Today's Outfits",
-                    subtitle = subtitle,
                     actions = {
                         WeatherPill(
                             weather = uiState.weather,
@@ -217,12 +210,15 @@ fun MorningFeedScreen(
                         if (onOpenCalendar != null) {
                             Surface(
                                 onClick = onOpenCalendar,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = CircleShape,
                                 color = semantic.studioCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                shadowElevation = 0.dp,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                ),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(40.dp)
                                     .testTag("morning_feed_calendar_button")
                                     .pressableScale(pressedScale = 0.92f),
                             ) {
@@ -238,12 +234,15 @@ fun MorningFeedScreen(
                         }
                         Surface(
                             onClick = onOpenSettings,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.studioCard,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 0.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            ),
+                            shadowElevation = 1.dp,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .pressableScale(pressedScale = 0.92f),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -269,7 +268,7 @@ fun MorningFeedScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -277,23 +276,23 @@ fun MorningFeedScreen(
                     Surface(
                         selected = isWildcardActive,
                         onClick = { showWildcardDrawer = !showWildcardDrawer },
-                        shape = RoundedCornerShape(4.dp),
+                        shape = CircleShape,
                         color = if (isWildcardActive) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
+                            semantic.studioCard
                         },
                         border = BorderStroke(
                             1.dp,
                             if (isWildcardActive) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             },
                         ),
-                        shadowElevation = 0.dp,
+                        shadowElevation = 1.dp,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .pressableScale(pressedScale = 0.95f),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -335,7 +334,7 @@ fun MorningFeedScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
             }
@@ -483,84 +482,78 @@ private fun LookbookFeedContent(
     val outfits = uiState.outfits
 
     LazyColumn(
-        contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         // Editorial Lookbook Carousel Controls Row (Stage toggle + look pagination)
         item(key = "lookbook_header") {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (outfits.size > 1) {
+                    EditorialRollingCounter(
+                        prefix = "LOOK ",
+                        value = pagerState.currentPage + 1,
+                        suffix = " OF ${outfits.size}",
+                        style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
+                        color = semantic.bronzeAccent,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 6.dp)
+                            .testTag("lookbook_counter"),
+                    )
+                } else {
+                    Text(
+                        text = "LOOK 01",
+                        style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
+                        color = semantic.bronzeAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 6.dp),
+                    )
+                }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DisplayStageModeSegmentedToggle(
+                        selectedMode = displayStageMode,
+                        onSelectMode = { mode -> onSelectDisplayStageMode?.invoke(mode) },
+                        modifier = Modifier.width(186.dp),
+                    )
                     if (outfits.size > 1) {
-                        EditorialRollingCounter(
-                            prefix = "LOOK ",
-                            value = pagerState.currentPage + 1,
-                            suffix = " OF ${outfits.size}",
-                            style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
-                            color = semantic.bronzeAccent,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .padding(end = 6.dp)
-                                .testTag("lookbook_counter"),
-                        )
-                    } else {
-                        Text(
-                            text = "LOOK 01",
-                            style = FitFolioEditorialText.eyebrow.copy(fontFeatureSettings = "tnum"),
-                            color = semantic.bronzeAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .padding(end = 6.dp),
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        DisplayStageModeSegmentedToggle(
-                            selectedMode = displayStageMode,
-                            onSelectMode = { mode -> onSelectDisplayStageMode?.invoke(mode) },
-                            modifier = Modifier.width(186.dp),
-                        )
-                        if (outfits.size > 1) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                PagerStepButton(
-                                    enabled = pagerState.currentPage > 0,
-                                    onClick = {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                                        }
-                                    },
-                                    isNext = false,
-                                )
-                                PagerStepButton(
-                                    enabled = pagerState.currentPage < outfits.lastIndex,
-                                    onClick = {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
-                                        }
-                                    },
-                                    isNext = true,
-                                )
-                            }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PagerStepButton(
+                                enabled = pagerState.currentPage > 0,
+                                onClick = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                                    }
+                                },
+                                isNext = false,
+                            )
+                            PagerStepButton(
+                                enabled = pagerState.currentPage < outfits.lastIndex,
+                                onClick = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(outfits.lastIndex))
+                                    }
+                                },
+                                isNext = true,
+                            )
                         }
                     }
                 }
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
             }
         }
 
@@ -658,24 +651,25 @@ private fun LookbookLoadingSkeleton(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AtelierShimmerSurface(
-                cornerRadius = 2.dp,
+                cornerRadius = 12.dp,
                 modifier = Modifier
                     .width(94.dp)
                     .height(14.dp),
             )
             AtelierShimmerSurface(
-                cornerRadius = 4.dp,
+                cornerRadius = 14.dp,
                 modifier = Modifier
                     .width(136.dp)
-                    .height(30.dp),
+                    .height(32.dp),
             )
         }
 
-        EditorialSection(
+        AtelierStudioCard(
+            modifier = Modifier.padding(horizontal = 16.dp),
             containerColor = semantic.studioCard,
-            showTopDivider = true,
-            showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            cornerRadius = 24.dp,
+            shadowElevation = 2.dp,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -687,14 +681,14 @@ private fun LookbookLoadingSkeleton(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 2.dp,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .width(148.dp)
-                            .height(16.dp),
+                            .height(24.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 4.dp,
-                        modifier = Modifier.size(34.dp),
+                        cornerRadius = 18.dp,
+                        modifier = Modifier.size(36.dp),
                     )
                 }
 
@@ -705,7 +699,7 @@ private fun LookbookLoadingSkeleton(
                     contentAlignment = Alignment.Center,
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 2.dp,
+                        cornerRadius = 18.dp,
                         modifier = Modifier.fillMaxSize(),
                     )
                     AtelierPulseIndicator(size = 80.dp)
@@ -717,13 +711,13 @@ private fun LookbookLoadingSkeleton(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 2.dp,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth(0.55f)
                             .height(26.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 2.dp,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth(0.76f)
                             .height(14.dp),
@@ -735,20 +729,20 @@ private fun LookbookLoadingSkeleton(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AtelierShimmerSurface(
-                        cornerRadius = 4.dp,
+                        cornerRadius = 14.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp),
+                            .height(48.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 4.dp,
+                        cornerRadius = 14.dp,
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(46.dp),
+                            .height(48.dp),
                     )
                     AtelierShimmerSurface(
-                        cornerRadius = 4.dp,
-                        modifier = Modifier.size(46.dp),
+                        cornerRadius = 18.dp,
+                        modifier = Modifier.size(48.dp),
                     )
                 }
             }
@@ -784,10 +778,13 @@ private fun PagerStepButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         color = if (enabled) semantic.studioCard else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.65f else 0.45f),
+        ),
+        shadowElevation = if (enabled) 1.dp else 0.dp,
         modifier = Modifier
             .size(34.dp)
             .pressableScale(enabled = enabled, pressedScale = 0.9f),
@@ -839,7 +836,7 @@ private fun EdgeAiWildcardFilterBar(
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(4.dp),
+            shape = RoundedCornerShape(14.dp),
             leadingIcon = {
                 Icon(
                     painter = painterResource(CoreUiR.drawable.ic_fitfolio_search),
@@ -866,12 +863,14 @@ private fun EdgeAiWildcardFilterBar(
         FilledTonalButton(
             onClick = onApply,
             enabled = !isApplying && query.isNotBlank(),
-            shape = RoundedCornerShape(4.dp),
+            shape = RoundedCornerShape(14.dp),
             elevation = ButtonDefaults.buttonElevation(
-                defaultElevation = 0.dp,
+                defaultElevation = 1.dp,
                 pressedElevation = 0.dp,
             ),
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            modifier = Modifier
+                .defaultMinSize(minHeight = 48.dp)
+                .pressableScale(enabled = !isApplying && query.isNotBlank()),
         ) {
             if (isApplying) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

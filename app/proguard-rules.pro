@@ -32,7 +32,14 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Preserve Kotlinx Serialization DTOs in core:database, core:weather & core:ml
+# Preserve Kotlinx Serialization DTOs in core:model, core:database, core:weather & core:ml
+-keepclassmembers class com.fitfolio.core.model.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.fitfolio.core.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.fitfolio.core.model.**$$serializer { *; }
 -keepclassmembers class com.fitfolio.core.database.backup.** {
     *** Companion;
 }
@@ -59,6 +66,16 @@
 # LiteRT 2.4.x (CompiledModel CPU + GPU JNI)
 -keep class com.google.ai.edge.litert.** { *; }
 -dontwarn com.google.ai.edge.litert.**
+
+# LiteRT-LM 0.20.x (SmolVLM2 / Edge VLM JNI configs & callbacks — AAR lacks consumer proguard.txt)
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keepclassmembers class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+
+# ML Kit Subject Segmentation & Vision
+-keep class com.google.mlkit.vision.** { *; }
+-keep class com.google.mlkit.common.** { *; }
+-dontwarn com.google.mlkit.**
 
 # MediaPipe Tasks Vision (FaceLandmarker JNI / Protobuf)
 -keep class com.google.mediapipe.** { *; }

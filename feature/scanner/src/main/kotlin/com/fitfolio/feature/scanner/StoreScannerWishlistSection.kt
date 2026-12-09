@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -79,14 +80,17 @@ internal fun WishlistStage(
     val evaluated = uiState.evaluatedWishlist
 
     Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(top = 6.dp),
     ) {
         // 1. Live closet context & lane selector
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             containerColor = semantic.studioCard,
             showTopDivider = false,
             showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -108,10 +112,11 @@ internal fun WishlistStage(
 
         if (evaluated.isEmpty()) {
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -137,9 +142,9 @@ internal fun WishlistStage(
                     Spacer(modifier = Modifier.height(6.dp))
                     Button(
                         onClick = onSwitchToScanner,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
@@ -160,10 +165,11 @@ internal fun WishlistStage(
                 )
             } else {
                 EditorialSection(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     containerColor = semantic.cutoutStage,
                     showTopDivider = false,
                     showBottomDivider = true,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -181,10 +187,11 @@ internal fun WishlistStage(
 
             // 3. Saved Wishlist Items Header
             EditorialSection(
-                containerColor = semantic.cutoutStage,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                containerColor = semantic.studioCard,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -217,7 +224,7 @@ internal fun WishlistStage(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(104.dp))
     }
 }
 
@@ -233,11 +240,13 @@ private fun WishlistComparisonCard(
     val evalB = metricsB.evaluated
 
     EditorialSection(
-        modifier = Modifier.testTag("wishlist_comparison_card"),
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("wishlist_comparison_card"),
         containerColor = semantic.studioCard,
         showTopDivider = false,
         showBottomDivider = true,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -320,7 +329,7 @@ private fun WishlistComparisonCard(
             )
 
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = semantic.scorePositiveContainer,
                 border = BorderStroke(1.dp, semantic.scorePositiveContent.copy(alpha = 0.25f)),
                 shadowElevation = 0.dp,
@@ -376,7 +385,7 @@ private fun ComparisonCandidateHeaderColumn(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(4.dp),
+            shape = CircleShape,
             color = if (isWinner) semantic.scorePositiveContainer else semantic.cutoutStage,
             border = BorderStroke(
                 1.dp,
@@ -390,13 +399,14 @@ private fun ComparisonCandidateHeaderColumn(
                 color = if (isWinner) semantic.scorePositiveContent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
         WishlistCutoutPreview(
             item = item,
             wishlistDir = wishlistDir,
-            cornerRadius = 2.dp,
+            cornerRadius = 16.dp,
+            castShadow = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(92.dp),
@@ -442,7 +452,7 @@ private fun ComparisonMetricRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = if (highlightA) semantic.scorePositiveContainer else semantic.cutoutStage,
                 border = BorderStroke(
                     1.dp,
@@ -461,7 +471,7 @@ private fun ComparisonMetricRow(
                 )
             }
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = if (highlightB) semantic.scorePositiveContainer else semantic.cutoutStage,
                 border = BorderStroke(
                     1.dp,
@@ -506,10 +516,11 @@ private fun WishlistCandidateCard(
     var showTopCombo by remember(item.id) { mutableStateOf(false) }
 
     EditorialSection(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         containerColor = semantic.studioCard,
         showTopDivider = false,
         showBottomDivider = true,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -520,7 +531,8 @@ private fun WishlistCandidateCard(
                 WishlistCutoutPreview(
                     item = item,
                     wishlistDir = wishlistDir,
-                    cornerRadius = 2.dp,
+                    cornerRadius = 16.dp,
+                    castShadow = true,
                     sharedKey = atelierGarmentSharedKey(item.id, "garment_hero"),
                     modifier = Modifier.size(72.dp),
                 )
@@ -676,7 +688,8 @@ private fun WishlistCandidateCard(
                 ) {
                     TextButton(
                         onClick = { showTopCombo = !showTopCombo },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = if (showTopCombo) "Hide Best Outfit Preview" else "Preview Best Outfit (${topPreview.score.roundToInt()} Match)",
@@ -720,8 +733,8 @@ private fun WishlistCandidateCard(
                 OutlinedButton(
                     onClick = onDelete,
                     enabled = !anyPromoting,
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 44.dp)
                         .testTag("wishlist_remove_${item.id}")
@@ -742,9 +755,9 @@ private fun WishlistCandidateCard(
                         onBoughtThis()
                     },
                     enabled = !anyPromoting,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(16.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 0.dp,
+                        defaultElevation = 1.5.dp,
                         pressedElevation = 0.dp,
                     ),
                     modifier = Modifier
@@ -783,8 +796,9 @@ internal fun WishlistCutoutPreview(
     item: StoreWishlistItem,
     wishlistDir: File,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 2.dp,
+    cornerRadius: Dp = 16.dp,
     sharedKey: String? = null,
+    castShadow: Boolean = false,
 ) {
     val safeFile = remember(wishlistDir, item.cutoutPath) {
         if (item.cutoutPath.isBlank()) {
@@ -816,5 +830,6 @@ internal fun WishlistCutoutPreview(
         modifier = modifier,
         cornerRadius = cornerRadius,
         sharedKey = sharedKey,
+        castShadow = castShadow,
     )
 }

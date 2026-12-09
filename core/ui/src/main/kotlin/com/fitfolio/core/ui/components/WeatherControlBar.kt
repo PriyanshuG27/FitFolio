@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WeatherContext
@@ -105,13 +106,13 @@ fun WeatherPill(
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .pressableScale(pressedScale = 0.95f),
-        shape = RoundedCornerShape(4.dp),
+        shape = androidx.compose.foundation.shape.CircleShape,
         color = semantic.studioCard,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        shadowElevation = 1.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -295,11 +296,7 @@ fun WeatherOverrideSheet(
                     onApplyWeather(tempSlider.roundToInt().toDouble(), if (isRainy) 75.0 else 10.0)
                     onDismiss()
                 },
-                shape = RoundedCornerShape(4.dp),
-                elevation = ButtonDefaults.buttonElevation(
-                    defaultElevation = 0.dp,
-                    pressedElevation = 0.dp,
-                ),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
@@ -318,9 +315,9 @@ private fun WeatherPresetButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        shape = RoundedCornerShape(4.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        shape = androidx.compose.foundation.shape.CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         modifier = Modifier.defaultMinSize(minHeight = 36.dp),
     ) {
         Text(
@@ -375,7 +372,7 @@ private fun OpenMeteoLiveWeatherSection(
                 FilledTonalButton(
                     onClick = onRefreshLiveWeather,
                     enabled = !isRefreshingWeather,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     if (isRefreshingWeather) {
                         CircularProgressIndicator(
@@ -398,9 +395,9 @@ private fun OpenMeteoLiveWeatherSection(
 
             if (!weatherStatusMessage.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = FitFolioThemeTokens.semantic.bronzeSoft,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -436,7 +433,7 @@ private fun OpenMeteoLiveWeatherSection(
                     label = { Text("Search city") },
                     placeholder = { Text("e.g., Tokyo, London, Mumbai") },
                     singleLine = true,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     leadingIcon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_fitfolio_search),

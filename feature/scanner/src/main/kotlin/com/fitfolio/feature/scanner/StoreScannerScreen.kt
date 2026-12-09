@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -80,13 +81,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -137,6 +142,7 @@ import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.Top3ColorOverrideBar
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
+import com.fitfolio.core.ui.theme.AtelierMatchScoreGauge
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierScanVeil
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
@@ -368,16 +374,16 @@ fun StoreScannerScreen(
                         StoreScannerTab.WISHLIST -> {
                             Surface(
                                 onClick = { onSelectTab(StoreScannerTab.SCAN) },
-                                shape = RoundedCornerShape(4.dp),
+                                shape = CircleShape,
                                 color = semantic.studioCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                shadowElevation = 0.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 38.dp)
                                     .pressableScale(pressedScale = 0.95f),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -394,28 +400,30 @@ fun StoreScannerScreen(
 
                         StoreScannerTab.SCAN -> when (uiState.stage) {
                             StoreScannerStage.CAPTURE -> {
-                                Surface(
-                                    onClick = onPickFromGallery,
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = semantic.studioCard,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    shadowElevation = 0.dp,
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 38.dp)
-                                        .pressableScale(pressedScale = 0.95f),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                if (uiState.cameraPermission != ScannerCameraPermissionState.GRANTED) {
+                                    Surface(
+                                        onClick = onPickFromGallery,
+                                        shape = CircleShape,
+                                        color = semantic.studioCard,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                                        shadowElevation = 1.dp,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 38.dp)
+                                            .pressableScale(pressedScale = 0.95f),
                                     ) {
-                                        Icon(
-                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_photo_library),
-                                            contentDescription = null,
-                                            tint = semantic.bronzeAccent,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text("Photo Picker", style = MaterialTheme.typography.labelLarge)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_photo_library),
+                                                contentDescription = null,
+                                                tint = semantic.bronzeAccent,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text("Photo Picker", style = MaterialTheme.typography.labelLarge)
+                                        }
                                     }
                                 }
                             }
@@ -423,29 +431,29 @@ fun StoreScannerScreen(
                             StoreScannerStage.REPORT -> {
                                 Surface(
                                     onClick = onResetScan,
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = semantic.bronzeSoft,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    shadowElevation = 0.dp,
+                                    shape = CircleShape,
+                                    color = semantic.studioCard,
+                                    border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.45f)),
+                                    shadowElevation = 1.dp,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 38.dp)
                                         .pressableScale(pressedScale = 0.95f),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
                                             painter = painterResource(CoreUiR.drawable.ic_fitfolio_refresh),
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            tint = semantic.bronzeAccent,
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Text(
                                             text = "Scan Another",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
@@ -503,57 +511,75 @@ fun StoreScannerScreen(
                         )
                     }
 
-                    StoreScannerTab.SCAN -> when (uiState.stage) {
-                        StoreScannerStage.CAPTURE -> {
-                            CaptureRackStage(
-                                cameraPermission = uiState.cameraPermission,
-                                isCapturingPhoto = uiState.isCapturingPhoto,
-                                modelsStatus = uiState.modelsStatus,
-                                onRequestCameraPermission = onRequestCameraPermission,
-                                onOpenAppSettings = onOpenAppSettings,
-                                onPickFromGallery = onPickFromGallery,
-                                onCapturePhoto = onCapturePhoto,
-                                onDownloadModelsOnWifi = onDownloadModelsOnWifi,
-                                onCancelDownloads = onCancelDownloads,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
+                    StoreScannerTab.SCAN -> {
+                        val prefersReducedMotion = rememberPrefersReducedMotion()
+                        AnimatedContent(
+                            targetState = uiState.stage,
+                            transitionSpec = {
+                                if (prefersReducedMotion) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    (fadeIn(tween(240, easing = FitFolioMotion.EditorialEase)) +
+                                        slideInVertically(tween(260, easing = FitFolioMotion.EditorialEase)) { it / 14 }) togetherWith
+                                        fadeOut(tween(160, easing = FitFolioMotion.EditorialEase))
+                                }
+                            },
+                            label = "scannerStageTransition",
+                            modifier = Modifier.fillMaxSize(),
+                        ) { activeStage ->
+                            when (activeStage) {
+                                StoreScannerStage.CAPTURE -> {
+                                    CaptureRackStage(
+                                        cameraPermission = uiState.cameraPermission,
+                                        isCapturingPhoto = uiState.isCapturingPhoto,
+                                        modelsStatus = uiState.modelsStatus,
+                                        onRequestCameraPermission = onRequestCameraPermission,
+                                        onOpenAppSettings = onOpenAppSettings,
+                                        onPickFromGallery = onPickFromGallery,
+                                        onCapturePhoto = onCapturePhoto,
+                                        onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                                        onCancelDownloads = onCancelDownloads,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
 
-                        StoreScannerStage.ANALYZING -> {
-                            AnalyzingStage(modifier = Modifier.fillMaxSize())
-                        }
+                                StoreScannerStage.ANALYZING -> {
+                                    AnalyzingStage(modifier = Modifier.fillMaxSize())
+                                }
 
-                        StoreScannerStage.REPORT -> {
-                            val draft = uiState.draft
-                            val report = uiState.report
-                            if (draft != null && report != null) {
-                                ScannerReportStage(
-                                    uiState = uiState,
-                                    draft = draft,
-                                    report = report,
-                                    onSelectLane = onSelectLane,
-                                    onSelectPrimaryColor = onSelectPrimaryColor,
-                                    onOpenPrimaryPalette = { activePaletteTarget = ScannerPaletteTarget.PRIMARY },
-                                    onOpenSecondaryPalette = { activePaletteTarget = ScannerPaletteTarget.SECONDARY },
-                                    onSelectSlotFilter = onSelectSlotFilter,
-                                    onSelectCategoryPreset = onSelectCategoryPreset,
-                                    onUpdateCustomSubCategory = onUpdateCustomSubCategory,
-                                    onUpdateFit = onUpdateFit,
-                                    onUpdatePattern = onUpdatePattern,
-                                    onUpdateFabric = onUpdateFabric,
-                                    onUpdateWarmth = onUpdateWarmth,
-                                    onUpdateFormality = onUpdateFormality,
-                                    onToggleOccasion = onToggleOccasion,
-                                    onToggleMoreAttributes = onToggleMoreAttributes,
-                                    onUpdateBrandNote = onUpdateBrandNote,
-                                    onUpdatePriceNote = onUpdatePriceNote,
-                                    onSaveToWishlist = onSaveToWishlist,
-                                    onOpenWishlist = { onSelectTab(StoreScannerTab.WISHLIST) },
-                                    onDownloadModelsOnWifi = onDownloadModelsOnWifi,
-                                    onCancelDownloads = onCancelDownloads,
-                                    onOpenGarmentDetail = onOpenGarmentDetail,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                StoreScannerStage.REPORT -> {
+                                    val draft = uiState.draft
+                                    val report = uiState.report
+                                    if (draft != null && report != null) {
+                                        ScannerReportStage(
+                                            uiState = uiState,
+                                            draft = draft,
+                                            report = report,
+                                            onSelectLane = onSelectLane,
+                                            onSelectPrimaryColor = onSelectPrimaryColor,
+                                            onOpenPrimaryPalette = { activePaletteTarget = ScannerPaletteTarget.PRIMARY },
+                                            onOpenSecondaryPalette = { activePaletteTarget = ScannerPaletteTarget.SECONDARY },
+                                            onSelectSlotFilter = onSelectSlotFilter,
+                                            onSelectCategoryPreset = onSelectCategoryPreset,
+                                            onUpdateCustomSubCategory = onUpdateCustomSubCategory,
+                                            onUpdateFit = onUpdateFit,
+                                            onUpdatePattern = onUpdatePattern,
+                                            onUpdateFabric = onUpdateFabric,
+                                            onUpdateWarmth = onUpdateWarmth,
+                                            onUpdateFormality = onUpdateFormality,
+                                            onToggleOccasion = onToggleOccasion,
+                                            onToggleMoreAttributes = onToggleMoreAttributes,
+                                            onUpdateBrandNote = onUpdateBrandNote,
+                                            onUpdatePriceNote = onUpdatePriceNote,
+                                            onSaveToWishlist = onSaveToWishlist,
+                                            onOpenWishlist = { onSelectTab(StoreScannerTab.WISHLIST) },
+                                            onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                                            onCancelDownloads = onCancelDownloads,
+                                            onOpenGarmentDetail = onOpenGarmentDetail,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -601,7 +627,7 @@ private fun ScannerTabBar(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .testTag("scanner_tab_bar"),
         optionTestTag = { index ->
             if (index == 1) "scanner_tab_wishlist" else "scanner_tab_scan"
@@ -648,14 +674,17 @@ private fun CaptureRackStage(
                         onPickFromGallery = onPickFromGallery,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
 
                 ScannerCameraPermissionState.DENIED_CAN_RETRY,
                 ScannerCameraPermissionState.PERMANENTLY_DENIED -> {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 6.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -664,92 +693,102 @@ private fun CaptureRackStage(
                             onRequestPermissionAgain = onRequestCameraPermission,
                             onPickFromGallery = onPickFromGallery,
                             onOpenAppSettings = onOpenAppSettings,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                     }
                 }
 
                 ScannerCameraPermissionState.NOT_REQUESTED -> {
-                    EditorialSection(
-                        modifier = Modifier.align(Alignment.Center),
-                        containerColor = semantic.studioCard,
-                        showTopDivider = true,
-                        showBottomDivider = true,
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 6.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalAlignment = Alignment.Start,
+                        EditorialSection(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            containerColor = semantic.studioCard,
+                            showTopDivider = true,
+                            showBottomDivider = true,
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 24.dp),
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = semantic.cutoutStage,
-                                border = BorderStroke(1.dp, semantic.cutoutBorder),
-                                shadowElevation = 0.dp,
-                                modifier = Modifier.size(52.dp),
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.Start,
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_garment),
-                                        contentDescription = null,
-                                        tint = semantic.bronzeAccent,
-                                        modifier = Modifier.size(24.dp),
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = semantic.cutoutStage,
+                                    border = BorderStroke(1.dp, semantic.cutoutBorder),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.size(52.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_garment),
+                                            contentDescription = null,
+                                            tint = semantic.bronzeAccent,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
                                 }
-                            }
-                            Text(
-                                text = "STORE RACK CHECK",
-                                style = FitFolioEditorialText.eyebrow,
-                                color = semantic.bronzeAccent,
-                            )
-                            Text(
-                                text = "Scan a store rack item",
-                                style = MaterialTheme.typography.displaySmall,
-                                textAlign = TextAlign.Start,
-                            )
-                            Text(
-                                text = "See how many outfits >= 82 this piece unlocks across your whole closet (including laundry) and check for > 0.90 duplicates before buying.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Start,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Button(
-                                onClick = onPickFromGallery,
-                                shape = RoundedCornerShape(4.dp),
-                                elevation = ButtonDefaults.buttonElevation(
-                                    defaultElevation = 0.dp,
-                                    pressedElevation = 0.dp,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .pressableScale(),
-                            ) {
-                                Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_photo_library),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                Text(
+                                    text = "STORE RACK CHECK",
+                                    style = FitFolioEditorialText.eyebrow,
+                                    color = semantic.bronzeAccent,
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Import via Photo Picker")
-                            }
-                            OutlinedButton(
-                                onClick = onRequestCameraPermission,
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .pressableScale(),
-                            ) {
-                                Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_camera),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                Text(
+                                    text = "Scan a store rack item",
+                                    style = MaterialTheme.typography.displaySmall,
+                                    textAlign = TextAlign.Start,
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Enable Camera")
+                                Text(
+                                    text = "See how many outfits >= 82 this piece unlocks across your whole closet (including laundry) and check for > 0.90 duplicates before buying.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Start,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Button(
+                                    onClick = onPickFromGallery,
+                                    shape = RoundedCornerShape(16.dp),
+                                    elevation = ButtonDefaults.buttonElevation(
+                                        defaultElevation = 1.5.dp,
+                                        pressedElevation = 0.dp,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .pressableScale(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_photo_library),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Import via Photo Picker")
+                                }
+                                OutlinedButton(
+                                    onClick = onRequestCameraPermission,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .pressableScale(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_camera),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Enable Camera")
+                                }
                             }
                         }
                     }
@@ -767,10 +806,11 @@ private fun VisionModelDownloadSection(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     EditorialSection(
-        containerColor = semantic.cutoutStage,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        containerColor = semantic.studioCard,
         showTopDivider = false,
         showBottomDivider = true,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -804,9 +844,16 @@ private fun VisionModelDownloadSection(
                 ModelDownloadState.DOWNLOADING -> {
                     LinearProgressIndicator(
                         progress = { modelsStatus.progressFraction.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        strokeCap = StrokeCap.Round,
                     )
-                    TextButton(onClick = onCancelDownloads) {
+                    TextButton(
+                        onClick = onCancelDownloads,
+                        shape = CircleShape,
+                    ) {
                         Text("Cancel Download")
                     }
                 }
@@ -814,7 +861,7 @@ private fun VisionModelDownloadSection(
                 else -> {
                     FilledTonalButton(
                         onClick = onDownloadModelsOnWifi,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Download AI Models")
@@ -844,9 +891,9 @@ private fun LiveRackCameraView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(semantic.cutoutStage)
-                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(4.dp)),
+                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (!cameraBindFailed) {
@@ -856,29 +903,43 @@ private fun LiveRackCameraView(
                     onBindFailed = { cameraBindFailed = it },
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
+                Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp)
-                        .border(
-                            width = 1.dp,
-                            color = semantic.studioCard.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(2.dp),
-                        ),
-                )
+                        .padding(24.dp),
+                ) {
+                    val cornerLen = 26.dp.toPx()
+                    val strokePx = 2.dp.toPx()
+                    val reticleColor = Color(0xFFFDFBF8).copy(alpha = 0.85f)
+                    val w = size.width
+                    val h = size.height
+                    // Top-left bracket
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(cornerLen, 0f), strokePx, StrokeCap.Round)
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(0f, cornerLen), strokePx, StrokeCap.Round)
+                    // Top-right bracket
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(w - cornerLen, 0f), androidx.compose.ui.geometry.Offset(w, 0f), strokePx, StrokeCap.Round)
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(w, 0f), androidx.compose.ui.geometry.Offset(w, cornerLen), strokePx, StrokeCap.Round)
+                    // Bottom-left bracket
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(0f, h - cornerLen), androidx.compose.ui.geometry.Offset(0f, h), strokePx, StrokeCap.Round)
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(0f, h), androidx.compose.ui.geometry.Offset(cornerLen, h), strokePx, StrokeCap.Round)
+                    // Bottom-right bracket
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(w, h - cornerLen), androidx.compose.ui.geometry.Offset(w, h), strokePx, StrokeCap.Round)
+                    drawLine(reticleColor, androidx.compose.ui.geometry.Offset(w - cornerLen, h), androidx.compose.ui.geometry.Offset(w, h), strokePx, StrokeCap.Round)
+                }
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 14.dp),
-                    shape = RoundedCornerShape(4.dp),
-                    color = semantic.studioCard.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = CircleShape,
+                    color = Color(0xFF171412).copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color(0xFFFDFBF8).copy(alpha = 0.22f)),
                     shadowElevation = 0.dp,
                 ) {
                     Text(
                         text = "Frame rack garment clearly",
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = Color(0xFFFDFBF8),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
             } else {
@@ -894,9 +955,9 @@ private fun LiveRackCameraView(
                     )
                     Button(
                         onClick = onPickFromGallery,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.5.dp,
                             pressedElevation = 0.dp,
                         ),
                     ) {
@@ -909,13 +970,13 @@ private fun LiveRackCameraView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FilledTonalButton(
                 onClick = onPickFromGallery,
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.pressableScale(),
             ) {
                 Icon(
@@ -928,13 +989,13 @@ private fun LiveRackCameraView(
             }
 
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = CircleShape,
                 color = semantic.bronzeAccent,
-                border = BorderStroke(2.dp, semantic.bronzeSoft),
-                shadowElevation = 0.dp,
+                border = BorderStroke(2.5.dp, semantic.bronzeSoft),
+                shadowElevation = 2.dp,
                 modifier = Modifier
-                    .size(width = 88.dp, height = 52.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .size(64.dp)
+                    .clip(CircleShape)
                     .pressableScale(enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed, pressedScale = 0.92f)
                     .clickable(
                         enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed,
@@ -954,7 +1015,7 @@ private fun LiveRackCameraView(
                             painter = painterResource(CoreUiR.drawable.ic_fitfolio_camera),
                             contentDescription = "Scan garment photo",
                             tint = semantic.onBronzeAccent,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
@@ -995,7 +1056,9 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
     val silhouetteFill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
 
     Column(
-        modifier = modifier.padding(28.dp),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1006,7 +1069,7 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
         ) {
             AtelierShimmerSurface(
                 modifier = Modifier.fillMaxSize(),
-                cornerRadius = 4.dp,
+                cornerRadius = 20.dp,
                 baseColor = semantic.cutoutStage,
                 highlightColor = semantic.studioCard,
                 borderColor = semantic.cutoutBorder,
@@ -1054,7 +1117,7 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("scanner_analyzing_scan_veil"),
-                cornerRadius = 4.dp,
+                cornerRadius = 20.dp,
             )
 
             AtelierPulseIndicator(
@@ -1068,7 +1131,7 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(18.dp))
 
         Surface(
-            shape = RoundedCornerShape(4.dp),
+            shape = CircleShape,
             color = semantic.bronzeSoft,
             border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.28f)),
             shadowElevation = 0.dp,
@@ -1206,14 +1269,17 @@ private fun ScannerReportStage(
     }
 
     Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(top = 6.dp),
     ) {
         // 1. Editorial Verdict + Asymmetric Store Piece vs Owned Match Comparison
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             containerColor = semantic.studioCard,
             showTopDivider = false,
             showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -1233,13 +1299,40 @@ private fun ScannerReportStage(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = verdict.headline,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = verdictColor,
-                        modifier = Modifier.testTag("scanner_verdict_headline"),
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = verdict.headline,
+                            style = MaterialTheme.typography.displayMedium,
+                            color = verdictColor,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("scanner_verdict_headline"),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                AtelierMatchScoreGauge(
+                                    scoreFraction = animatedVersatility,
+                                    size = 44.dp,
+                                    strokeWidth = 3.5.dp,
+                                    activeColor = verdictColor,
+                                )
+                                Text(
+                                    text = "${report.versatilityPct}%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     EditorialRollingCounter(
                         value = report.unlocked82PlusCount,
                         prefix = "Unlocks ",
@@ -1281,7 +1374,8 @@ private fun ScannerReportStage(
                             webpBytes = draft.previewCutoutWebpBytes,
                             contentDescription = report.candidate.name,
                             slotFallback = draft.selectedSlot,
-                            cornerRadius = 2.dp,
+                            cornerRadius = 18.dp,
+                            castShadow = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(188.dp),
@@ -1325,7 +1419,8 @@ private fun ScannerReportStage(
                                         imageCutoutPath = closestEmbeddingMatch.garment.imageCutoutPath,
                                         contentDescription = closestEmbeddingMatch.garment.name,
                                         slotFallback = closestEmbeddingMatch.garment.slot,
-                                        cornerRadius = 2.dp,
+                                        cornerRadius = 18.dp,
+                                        castShadow = true,
                                         sharedKey = atelierGarmentSharedKey(closestEmbeddingMatch.garment.id, "garment_hero"),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1362,7 +1457,8 @@ private fun ScannerReportStage(
                                         imageCutoutPath = fallbackOwned.imageCutoutPath,
                                         contentDescription = fallbackOwned.name,
                                         slotFallback = fallbackOwned.slot,
-                                        cornerRadius = 2.dp,
+                                        cornerRadius = 18.dp,
+                                        castShadow = true,
                                         sharedKey = atelierGarmentSharedKey(fallbackOwned.id, "garment_hero"),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1394,9 +1490,9 @@ private fun ScannerReportStage(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(136.dp)
-                                        .clip(RoundedCornerShape(2.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .background(semantic.cutoutStage)
-                                        .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(2.dp)),
+                                        .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(18.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -1463,7 +1559,8 @@ private fun ScannerReportStage(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.outlineVariant)
                             .testTag("scanner_versatility_gauge")
                             .semantics {
@@ -1474,6 +1571,7 @@ private fun ScannerReportStage(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(animatedVersatility)
+                                .clip(CircleShape)
                                 .background(
                                     if (report.versatilityPct >= 60) {
                                         semantic.scorePositiveContent
@@ -1548,10 +1646,11 @@ private fun ScannerReportStage(
 
         // 4. Quick Tag Overrides Band
         EditorialSection(
-            containerColor = semantic.cutoutStage,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            containerColor = semantic.studioCard,
             showTopDivider = false,
             showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -1625,7 +1724,7 @@ private fun ScannerReportStage(
                     onValueChange = onUpdateCustomSubCategory,
                     label = { Text("Custom Subcategory") },
                     singleLine = true,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -1756,10 +1855,11 @@ private fun ScannerReportStage(
 
         // 5. Top Combo Previews
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             containerColor = semantic.studioCard,
             showTopDivider = false,
             showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1787,10 +1887,11 @@ private fun ScannerReportStage(
 
         if (report.topComboPreviews.isEmpty()) {
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Text(
                     text = report.emptyReason ?: "No clean outfit combinations matched this lane and weather.",
@@ -1826,7 +1927,7 @@ private fun ScannerReportStage(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(104.dp))
     }
 }
 
@@ -1841,11 +1942,11 @@ internal fun EditorialOptionButton(
     val semantic = FitFolioThemeTokens.semantic
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(4.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else semantic.studioCard,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else semantic.cutoutStage,
         border = BorderStroke(
             width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            color = if (selected) MaterialTheme.colorScheme.primary else semantic.cutoutBorder,
         ),
         shadowElevation = 0.dp,
         modifier = modifier
@@ -1886,10 +1987,11 @@ private fun SaveToWishlistSection(
     val semantic = FitFolioThemeTokens.semantic
     val focusManager = LocalFocusManager.current
     EditorialSection(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         containerColor = semantic.studioCard,
         showTopDivider = false,
         showBottomDivider = true,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -1911,7 +2013,7 @@ private fun SaveToWishlistSection(
                     onValueChange = onUpdateBrandNote,
                     label = { Text("Brand (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("scanner_brand_note_input"),
@@ -1921,7 +2023,7 @@ private fun SaveToWishlistSection(
                     onValueChange = onUpdatePriceNote,
                     label = { Text("Price (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(0.75f)
                         .testTag("scanner_price_note_input"),
@@ -1934,7 +2036,7 @@ private fun SaveToWishlistSection(
                 ) {
                     FilledTonalButton(
                         onClick = onOpenWishlist,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 46.dp)
@@ -1956,9 +2058,9 @@ private fun SaveToWishlistSection(
                         onSaveToWishlist()
                     },
                     enabled = !isSaving,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(16.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 0.dp,
+                        defaultElevation = 1.5.dp,
                         pressedElevation = 0.dp,
                     ),
                     modifier = Modifier
@@ -2006,10 +2108,11 @@ private fun RedundancyCheckSection(
     when {
         !report.hasCandidateEmbedding -> {
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.cutoutStage,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -2038,9 +2141,16 @@ private fun RedundancyCheckSection(
                             ModelDownloadState.DOWNLOADING -> {
                                 LinearProgressIndicator(
                                     progress = { modelsStatus.progressFraction.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(CircleShape),
+                                    strokeCap = StrokeCap.Round,
                                 )
-                                TextButton(onClick = onCancelDownloads) {
+                                TextButton(
+                                    onClick = onCancelDownloads,
+                                    shape = CircleShape,
+                                ) {
                                     Text("Cancel Download")
                                 }
                             }
@@ -2048,7 +2158,7 @@ private fun RedundancyCheckSection(
                             else -> {
                                 FilledTonalButton(
                                     onClick = onDownloadModelsOnWifi,
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                 ) {
                                     Text("Download AI Models")
                                 }
@@ -2061,10 +2171,11 @@ private fun RedundancyCheckSection(
 
         report.isStrongSkipWarning -> {
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -2102,10 +2213,11 @@ private fun RedundancyCheckSection(
         report.redundantMatches.size == 1 -> {
             val match = report.redundantMatches.single()
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.laundryContainer,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -2140,10 +2252,11 @@ private fun RedundancyCheckSection(
 
         else -> {
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.scorePositiveContainer,
                 showTopDivider = false,
                 showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2181,10 +2294,10 @@ private fun RedundantMatchRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(16.dp),
         color = FitFolioThemeTokens.semantic.studioCard,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shadowElevation = 0.5.dp,
         modifier = Modifier
             .fillMaxWidth()
             .pressableScale(pressedScale = 0.98f),
@@ -2198,9 +2311,10 @@ private fun RedundantMatchRow(
                 imageCutoutPath = match.garment.imageCutoutPath,
                 contentDescription = match.garment.name,
                 slotFallback = match.garment.slot,
-                cornerRadius = 2.dp,
+                cornerRadius = 12.dp,
+                castShadow = true,
                 sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -2326,9 +2440,9 @@ internal fun ScannerComboPreviewCard(
 
     if (inline) {
         Surface(
-            shape = RoundedCornerShape(2.dp),
+            shape = RoundedCornerShape(16.dp),
             color = semantic.cutoutStage,
-            border = BorderStroke(1.dp, semantic.cutoutBorder),
+            border = BorderStroke(1.dp, semantic.cutoutBorder.copy(alpha = 0.7f)),
             shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -2338,10 +2452,11 @@ internal fun ScannerComboPreviewCard(
         }
     } else {
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             containerColor = semantic.studioCard,
             showTopDivider = false,
             showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         ) {
             comboBody()
         }
@@ -2371,7 +2486,8 @@ private fun ScannerPieceTile(
                     WishlistCutoutPreview(
                         item = candidateWishlistItem,
                         wishlistDir = wishlistDir,
-                        cornerRadius = 2.dp,
+                        cornerRadius = 12.dp,
+                        castShadow = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp),
@@ -2382,7 +2498,8 @@ private fun ScannerPieceTile(
                         webpBytes = candidatePreviewBytes,
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
-                        cornerRadius = 2.dp,
+                        cornerRadius = 12.dp,
+                        castShadow = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp),
@@ -2393,7 +2510,8 @@ private fun ScannerPieceTile(
                         imageCutoutPath = garment.imageCutoutPath,
                         contentDescription = garment.name,
                         slotFallback = garment.slot,
-                        cornerRadius = 2.dp,
+                        cornerRadius = 12.dp,
+                        castShadow = true,
                         sharedKey = sharedKey,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2432,7 +2550,7 @@ private fun ScannerPieceTile(
             onClick = onClick,
             modifier = modifier.pressableScale(pressedScale = 0.97f),
             color = Color.Transparent,
-            shape = RoundedCornerShape(2.dp),
+            shape = RoundedCornerShape(14.dp),
             shadowElevation = 0.dp,
         ) {
             content()
@@ -2454,7 +2572,8 @@ private fun InMemoryCutoutPreview(
     contentDescription: String?,
     slotFallback: GarmentSlot,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 2.dp,
+    cornerRadius: Dp = 16.dp,
+    castShadow: Boolean = false,
 ) {
     val imageBitmap = remember(webpBytes) {
         if (webpBytes == null || webpBytes.isEmpty()) {
@@ -2471,6 +2590,7 @@ private fun InMemoryCutoutPreview(
         slotFallback = slotFallback,
         modifier = modifier,
         cornerRadius = cornerRadius,
+        castShadow = castShadow,
     )
 }
 
@@ -2480,8 +2600,9 @@ internal fun CutoutPreviewFrame(
     contentDescription: String?,
     slotFallback: GarmentSlot,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 2.dp,
+    cornerRadius: Dp = 16.dp,
     sharedKey: String? = null,
+    castShadow: Boolean = false,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val semantic = FitFolioThemeTokens.semantic
@@ -2500,6 +2621,29 @@ internal fun CutoutPreviewFrame(
         contentAlignment = Alignment.Center,
     ) {
         if (imageBitmap != null) {
+            if (castShadow) {
+                val shadowAlpha = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    0.34f
+                } else {
+                    0.16f
+                }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    colorFilter = ColorFilter.tint(Color(0xFF1B1815), BlendMode.SrcIn),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                        .graphicsLayer {
+                            translationX = 5f
+                            translationY = 10f
+                            scaleX = 1.015f
+                            scaleY = 1.015f
+                            alpha = shadowAlpha
+                        },
+                )
+            }
             Image(
                 bitmap = imageBitmap,
                 contentDescription = contentDescription,

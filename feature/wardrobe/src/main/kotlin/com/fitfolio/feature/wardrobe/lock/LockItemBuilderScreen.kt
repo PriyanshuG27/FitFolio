@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -177,9 +176,9 @@ fun LockItemBuilderScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = onBackClick,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.dp,
                             pressedElevation = 0.dp,
                         ),
                     ) {
@@ -201,10 +200,11 @@ fun LockItemBuilderScreen(
                     )
 
                     EditorialSection(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         containerColor = semantic.studioCard,
                         showTopDivider = false,
-                        showBottomDivider = true,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        showBottomDivider = false,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -214,15 +214,16 @@ fun LockItemBuilderScreen(
                             Box(
                                 modifier = Modifier
                                     .size(66.dp)
-                                    .clip(RoundedCornerShape(2.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(semantic.cutoutStage),
                             ) {
                                 CutoutImage(
                                     imageCutoutPath = locked.imageCutoutPath,
                                     contentDescription = locked.name,
                                     slotFallback = locked.slot,
-                                    cornerRadius = 2.dp,
+                                    cornerRadius = 14.dp,
                                     showFrame = false,
+                                    castShadow = true,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -260,7 +261,7 @@ fun LockItemBuilderScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                             FilledTonalButton(
                                 onClick = onOpenMannequinStudio,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 elevation = ButtonDefaults.buttonElevation(
                                     defaultElevation = 0.dp,
                                     pressedElevation = 0.dp,
@@ -290,13 +291,13 @@ fun LockItemBuilderScreen(
                     OccasionLaneSelector(
                         selectedLane = uiState.selectedLane,
                         onSelectLane = onSelectLane,
-                        modifier = Modifier.padding(horizontal = 20.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -318,11 +319,6 @@ fun LockItemBuilderScreen(
                         }
                     }
 
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-
                     if (uiState.outfits.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -340,8 +336,8 @@ fun LockItemBuilderScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             itemsIndexed(

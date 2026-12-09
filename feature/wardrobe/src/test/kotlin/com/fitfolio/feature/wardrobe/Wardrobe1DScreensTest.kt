@@ -579,7 +579,7 @@ class Wardrobe1DScreensTest {
 
         composeRule.onNodeWithText("PREFERENCES").assertIsDisplayed()
         composeRule.onNodeWithText("APPEARANCE").assertIsDisplayed()
-        composeRule.onNodeWithText("Phase 3 Tools & Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Studio Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Face Re-scan").performClick()
         assertTrue(faceClicked)
         composeRule.onNodeWithText("Open Trip Packing").performScrollTo().performClick()

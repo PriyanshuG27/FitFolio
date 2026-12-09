@@ -50,13 +50,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -110,6 +110,7 @@ import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.core.ui.components.AtelierCameraPreview
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
 import com.fitfolio.core.ui.components.ColorDot
@@ -384,16 +385,19 @@ fun AddGarmentScreen(
                     if (uiState.stage == AddGarmentStage.CAPTURE_OR_PICK) {
                         Surface(
                             onClick = onPickFromGallery,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.studioCard,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 0.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            ),
+                            shadowElevation = 1.dp,
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 38.dp)
                                 .pressableScale(pressedScale = 0.95f),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -418,67 +422,61 @@ fun AddGarmentScreen(
             if (uiState.stage == AddGarmentStage.REVIEW && uiState.currentDraft != null) {
                 Surface(
                     color = semantic.studioCard,
-                    shadowElevation = 0.dp,
+                    shadowElevation = 8.dp,
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
-                        Row(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDiscardDraft()
+                            },
+                            enabled = !uiState.isSaving,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pressableScale(enabled = !uiState.isSaving),
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onDiscardDraft()
-                                },
-                                enabled = !uiState.isSaving,
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .pressableScale(enabled = !uiState.isSaving),
-                            ) {
-                                Text("Discard")
-                            }
-                            val hasNext = uiState.currentReviewIndex + 1 < uiState.reviewQueue.size
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSaveDraft()
-                                },
-                                enabled = !uiState.isSaving,
-                                shape = RoundedCornerShape(4.dp),
-                                elevation = ButtonDefaults.buttonElevation(
-                                    defaultElevation = 0.dp,
-                                    pressedElevation = 0.dp,
-                                ),
-                                modifier = Modifier
-                                    .weight(1.6f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .pressableScale(enabled = !uiState.isSaving),
-                            ) {
-                                if (uiState.isSaving) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
-                                    Icon(
-                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (hasNext) "Save & Next" else "Save Garment")
-                                }
+                            Text("Discard")
+                        }
+                        val hasNext = uiState.currentReviewIndex + 1 < uiState.reviewQueue.size
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSaveDraft()
+                            },
+                            enabled = !uiState.isSaving,
+                            shape = RoundedCornerShape(14.dp),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 1.dp,
+                                pressedElevation = 0.dp,
+                            ),
+                            modifier = Modifier
+                                .weight(1.6f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pressableScale(enabled = !uiState.isSaving),
+                        ) {
+                            if (uiState.isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (hasNext) "Save & Next" else "Save Garment")
                             }
                         }
                     }
@@ -541,27 +539,34 @@ fun AddGarmentScreen(
             ) { stage ->
                 when (stage) {
                     AddGarmentStage.CAPTURE_OR_PICK -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             CaptureModeToggleRow(
                                 captureMode = uiState.captureMode,
                                 enabled = !uiState.isCapturingPhoto,
                                 onSelectCaptureMode = onSelectCaptureMode,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp),
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
                             )
                             BatchImportStatusCard(
                                 batchProgress = uiState.batchProgress,
                                 onBatchImport = onBatchImport,
                                 onCancelBatchImport = onCancelBatchImport,
                                 onOpenDraftReview = onOpenDraftReview,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
                             )
                             if (!uiState.modelsStatus.allRequiredReady) {
                                 ModelDownloadStatusBanner(
                                     modelsStatus = uiState.modelsStatus,
                                     onDownloadModelsOnWifi = onDownloadModelsOnWifi,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
                                 )
                             }
                             CaptureOrPickStage(
@@ -766,7 +771,7 @@ private fun BatchImportStatusCard(
                         batchProgress.isActive -> {
                             OutlinedButton(
                                 onClick = onCancelBatchImport,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(12.dp),
                             ) {
                                 Text("Cancel", maxLines = 1)
                             }
@@ -774,7 +779,7 @@ private fun BatchImportStatusCard(
                         batchProgress.status == BatchIngestionStatus.SUCCEEDED && batchProgress.succeededCount > 0 -> {
                             FilledTonalButton(
                                 onClick = onOpenDraftReview,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 elevation = ButtonDefaults.buttonElevation(
                                     defaultElevation = 0.dp,
                                     pressedElevation = 0.dp,
@@ -786,7 +791,7 @@ private fun BatchImportStatusCard(
                         else -> {
                             FilledTonalButton(
                                 onClick = onBatchImport,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 elevation = ButtonDefaults.buttonElevation(
                                     defaultElevation = 0.dp,
                                     pressedElevation = 0.dp,
@@ -802,10 +807,18 @@ private fun BatchImportStatusCard(
                     if (batchProgress.totalCount > 0 && batchProgress.status == BatchIngestionStatus.RUNNING) {
                         LinearProgressIndicator(
                             progress = { animatedBatchFraction },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
                         )
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                        )
                     }
                 } else if (batchProgress.status == BatchIngestionStatus.SUCCEEDED) {
                     Row(
@@ -821,7 +834,7 @@ private fun BatchImportStatusCard(
         }
         if (batchProgress.isActive) {
             AtelierScanVeil(
-                cornerRadius = 0.dp,
+                cornerRadius = 20.dp,
                 modifier = Modifier
                     .matchParentSize()
                     .testTag("add_batch_scan_veil"),
@@ -888,7 +901,7 @@ private fun ModelDownloadStatusBanner(
                     Spacer(modifier = Modifier.width(8.dp))
                     FilledTonalButton(
                         onClick = onDownloadModelsOnWifi,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(12.dp),
                         elevation = ButtonDefaults.buttonElevation(
                             defaultElevation = 0.dp,
                             pressedElevation = 0.dp,
@@ -908,12 +921,20 @@ private fun ModelDownloadStatusBanner(
 
             when (modelsStatus.downloadState) {
                 ModelDownloadState.QUEUED_WIFI -> {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                    )
                 }
                 ModelDownloadState.DOWNLOADING -> {
                     LinearProgressIndicator(
                         progress = { modelsStatus.progressFraction.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
                     )
                 }
                 else -> Unit
@@ -949,7 +970,7 @@ private fun CaptureOrPickStage(
             Column(
                 modifier = modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -966,14 +987,14 @@ private fun CaptureOrPickStage(
             Column(
                 modifier = modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 EditorialSection(
                     containerColor = FitFolioThemeTokens.semantic.studioCard,
-                    showTopDivider = true,
-                    showBottomDivider = true,
+                    showTopDivider = false,
+                    showBottomDivider = false,
                     contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
                 ) {
                     Column(
@@ -1002,9 +1023,9 @@ private fun CaptureOrPickStage(
                         Spacer(modifier = Modifier.height(6.dp))
                         Button(
                             onClick = onPickFromGallery,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(14.dp),
                             elevation = ButtonDefaults.buttonElevation(
-                                defaultElevation = 0.dp,
+                                defaultElevation = 1.dp,
                                 pressedElevation = 0.dp,
                             ),
                             modifier = Modifier
@@ -1022,8 +1043,8 @@ private fun CaptureOrPickStage(
                         }
                         OutlinedButton(
                             onClick = onRequestCameraPermission,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
@@ -1059,16 +1080,16 @@ private fun LiveCameraCaptureView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(2.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(semantic.cutoutStage)
-                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(2.dp)),
+                .border(1.dp, semantic.cutoutBorder, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (!cameraBindFailed) {
@@ -1085,16 +1106,16 @@ private fun LiveCameraCaptureView(
                         .border(
                             width = 1.dp,
                             color = semantic.studioCard.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(2.dp),
+                            shape = RoundedCornerShape(14.dp),
                         ),
                 )
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 14.dp),
-                    shape = RoundedCornerShape(4.dp),
+                    shape = CircleShape,
                     color = semantic.studioCard.copy(alpha = 0.92f),
-                    shadowElevation = 0.dp,
+                    shadowElevation = 1.dp,
                 ) {
                     Text(
                         text = if (captureMode == CaptureIngestionMode.OUTFIT_PHOTO) {
@@ -1103,7 +1124,7 @@ private fun LiveCameraCaptureView(
                             "Center garment in neutral light"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
             } else {
@@ -1119,9 +1140,9 @@ private fun LiveCameraCaptureView(
                     )
                     Button(
                         onClick = onPickFromGallery,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.dp,
                             pressedElevation = 0.dp,
                         ),
                     ) {
@@ -1141,7 +1162,7 @@ private fun LiveCameraCaptureView(
         ) {
             FilledTonalButton(
                 onClick = onPickFromGallery,
-                shape = RoundedCornerShape(4.dp),
+                shape = CircleShape,
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,
@@ -1158,13 +1179,13 @@ private fun LiveCameraCaptureView(
             }
 
             Surface(
-                shape = RoundedCornerShape(6.dp),
+                shape = CircleShape,
                 color = semantic.bronzeAccent,
-                border = BorderStroke(2.dp, semantic.bronzeSoft),
-                shadowElevation = 0.dp,
+                border = BorderStroke(3.dp, semantic.bronzeSoft),
+                shadowElevation = 4.dp,
                 modifier = Modifier
-                    .size(width = 76.dp, height = 56.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .size(68.dp)
+                    .clip(CircleShape)
                     .pressableScale(enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed, pressedScale = 0.9f)
                     .clickable(
                         enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed,
@@ -1211,11 +1232,11 @@ private fun ProcessingStage(
             contentAlignment = Alignment.Center,
         ) {
             AtelierShimmerSurface(
-                cornerRadius = 2.dp,
+                cornerRadius = 20.dp,
                 modifier = Modifier.fillMaxSize(),
             )
             AtelierScanVeil(
-                cornerRadius = 2.dp,
+                cornerRadius = 20.dp,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("processing_scan_veil"),
@@ -1286,7 +1307,7 @@ private fun ReviewGarmentStage(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AnimatedContent(
             targetState = draft,
@@ -1301,74 +1322,91 @@ private fun ReviewGarmentStage(
             },
             label = "reviewDraftCutoutTransition",
         ) { shownDraft ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .height(220.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(semantic.cutoutStage),
+            AtelierStudioCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                containerColor = semantic.studioCard,
+                cornerRadius = 24.dp,
+                shadowElevation = 2.dp,
+                contentPadding = PaddingValues(12.dp),
             ) {
-                CutoutImage(
-                    imageCutoutPath = shownDraft.imageCutoutPath,
-                    contentDescription = shownDraft.name,
-                    slotFallback = shownDraft.selectedSlot,
-                    cornerRadius = 2.dp,
-                    showFrame = false,
-                    innerPadding = 10.dp,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(236.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(semantic.cutoutStage)
+                        .border(
+                            1.dp,
+                            semantic.cutoutBorder.copy(alpha = 0.65f),
+                            RoundedCornerShape(18.dp),
+                        ),
+                ) {
+                    CutoutImage(
+                        imageCutoutPath = shownDraft.imageCutoutPath,
+                        contentDescription = shownDraft.name,
+                        slotFallback = shownDraft.selectedSlot,
+                        cornerRadius = 18.dp,
+                        showFrame = false,
+                        innerPadding = 10.dp,
+                        castShadow = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        AtelierStudioCard(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            containerColor = semantic.studioCard,
+            cornerRadius = 20.dp,
+            shadowElevation = 1.5.dp,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         ) {
-            AiTagStatusBar(
-                draft = draft,
-                modelsStatus = modelsStatus,
-                edgeAiAvailable = edgeAiAvailable,
-                isRunningEdgeAiTagFallback = isRunningEdgeAiTagFallback,
-                edgeAiTagNotice = edgeAiTagNotice,
-                onDownloadModelsOnWifi = onDownloadModelsOnWifi,
-                onRequestEdgeAiTagFallback = onRequestEdgeAiTagFallback,
-            )
-
-            Top3ColorOverrideBar(
-                top3Candidates = draft.top3ColorCandidates,
-                selectedPrimary = draft.selectedPrimaryColor,
-                onSelectPrimary = onSelectPrimaryColor,
-                onOpenFullPalette = onOpenPrimaryPalette,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Secondary / Two-Tone Color",
-                    style = MaterialTheme.typography.labelLarge,
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AiTagStatusBar(
+                    draft = draft,
+                    modelsStatus = modelsStatus,
+                    edgeAiAvailable = edgeAiAvailable,
+                    isRunningEdgeAiTagFallback = isRunningEdgeAiTagFallback,
+                    edgeAiTagNotice = edgeAiTagNotice,
+                    onDownloadModelsOnWifi = onDownloadModelsOnWifi,
+                    onRequestEdgeAiTagFallback = onRequestEdgeAiTagFallback,
                 )
-                EditorialChoiceButton(
-                    label = draft.selectedSecondaryColor?.displayName() ?: "None (tap to set)",
-                    selected = draft.selectedSecondaryColor != null,
-                    onClick = onOpenSecondaryPalette,
-                    leadingIcon = draft.selectedSecondaryColor?.let { color ->
-                        { ColorDot(colorBucket = color, size = 14.dp) }
-                    },
+
+                Top3ColorOverrideBar(
+                    top3Candidates = draft.top3ColorCandidates,
+                    selectedPrimary = draft.selectedPrimaryColor,
+                    onSelectPrimary = onSelectPrimaryColor,
+                    onOpenFullPalette = onOpenPrimaryPalette,
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Secondary / Two-Tone Color",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    EditorialChoiceButton(
+                        label = draft.selectedSecondaryColor?.displayName() ?: "None (tap to set)",
+                        selected = draft.selectedSecondaryColor != null,
+                        onClick = onOpenSecondaryPalette,
+                        leadingIcon = draft.selectedSecondaryColor?.let { color ->
+                            { ColorDot(colorBucket = color, size = 14.dp) }
+                        },
+                    )
+                }
             }
         }
 
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp),
             containerColor = semantic.studioCard,
-            showTopDivider = true,
-            showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            showTopDivider = false,
+            showBottomDivider = false,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -1410,7 +1448,7 @@ private fun ReviewGarmentStage(
                     label = { Text("Custom Subcategory") },
                     placeholder = { Text(draft.selectedPreset.subCategory) },
                     singleLine = true,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1425,22 +1463,29 @@ private fun ReviewGarmentStage(
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 
-        OutlinedTextField(
-            value = draft.name,
-            onValueChange = onUpdateName,
-            label = { Text("Garment label") },
-            singleLine = true,
-            shape = RoundedCornerShape(4.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-        )
+        AtelierStudioCard(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            containerColor = semantic.studioCard,
+            cornerRadius = 20.dp,
+            shadowElevation = 1.5.dp,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        ) {
+            OutlinedTextField(
+                value = draft.name,
+                onValueChange = onUpdateName,
+                label = { Text("Garment label") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         EditorialSection(
+            modifier = Modifier.padding(horizontal = 16.dp),
             containerColor = semantic.studioCard,
-            showTopDivider = true,
-            showBottomDivider = true,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            showTopDivider = false,
+            showBottomDivider = false,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -1710,7 +1755,7 @@ private fun AiTagStatusBar(
                     "Could not auto-tag this cutout — verify smart defaults below."
             }
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shadowElevation = 0.dp,
@@ -1748,7 +1793,7 @@ private fun AiTagStatusBar(
             FilledTonalButton(
                 onClick = onRequestEdgeAiTagFallback,
                 enabled = !isRunningEdgeAiTagFallback,
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(12.dp),
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,
@@ -1770,7 +1815,7 @@ private fun AiTagStatusBar(
 
         if (!edgeAiTagNotice.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = semantic.bronzeSoft,
                 shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),

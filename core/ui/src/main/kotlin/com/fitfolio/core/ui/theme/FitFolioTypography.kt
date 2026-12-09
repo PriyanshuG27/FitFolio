@@ -10,7 +10,14 @@ import androidx.compose.ui.unit.sp
 import com.fitfolio.core.ui.R
 
 /**
- * Editorial serif display typeface for headlines, lookbook titles, and stat hero numerals.
+ * Geometric Art Deco display typeface for headlines, lookbook titles, and stat hero numerals.
+ */
+val DecoDisplayFontFamily = FontFamily(
+    Font(R.font.poiret_one_regular, FontWeight.Normal, FontStyle.Normal),
+)
+
+/**
+ * Editorial serif accent font family kept available for italic callouts when needed.
  */
 val InstrumentSerifFontFamily = FontFamily(
     Font(R.font.instrument_serif_regular, FontWeight.Normal, FontStyle.Normal),
@@ -37,19 +44,19 @@ object FitFolioEditorialText {
     )
 
     val lookTitle = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 30.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.35).sp,
+        letterSpacing = 0.5.sp,
     )
 
     val statHero = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 38.sp,
         lineHeight = 40.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = 0.3.sp,
         fontFeatureSettings = "tnum",
     )
 
@@ -65,39 +72,39 @@ object FitFolioEditorialText {
 
 val FitFolioTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 48.sp,
         lineHeight = 52.sp,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = 0.6.sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 40.sp,
         lineHeight = 44.sp,
-        letterSpacing = (-0.45).sp,
+        letterSpacing = 0.5.sp,
     ),
     displaySmall = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 36.sp,
-        lineHeight = 40.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
+        letterSpacing = 0.4.sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 32.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.35).sp,
+        fontSize = 31.sp,
+        lineHeight = 35.sp,
+        letterSpacing = 0.4.sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = InstrumentSerifFontFamily,
+        fontFamily = DecoDisplayFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 30.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.3).sp,
+        fontSize = 26.sp,
+        lineHeight = 30.sp,
+        letterSpacing = 0.3.sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,

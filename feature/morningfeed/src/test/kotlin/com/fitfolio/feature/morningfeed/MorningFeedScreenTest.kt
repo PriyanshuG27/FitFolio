@@ -85,7 +85,6 @@ class MorningFeedScreenTest {
 
         composeRule.onNodeWithText("TODAY").assertIsDisplayed()
         composeRule.onNodeWithText("Today's Outfits").assertIsDisplayed()
-        composeRule.onNodeWithText("5 daily lanes · Local wardrobe").assertIsDisplayed()
         composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
         composeRule.onNodeWithText("No garments in your closet yet").assertIsDisplayed()
         composeRule.onNodeWithText("Add Garment").performClick()
@@ -200,7 +199,7 @@ class MorningFeedScreenTest {
             composeRule.onAllNodesWithText("Untried Match").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Buy Check").assertDoesNotExist()
-        composeRule.onNodeWithText("College ·", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("TODAY · COLLEGE").assertIsDisplayed()
         composeRule.onNodeWithText("clean in", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText(" ms", substring = true).assertDoesNotExist()
 

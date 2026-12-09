@@ -145,12 +145,32 @@ class DefaultEdgeAiAdvisor private constructor(
             null
         } ?: return null
 
-        val sanitized = rawLine
+        val trimmed = rawLine
             .lineSequence()
             .firstOrNull { it.isNotBlank() }
             ?.trim()
-            ?.take(MAX_TIP_CHARS)
+            ?.trim('"', '\'', '“', '”')
+            ?.trim()
             ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val bounded = if (trimmed.length <= MAX_TIP_CHARS) {
+            trimmed
+        } else {
+            val window = trimmed.take(MAX_TIP_CHARS)
+            val sentenceEnd = maxOf(
+                window.lastIndexOf('.'),
+                window.lastIndexOf('!'),
+                window.lastIndexOf('?'),
+            )
+            if (sentenceEnd >= MAX_TIP_CHARS / 2) {
+                window.substring(0, sentenceEnd + 1)
+            } else {
+                val wordEnd = window.lastIndexOf(' ')
+                if (wordEnd > 0) window.substring(0, wordEnd).trimEnd(',', ';', ':', '-') else window
+            }
+        }
+        val sanitized = bounded
+            .takeIf { it.isNotBlank() }
             ?: return null
 
         return StylingTipResult(
@@ -430,7 +450,7 @@ class DefaultEdgeAiAdvisor private constructor(
         const val LOW_CONFIDENCE_THRESHOLD = 0.08f
         const val CALIBRATED_LOW_CONFIDENCE_THRESHOLD = 0.65f
         const val LOW_MARGIN_THRESHOLD = 0.18f
-        private const val MAX_TIP_CHARS = 140
+        private const val MAX_TIP_CHARS = 210
         private const val MAX_TAG_IMAGE_EDGE = 512
 
         fun isLowConfidence(

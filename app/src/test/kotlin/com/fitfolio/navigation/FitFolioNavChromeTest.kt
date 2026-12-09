@@ -92,10 +92,10 @@ class FitFolioNavChromeTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("atelier_floating_bottom_dock").assertIsDisplayed()
-        composeRule.onNodeWithText("TODAY").assertIsDisplayed()
-        composeRule.onNodeWithText("CLOSET").assertIsDisplayed()
-        composeRule.onNodeWithText("CALENDAR").assertIsDisplayed()
-        composeRule.onNodeWithText("CHECK").assertIsDisplayed()
+        composeRule.onNodeWithText("Today").assertIsDisplayed()
+        composeRule.onNodeWithText("Closet").assertIsDisplayed()
+        composeRule.onNodeWithText("Calendar").assertIsDisplayed()
+        composeRule.onNodeWithText("Check").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Add garment").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_capture_orb_aura").assertDoesNotExist()
         composeRule.onNodeWithTag("dock_active_capsule").assertIsDisplayed()
@@ -105,24 +105,23 @@ class FitFolioNavChromeTest {
         composeRule.onNodeWithTag("dock_tab_CALENDAR").assertIsNotSelected()
         composeRule.onNodeWithTag("dock_tab_SCANNER").assertIsNotSelected()
 
-        val expectedUnderlinePx = with(composeRule.density) { 2.dp.toPx() }
         val dockBounds = composeRule.onNodeWithTag("atelier_floating_bottom_dock").fetchSemanticsNode().boundsInRoot
         assertEquals(0f, dockBounds.left, 0.5f)
 
         val morningBounds = composeRule.onNodeWithTag("dock_tab_MORNING_FEED").fetchSemanticsNode().boundsInRoot
-        val morningUnderline = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
-        assertTrue(abs(morningUnderline.left - morningBounds.left) <= 2f)
-        assertTrue(abs(morningUnderline.width - morningBounds.width) <= 2f)
-        assertTrue(abs(morningUnderline.height - expectedUnderlinePx) <= 1.5f)
-        assertTrue(abs(morningUnderline.bottom - morningBounds.bottom) <= 2f)
+        val morningCapsule = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
+        assertTrue(abs(morningCapsule.left - morningBounds.left) <= 2f)
+        assertTrue(abs(morningCapsule.width - morningBounds.width) <= 2f)
+        assertTrue(abs(morningCapsule.height - morningBounds.height) <= 2f)
+        assertTrue(abs(morningCapsule.bottom - morningBounds.bottom) <= 2f)
 
         // Tapping the already-selected tab should not emit TextHandleMove haptic
-        composeRule.onNodeWithText("TODAY").performClick()
+        composeRule.onNodeWithText("Today").performClick()
         composeRule.waitForIdle()
         assertTrue(performedHaptics.isEmpty())
 
-        // Tapping an inactive tab across the flush action emits TextHandleMove and glides the underline
-        composeRule.onNodeWithText("CALENDAR").performClick()
+        // Tapping an inactive tab across the center orb emits TextHandleMove and glides the capsule
+        composeRule.onNodeWithText("Calendar").performClick()
         composeRule.waitForIdle()
         assertEquals(CalendarKey, currentKey)
         assertEquals(listOf(HapticFeedbackType.TextHandleMove), performedHaptics)
@@ -130,15 +129,15 @@ class FitFolioNavChromeTest {
         composeRule.onNodeWithTag("dock_tab_MORNING_FEED").assertIsNotSelected()
 
         val calendarBounds = composeRule.onNodeWithTag("dock_tab_CALENDAR").fetchSemanticsNode().boundsInRoot
-        val calendarUnderline = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
-        assertTrue(calendarUnderline.left > morningUnderline.left)
-        assertTrue(abs(calendarUnderline.left - calendarBounds.left) <= 2f)
-        assertTrue(abs(calendarUnderline.width - calendarBounds.width) <= 2f)
-        assertTrue(abs(calendarUnderline.height - expectedUnderlinePx) <= 1.5f)
-        assertTrue(abs(calendarUnderline.bottom - calendarBounds.bottom) <= 2f)
+        val calendarCapsule = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
+        assertTrue(calendarCapsule.left > morningCapsule.left)
+        assertTrue(abs(calendarCapsule.left - calendarBounds.left) <= 2f)
+        assertTrue(abs(calendarCapsule.width - calendarBounds.width) <= 2f)
+        assertTrue(abs(calendarCapsule.height - calendarBounds.height) <= 2f)
+        assertTrue(abs(calendarCapsule.bottom - calendarBounds.bottom) <= 2f)
 
-        // Tapping CLOSET glides underline back across the flush action
-        composeRule.onNodeWithText("CLOSET").performClick()
+        // Tapping Closet glides capsule back across the center orb
+        composeRule.onNodeWithText("Closet").performClick()
         composeRule.waitForIdle()
         assertEquals(WardrobeKey, currentKey)
         assertEquals(
@@ -146,14 +145,14 @@ class FitFolioNavChromeTest {
             performedHaptics,
         )
         val closetBounds = composeRule.onNodeWithTag("dock_tab_WARDROBE").fetchSemanticsNode().boundsInRoot
-        val closetUnderline = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
-        assertTrue(closetUnderline.left > morningUnderline.left && closetUnderline.left < calendarUnderline.left)
-        assertTrue(abs(closetUnderline.left - closetBounds.left) <= 2f)
-        assertTrue(abs(closetUnderline.width - closetBounds.width) <= 2f)
-        assertTrue(abs(closetUnderline.height - expectedUnderlinePx) <= 1.5f)
-        assertTrue(abs(closetUnderline.bottom - closetBounds.bottom) <= 2f)
+        val closetCapsule = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
+        assertTrue(closetCapsule.left > morningCapsule.left && closetCapsule.left < calendarCapsule.left)
+        assertTrue(abs(closetCapsule.left - closetBounds.left) <= 2f)
+        assertTrue(abs(closetCapsule.width - closetBounds.width) <= 2f)
+        assertTrue(abs(closetCapsule.height - closetBounds.height) <= 2f)
+        assertTrue(abs(closetCapsule.bottom - closetBounds.bottom) <= 2f)
 
-        // Tapping center flush add action emits LongPress haptic and triggers quick add
+        // Tapping center add orb emits LongPress haptic and triggers quick add
         composeRule.onNodeWithContentDescription("Add garment").performClick()
         composeRule.waitForIdle()
         assertEquals(1, addGarmentClicks)
@@ -242,16 +241,16 @@ class FitFolioNavChromeTest {
         composeRule.onNodeWithContentDescription("Add garment").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_capture_orb_aura").assertDoesNotExist()
 
-        // Switch to CLOSET via grounded bar
-        composeRule.onNodeWithText("CLOSET").performClick()
+        // Switch to Closet via floating dock
+        composeRule.onNodeWithText("Closet").performClick()
         composeRule.waitForIdle()
         assertEquals(WardrobeKey, backStack.lastOrNull())
         assertEquals(true, observedScopes["wardrobe"])
         composeRule.onNodeWithText("Wardrobe Route").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Add garment").assertIsDisplayed()
 
-        // Switch back to TODAY and push GarmentDetailKey
-        composeRule.onNodeWithText("TODAY").performClick()
+        // Switch back to Today and push GarmentDetailKey
+        composeRule.onNodeWithText("Today").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Open Hero Detail").performClick()
         composeRule.waitForIdle()
@@ -291,17 +290,16 @@ class FitFolioNavChromeTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dock_capture_orb_aura").assertDoesNotExist()
-        composeRule.onNodeWithText("CHECK").performClick()
+        composeRule.onNodeWithText("Check").performClick()
         composeRule.waitForIdle()
 
         assertEquals(StoreScannerKey, currentKey)
         composeRule.onNodeWithTag("dock_tab_SCANNER").assertIsSelected()
-        val expectedUnderlinePx = with(composeRule.density) { 2.dp.toPx() }
         val scannerBounds = composeRule.onNodeWithTag("dock_tab_SCANNER").fetchSemanticsNode().boundsInRoot
-        val underlineBounds = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
-        assertTrue(abs(underlineBounds.left - scannerBounds.left) <= 2f)
-        assertTrue(abs(underlineBounds.width - scannerBounds.width) <= 2f)
-        assertTrue(abs(underlineBounds.height - expectedUnderlinePx) <= 1.5f)
-        assertTrue(abs(underlineBounds.bottom - scannerBounds.bottom) <= 2f)
+        val capsuleBounds = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
+        assertTrue(abs(capsuleBounds.left - scannerBounds.left) <= 2f)
+        assertTrue(abs(capsuleBounds.width - scannerBounds.width) <= 2f)
+        assertTrue(abs(capsuleBounds.height - scannerBounds.height) <= 2f)
+        assertTrue(abs(capsuleBounds.bottom - scannerBounds.bottom) <= 2f)
     }
 }

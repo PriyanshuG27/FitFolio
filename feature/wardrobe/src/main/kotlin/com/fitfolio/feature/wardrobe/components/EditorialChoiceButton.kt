@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,8 +25,8 @@ import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 
 /**
- * Crisp `4.dp` architectural toggle button (`0.dp` shadow, `1.dp` hairline border)
- * replacing capsule pill chips across wardrobe screens.
+ * Tactile capsule choice pill (`CircleShape`) with primary ink fill when selected and warm
+ * ivory surface with delicate hairline perimeter when unselected.
  */
 @Composable
 internal fun EditorialChoiceButton(
@@ -43,20 +43,24 @@ internal fun EditorialChoiceButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         color = if (selected) MaterialTheme.colorScheme.primary else semantic.studioCard,
         border = BorderStroke(
             width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
         ),
-        shadowElevation = 0.dp,
+        shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .semantics { this.selected = selected }
             .pressableScale(enabled = enabled, pressedScale = 0.95f),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.ui.R
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
@@ -110,10 +112,10 @@ fun AtelierTopHeader(
                         Surface(
                             onClick = onBackClick,
                             enabled = backEnabled,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.studioCard,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 0.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            shadowElevation = 1.dp,
                             modifier = Modifier
                                 .size(44.dp)
                                 .pressableScale(enabled = backEnabled, pressedScale = 0.92f),
@@ -208,19 +210,21 @@ fun AtelierTopHeader(
 }
 
 /**
- * Flat full-bleed editorial band (`0.dp` shadow, `0.dp` corner radius) with optional
- * `1.dp` `outlineVariant` hairline dividers.
+ * Elevated warm ivory / obsidian studio card surface with delicate hairline perimeter
+ * and soft gallery elevation so content blocks read cleanly above the linen canvas.
  */
 @Composable
-fun EditorialSection(
+fun AtelierStudioCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.background,
-    showTopDivider: Boolean = false,
-    showBottomDivider: Boolean = true,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    containerColor: Color = FitFolioThemeTokens.semantic.studioCard,
+    cornerRadius: Dp = 22.dp,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+    shadowElevation: Dp = 1.5.dp,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(cornerRadius)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -231,31 +235,48 @@ fun EditorialSection(
                     Modifier
                 },
             ),
-        shape = RectangleShape,
+        shape = cardShape,
         color = containerColor,
-        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = shadowElevation,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (showTopDivider) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding),
-                content = content,
-            )
-            if (showBottomDivider) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content,
+        )
     }
+}
+
+/**
+ * Tactile elevated surface section rendered as an inviting rounded studio card (`20.dp`, `#FDFBF8`)
+ * rather than flat full-bleed rules, keeping existing call sites lifted and cohesive.
+ */
+@Composable
+fun EditorialSection(
+    modifier: Modifier = Modifier,
+    containerColor: Color = FitFolioThemeTokens.semantic.studioCard,
+    @Suppress("UNUSED_PARAMETER") showTopDivider: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") showBottomDivider: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val resolvedContainer = if (containerColor == MaterialTheme.colorScheme.background) {
+        FitFolioThemeTokens.semantic.studioCard
+    } else {
+        containerColor
+    }
+    AtelierStudioCard(
+        modifier = modifier,
+        containerColor = resolvedContainer,
+        cornerRadius = 20.dp,
+        shadowElevation = 1.5.dp,
+        contentPadding = contentPadding,
+        onClick = onClick,
+        content = content,
+    )
 }
 
 /**
@@ -332,14 +353,14 @@ fun AtelierNoticeBanner(
         Surface(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(4.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(14.dp),
             color = bg,
-            shadowElevation = 0.dp,
+            shadowElevation = 1.dp,
             border = BorderStroke(
                 1.dp,
                 if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.25f)
-                else MaterialTheme.colorScheme.outlineVariant,
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
             ),
         ) {
             Row(
@@ -389,11 +410,11 @@ fun AtelierEmptyState(
 ) {
     val semantic = FitFolioThemeTokens.semantic
 
-    EditorialSection(
-        modifier = modifier.padding(vertical = 8.dp),
+    AtelierStudioCard(
+        modifier = modifier.padding(horizontal = 20.dp, vertical = 8.dp),
         containerColor = semantic.studioCard,
-        showTopDivider = true,
-        showBottomDivider = true,
+        cornerRadius = 24.dp,
+        shadowElevation = 2.dp,
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
     ) {
         Column(
@@ -402,18 +423,18 @@ fun AtelierEmptyState(
         ) {
             if (iconRes != null) {
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
+                    shape = CircleShape,
                     color = semantic.cutoutStage,
                     border = BorderStroke(1.dp, semantic.cutoutBorder),
                     shadowElevation = 0.dp,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(52.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painter = painterResource(iconRes),
                             contentDescription = null,
                             tint = semantic.bronzeAccent,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
@@ -442,14 +463,10 @@ fun AtelierEmptyState(
             Spacer(modifier = Modifier.height(22.dp))
             Button(
                 onClick = onPrimaryClick,
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                elevation = ButtonDefaults.buttonElevation(
-                    defaultElevation = 0.dp,
-                    pressedElevation = 0.dp,
                 ),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
                 modifier = Modifier
@@ -463,8 +480,8 @@ fun AtelierEmptyState(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onSecondaryClick,
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     modifier = Modifier
                         .fillMaxWidth()

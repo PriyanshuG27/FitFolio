@@ -10,6 +10,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,7 +22,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +39,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,8 +57,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -498,128 +503,118 @@ internal fun AtelierFloatingBottomDock(
         }
     }
 
-    val underlineThickness = 2.dp
-    val underlinePx = with(density) { underlineThickness.toPx() }
-
     Surface(
-        color = semantic.studioCard,
-        shadowElevation = 0.dp,
-        shape = RectangleShape,
+        color = semantic.studioCard.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        shadowElevation = 12.dp,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("atelier_floating_bottom_dock"),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 8.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            val activeX = if (initialized) animX.value else (targetBounds?.x ?: 0f)
+            val activeY = if (initialized) animY.value else (targetBounds?.y ?: 0f)
+            val activeW = if (initialized) animW.value else (targetBounds?.width ?: 0f)
+            val activeH = if (initialized) animH.value else (targetBounds?.height ?: 0f)
+
+            if (activeTab != null && activeW > 0f && activeH > 0f) {
+                Box(
+                    modifier = Modifier
+                        .absoluteOffset { IntOffset(activeX.roundToInt(), activeY.roundToInt()) }
+                        .size(
+                            width = with(density) { activeW.toDp() },
+                            height = with(density) { activeH.toDp() },
+                        )
+                        .testTag("dock_active_capsule")
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(semantic.bronzeSoft)
+                        .border(
+                            width = 1.dp,
+                            color = semantic.bronzeAccent.copy(alpha = 0.42f),
+                            shape = RoundedCornerShape(16.dp),
+                        ),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceAround,
             ) {
-                val activeX = if (initialized) animX.value else (targetBounds?.x ?: 0f)
-                val activeY = if (initialized) animY.value else (targetBounds?.y ?: 0f)
-                val activeW = if (initialized) animW.value else (targetBounds?.width ?: 0f)
-                val activeH = if (initialized) animH.value else (targetBounds?.height ?: 0f)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceAround,
-                ) {
-                    DockTabButton(
-                        tab = TopLevelTab.MORNING_FEED,
-                        selected = currentKey == TopLevelTab.MORNING_FEED.key,
-                        prefersReducedMotion = prefersReducedMotion,
-                        onClick = { onSelectTab(TopLevelTab.MORNING_FEED.key) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onPlaced { coords ->
-                                val measured = coords.toDockTabBounds()
-                                if (tabBounds[TopLevelTab.MORNING_FEED] != measured) {
-                                    tabBounds[TopLevelTab.MORNING_FEED] = measured
-                                }
-                            },
-                    )
-                    DockTabButton(
-                        tab = TopLevelTab.WARDROBE,
-                        selected = currentKey == TopLevelTab.WARDROBE.key,
-                        prefersReducedMotion = prefersReducedMotion,
-                        onClick = { onSelectTab(TopLevelTab.WARDROBE.key) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onPlaced { coords ->
-                                val measured = coords.toDockTabBounds()
-                                if (tabBounds[TopLevelTab.WARDROBE] != measured) {
-                                    tabBounds[TopLevelTab.WARDROBE] = measured
-                                }
-                            },
-                    )
-
-                    FlushCaptureAction(
-                        onClick = onQuickAddGarment,
-                    )
-
-                    DockTabButton(
-                        tab = TopLevelTab.CALENDAR,
-                        selected = currentKey == TopLevelTab.CALENDAR.key,
-                        prefersReducedMotion = prefersReducedMotion,
-                        onClick = { onSelectTab(TopLevelTab.CALENDAR.key) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onPlaced { coords ->
-                                val measured = coords.toDockTabBounds()
-                                if (tabBounds[TopLevelTab.CALENDAR] != measured) {
-                                    tabBounds[TopLevelTab.CALENDAR] = measured
-                                }
-                            },
-                    )
-                    DockTabButton(
-                        tab = TopLevelTab.SCANNER,
-                        selected = currentKey == TopLevelTab.SCANNER.key,
-                        prefersReducedMotion = prefersReducedMotion,
-                        onClick = { onSelectTab(TopLevelTab.SCANNER.key) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onPlaced { coords ->
-                                val measured = coords.toDockTabBounds()
-                                if (tabBounds[TopLevelTab.SCANNER] != measured) {
-                                    tabBounds[TopLevelTab.SCANNER] = measured
-                                }
-                            },
-                    )
-                }
-
-                if (activeTab != null && activeW > 0f && activeH > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .absoluteOffset {
-                                IntOffset(
-                                    x = activeX.roundToInt(),
-                                    y = (activeY + activeH - underlinePx).roundToInt(),
-                                )
+                DockTabButton(
+                    tab = TopLevelTab.MORNING_FEED,
+                    selected = currentKey == TopLevelTab.MORNING_FEED.key,
+                    prefersReducedMotion = prefersReducedMotion,
+                    onClick = { onSelectTab(TopLevelTab.MORNING_FEED.key) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onPlaced { coords ->
+                            val measured = coords.toDockTabBounds()
+                            if (tabBounds[TopLevelTab.MORNING_FEED] != measured) {
+                                tabBounds[TopLevelTab.MORNING_FEED] = measured
                             }
-                            .size(
-                                width = with(density) { activeW.toDp() },
-                                height = underlineThickness,
-                            )
-                            .testTag("dock_active_capsule")
-                            .background(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RectangleShape,
-                            ),
-                    )
-                }
+                        },
+                )
+                DockTabButton(
+                    tab = TopLevelTab.WARDROBE,
+                    selected = currentKey == TopLevelTab.WARDROBE.key,
+                    prefersReducedMotion = prefersReducedMotion,
+                    onClick = { onSelectTab(TopLevelTab.WARDROBE.key) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onPlaced { coords ->
+                            val measured = coords.toDockTabBounds()
+                            if (tabBounds[TopLevelTab.WARDROBE] != measured) {
+                                tabBounds[TopLevelTab.WARDROBE] = measured
+                            }
+                        },
+                )
+
+                DockCaptureButton(
+                    onClick = onQuickAddGarment,
+                )
+
+                DockTabButton(
+                    tab = TopLevelTab.CALENDAR,
+                    selected = currentKey == TopLevelTab.CALENDAR.key,
+                    prefersReducedMotion = prefersReducedMotion,
+                    onClick = { onSelectTab(TopLevelTab.CALENDAR.key) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onPlaced { coords ->
+                            val measured = coords.toDockTabBounds()
+                            if (tabBounds[TopLevelTab.CALENDAR] != measured) {
+                                tabBounds[TopLevelTab.CALENDAR] = measured
+                            }
+                        },
+                )
+                DockTabButton(
+                    tab = TopLevelTab.SCANNER,
+                    selected = currentKey == TopLevelTab.SCANNER.key,
+                    prefersReducedMotion = prefersReducedMotion,
+                    onClick = { onSelectTab(TopLevelTab.SCANNER.key) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onPlaced { coords ->
+                            val measured = coords.toDockTabBounds()
+                            if (tabBounds[TopLevelTab.SCANNER] != measured) {
+                                tabBounds[TopLevelTab.SCANNER] = measured
+                            }
+                        },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun FlushCaptureAction(
+private fun DockCaptureButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -631,15 +626,16 @@ private fun FlushCaptureAction(
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             onClick()
         },
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         color = semantic.bronzeAccent,
         contentColor = semantic.onBronzeAccent,
-        shadowElevation = 0.dp,
+        border = BorderStroke(1.5.dp, semantic.bronzeSoft.copy(alpha = 0.75f)),
+        shadowElevation = 4.dp,
         modifier = modifier
             .padding(horizontal = 4.dp)
-            .size(width = 48.dp, height = 42.dp)
+            .size(48.dp)
             .testTag("dock_add_garment_orb")
-            .pressableScale(pressedScale = 0.94f),
+            .pressableScale(pressedScale = 0.92f),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -674,6 +670,11 @@ private fun DockTabButton(
         },
         label = "dockTint",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1.0f,
+        animationSpec = if (prefersReducedMotion) snap() else FitFolioMotion.MagneticSpring,
+        label = "dockIconScale",
+    )
 
     Surface(
         onClick = {
@@ -682,31 +683,37 @@ private fun DockTabButton(
             }
             onClick()
         },
-        shape = RectangleShape,
+        shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
         shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 52.dp)
             .testTag("dock_tab_${tab.name}")
             .semantics { this.selected = selected }
             .pressableScale(pressedScale = 0.94f),
     ) {
         Column(
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Icon(
                 painter = painterResource(tab.iconRes),
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
             )
             Text(
-                text = stringResource(tab.labelRes).uppercase(),
+                text = stringResource(tab.labelRes),
                 style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    letterSpacing = 0.9.sp,
+                    letterSpacing = 0.1.sp,
                     fontFeatureSettings = "tnum",
                 ),
                 color = tint,

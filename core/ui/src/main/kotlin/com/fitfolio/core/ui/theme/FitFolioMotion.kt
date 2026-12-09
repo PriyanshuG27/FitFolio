@@ -1,9 +1,17 @@
 package com.fitfolio.core.ui.theme
 
+import android.content.Context
 import android.database.ContentObserver
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
@@ -19,6 +27,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -51,6 +60,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -71,10 +82,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -117,6 +133,7 @@ import com.fitfolio.core.ui.R
 import com.fitfolio.core.ui.components.displayName
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -402,7 +419,7 @@ fun AtelierPulseIndicator(
 @Composable
 fun AtelierShimmerSurface(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 4.dp,
+    cornerRadius: Dp = 16.dp,
     baseColor: Color = FitFolioThemeTokens.semantic.cutoutStage,
     highlightColor: Color = FitFolioThemeTokens.semantic.studioCard,
     borderColor: Color = FitFolioThemeTokens.semantic.cutoutBorder,
@@ -458,7 +475,7 @@ fun AtelierShimmerSurface(
 @Composable
 fun AtelierScanVeil(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 4.dp,
+    cornerRadius: Dp = 16.dp,
     accentColor: Color = FitFolioThemeTokens.semantic.bronzeAccent,
 ) {
     val prefersReducedMotion = rememberPrefersReducedMotion()
@@ -634,8 +651,8 @@ fun EditorialRollingCounter(
 }
 
 /**
- * Flat editorial underlined tab strip with a `1.dp` bottom rule and a `2.dp` ink indicator
- * gliding smoothly across options via [FitFolioMotion.MagneticSpring].
+ * Sleek segmented pill track (`!scrollable`) or horizontal tonal pill bar (`scrollable`)
+ * that glides cleanly via [FitFolioMotion.MagneticSpring] without truncating tab labels.
  */
 @Composable
 fun EditorialUnderlinedTabs(
@@ -649,13 +666,112 @@ fun EditorialUnderlinedTabs(
     if (options.isEmpty()) return
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val semantic = FitFolioThemeTokens.semantic
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val safeSelectedIndex = selectedIndex.coerceIn(0, options.lastIndex)
 
-    val activeTextColor = MaterialTheme.colorScheme.onBackground
+    if (scrollable) {
+        val activeColor = MaterialTheme.colorScheme.onSurface
+        val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+        val tabBounds = remember(options.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+        var initialized by remember(options.size) { mutableStateOf(false) }
+        var lastIndex by remember(options.size) { mutableIntStateOf(safeSelectedIndex) }
+        val animX = remember(options.size) { Animatable(0f) }
+        val animW = remember(options.size) { Animatable(0f) }
+
+        val targetBounds = tabBounds[safeSelectedIndex]
+        LaunchedEffect(safeSelectedIndex, targetBounds, prefersReducedMotion) {
+            val bounds = targetBounds ?: return@LaunchedEffect
+            val changed = lastIndex != safeSelectedIndex
+            lastIndex = safeSelectedIndex
+            if (!initialized || prefersReducedMotion || !changed) {
+                animX.snapTo(bounds.first)
+                animW.snapTo(bounds.second)
+                initialized = true
+            } else {
+                launch { animX.animateTo(bounds.first, FitFolioMotion.MagneticSpring) }
+                launch { animW.animateTo(bounds.second, FitFolioMotion.MagneticSpring) }
+            }
+        }
+
+        Column(modifier = modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
+                val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    options.forEachIndexed { index, label ->
+                        val isSelected = index == safeSelectedIndex
+                        val textColor by animateColorAsState(
+                            targetValue = if (isSelected) activeColor else inactiveColor,
+                            animationSpec = if (prefersReducedMotion) snap() else tween(180, easing = FitFolioMotion.EditorialEase),
+                            label = "underlineTabText_$index",
+                        )
+                        val tagModifier = optionTestTag?.invoke(index)?.let { Modifier.testTag(it) } ?: Modifier
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 38.dp)
+                                .then(tagModifier)
+                                .onPlaced { coords ->
+                                    tabBounds[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.Tab,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectIndex(index)
+                                    },
+                                )
+                                .pressableScale(pressedScale = 0.96f)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = textColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
+                if (activeW > 0f) {
+                    val insetPx = with(density) { 10.dp.toPx() }
+                    val barW = (activeW - insetPx * 2f).coerceAtLeast(with(density) { 12.dp.toPx() })
+                    val barX = activeX + (activeW - barW) / 2f
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset { IntOffset(barX.roundToInt(), 0) }
+                            .width(with(density) { barW.toDp() })
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(semantic.bronzeAccent),
+                    )
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+        }
+        return
+    }
+
+    val activeTextColor = MaterialTheme.colorScheme.onSurface
     val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val indicatorColor = MaterialTheme.colorScheme.primary
-    val ruleColor = MaterialTheme.colorScheme.outlineVariant
 
     val tabBounds = remember(options.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     var initialized by remember(options.size) { mutableStateOf(false) }
@@ -682,85 +798,81 @@ fun EditorialUnderlinedTabs(
         }
     }
 
-    BoxWithConstraints(modifier = modifier) {
-        val stretchTabs = !scrollable && constraints.hasFixedWidth
-        val rootWidthModifier = if (stretchTabs || scrollable) Modifier.fillMaxWidth() else Modifier
-        val scrollModifier = if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        shadowElevation = 0.dp,
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+        ) {
+            val stretchTabs = constraints.hasFixedWidth
+            val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
+            val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
 
-        Box(modifier = rootWidthModifier) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .matchParentSize(),
-                contentAlignment = Alignment.BottomStart,
-            ) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = ruleColor,
-                )
+            if (activeW > 0f) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = semantic.studioCard,
+                    shadowElevation = 1.5.dp,
+                    modifier = Modifier
+                        .zIndex(0f)
+                        .offset { IntOffset(activeX.roundToInt(), 0) }
+                        .width(with(density) { activeW.toDp() })
+                        .height(36.dp),
+                ) {}
             }
 
-            Box(modifier = scrollModifier) {
-                val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
-                val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
-
-                Row(
-                    modifier = if (stretchTabs) Modifier.fillMaxWidth() else Modifier,
-                    horizontalArrangement = Arrangement.spacedBy(if (scrollable) 16.dp else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    options.forEachIndexed { index, label ->
-                        val isSelected = index == safeSelectedIndex
-                        val textColor by animateColorAsState(
-                            targetValue = if (isSelected) activeTextColor else inactiveTextColor,
-                            animationSpec = if (prefersReducedMotion) {
-                                snap()
-                            } else {
-                                tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
-                            },
-                            label = "underlinedTabText_$index",
-                        )
-                        val tagModifier = optionTestTag?.invoke(index)?.let { Modifier.testTag(it) } ?: Modifier
-                        Box(
-                            modifier = (if (stretchTabs) Modifier.weight(1f) else Modifier)
-                                .defaultMinSize(minHeight = 40.dp)
-                                .then(tagModifier)
-                                .onPlaced { coords ->
-                                    tabBounds[index] = coords.positionInParent().x to coords.size.width.toFloat()
-                                }
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.Tab,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectIndex(index)
-                                    },
-                                )
-                                .padding(horizontal = if (scrollable) 4.dp else 10.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-
-                if (activeW > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .offset { IntOffset(activeX.roundToInt(), 0) }
-                            .width(with(density) { activeW.toDp() })
-                            .height(2.dp)
-                            .background(indicatorColor),
+            Row(
+                modifier = (if (stretchTabs) Modifier.fillMaxWidth() else Modifier).zIndex(1f),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                options.forEachIndexed { index, label ->
+                    val isSelected = index == safeSelectedIndex
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) activeTextColor else inactiveTextColor,
+                        animationSpec = if (prefersReducedMotion) {
+                            snap()
+                        } else {
+                            tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
+                        },
+                        label = "segmentedTabText_$index",
                     )
+                    val tagModifier = optionTestTag?.invoke(index)?.let { Modifier.testTag(it) } ?: Modifier
+                    Box(
+                        modifier = (if (stretchTabs) Modifier.weight(1f) else Modifier)
+                            .height(36.dp)
+                            .then(tagModifier)
+                            .onPlaced { coords ->
+                                tabBounds[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                            }
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectIndex(index)
+                                },
+                            )
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = textColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -777,7 +889,7 @@ fun AtelierHeartBurstButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    size: Dp = 34.dp,
+    size: Dp = 38.dp,
     favoriteContentDescription: String = "Remove from favorites",
     unfavoriteContentDescription: String = "Save to favorites",
 ) {
@@ -823,21 +935,21 @@ fun AtelierHeartBurstButton(
         targetValue = if (isFavorite) {
             semantic.bronzeSoft
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            semantic.studioCard
         },
         animationSpec = if (prefersReducedMotion) snap() else tween(180, easing = FitFolioMotion.EditorialEase),
         label = "heartBurstBg",
     )
     val borderColor by animateColorAsState(
         targetValue = if (isFavorite) {
-            semantic.bronzeAccent.copy(alpha = 0.45f)
+            semantic.bronzeAccent.copy(alpha = 0.50f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
         },
         animationSpec = if (prefersReducedMotion) snap() else tween(180, easing = FitFolioMotion.EditorialEase),
         label = "heartBurstBorder",
     )
-    val buttonShape = RoundedCornerShape(4.dp)
+    val buttonShape = CircleShape
 
     Box(
         modifier = Modifier.size(size),
@@ -847,13 +959,11 @@ fun AtelierHeartBurstButton(
         if (ring in 0.01f..0.99f) {
             val bronzeColor = semantic.bronzeAccent
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val expand = 8.dp.toPx() * ring
+                val radius = (this.size.minDimension * 0.5f) + (6.dp.toPx() * ring)
                 val alpha = ((1f - ring) * 0.65f).coerceIn(0f, 1f)
-                drawRoundRect(
+                drawCircle(
                     color = bronzeColor.copy(alpha = alpha),
-                    topLeft = Offset(-expand * 0.5f, -expand * 0.5f),
-                    size = Size(this.size.width + expand, this.size.height + expand),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    radius = radius,
                     style = Stroke(width = ((1f - ring) * 2.0f + 0.6f).dp.toPx()),
                 )
             }
@@ -870,7 +980,7 @@ fun AtelierHeartBurstButton(
             shape = buttonShape,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 0.dp,
+            shadowElevation = 1.dp,
             modifier = modifier
                 .size(size)
                 .semantics { selected = isFavorite }
@@ -943,12 +1053,16 @@ fun EditorialPageCounter(
             Box(
                 modifier = Modifier
                     .width(96.dp)
-                    .height(2.dp)
+                    .height(3.dp)
                     .drawBehind {
-                        drawRect(color = trackColor)
-                        drawRect(
+                        drawRoundRect(
+                            color = trackColor,
+                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                        )
+                        drawRoundRect(
                             color = fillColor,
                             size = Size(size.width * progressFraction, size.height),
+                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                         )
                     },
             )
@@ -1014,7 +1128,7 @@ object LookArchetypeNamer {
                 title = "Neutral Basics",
                 subtitle = "$baseSummary with ${outfit.footwear.name.lowercase()}.",
             )
-            else -> {
+        else -> {
                 val focalPiece = outfit.onePiece ?: outfit.top ?: outfit.layer ?: outfit.footwear
                 LookArchetype(
                     title = "${focalPiece.primaryColor.displayName()} Accent",
@@ -1028,5 +1142,187 @@ object LookArchetypeNamer {
         val layerText = outfit.layer?.let { "topped with ${it.name.lowercase()}." }
             ?: "paired with ${outfit.footwear.name.lowercase()}."
         return "$baseSummary, $layerText"
+    }
+}
+
+/**
+ * Platform-differentiated haptic feedback constants (`CONFIRM`, `REJECT`, `SEGMENT_TICK`)
+ * with clean fallbacks for older Android APIs and headless tests.
+ */
+object AtelierHaptics {
+    fun confirm(view: View) {
+        val constant = if (Build.VERSION.SDK_INT >= 30) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.LONG_PRESS
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    fun reject(view: View) {
+        val constant = if (Build.VERSION.SDK_INT >= 30) {
+            HapticFeedbackConstants.REJECT
+        } else {
+            HapticFeedbackConstants.LONG_PRESS
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    fun segmentTick(view: View) {
+        val constant = if (Build.VERSION.SDK_INT >= 34) {
+            HapticFeedbackConstants.SEGMENT_TICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        view.performHapticFeedback(constant)
+    }
+}
+
+/**
+ * Low-pass rotation-vector parallax offset (`[-1f..1f]` normalized) strictly active while the
+ * lifecycle is `STARTED` and automatically zeroed when reduced motion is preferred or on devices
+ * without motion sensors.
+ */
+@Composable
+fun rememberGyroParallaxOffset(enabled: Boolean = true): State<Offset> {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val parallaxState = remember { mutableStateOf(Offset.Zero) }
+
+    DisposableEffect(context, lifecycleOwner, enabled, prefersReducedMotion) {
+        if (!enabled || prefersReducedMotion) {
+            parallaxState.value = Offset.Zero
+            return@DisposableEffect onDispose {}
+        }
+        val sensorManager = runCatching {
+            context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        }.getOrNull()
+        val rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (sensorManager == null || rotationSensor == null) {
+            parallaxState.value = Offset.Zero
+            return@DisposableEffect onDispose {}
+        }
+
+        val rotationMatrix = FloatArray(9)
+        val orientationAngles = FloatArray(3)
+        var baselineRoll: Float? = null
+        var baselinePitch: Float? = null
+        var smoothX = 0f
+        var smoothY = 0f
+        var registered = false
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                SensorManager.getOrientation(rotationMatrix, orientationAngles)
+                val pitch = orientationAngles[1]
+                val roll = orientationAngles[2]
+                val refPitch = baselinePitch ?: pitch.also { baselinePitch = it }
+                val refRoll = baselineRoll ?: roll.also { baselineRoll = it }
+                val targetX = ((roll - refRoll) * 2.4f).coerceIn(-1f, 1f)
+                val targetY = ((pitch - refPitch) * 2.4f).coerceIn(-1f, 1f)
+                val nextX = smoothX + (targetX - smoothX) * 0.14f
+                val nextY = smoothY + (targetY - smoothY) * 0.14f
+                if (abs(nextX - smoothX) > 0.002f || abs(nextY - smoothY) > 0.002f) {
+                    smoothX = nextX
+                    smoothY = nextY
+                    parallaxState.value = Offset(nextX, nextY)
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        val registerIfStarted = {
+            if (!registered && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                registered = sensorManager.registerListener(
+                    listener,
+                    rotationSensor,
+                    SensorManager.SENSOR_DELAY_UI,
+                )
+            }
+        }
+        val unregister = {
+            if (registered) {
+                sensorManager.unregisterListener(listener)
+                registered = false
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> registerIfStarted()
+                Lifecycle.Event.ON_STOP -> unregister()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        registerIfStarted()
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregister()
+        }
+    }
+
+    return parallaxState
+}
+
+/**
+ * Animated circular editorial dial arc that sweeps smoothly to `score / 100f` with calibrated
+ * weighted spring physics while staying crisp at rest.
+ */
+@Composable
+fun AtelierMatchScoreGauge(
+    scoreFraction: Float,
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+    strokeWidth: Dp = 2.5.dp,
+    activeColor: Color = FitFolioThemeTokens.semantic.bronzeAccent,
+    trackColor: Color = activeColor.copy(alpha = 0.22f),
+) {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val clamped = scoreFraction.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = if (prefersReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                stiffness = FitFolioMotion.WeightedSpring.stiffness,
+            )
+        },
+        label = "matchScoreGaugeSweep",
+    )
+
+    Canvas(modifier = modifier.size(size)) {
+        val strokePx = strokeWidth.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(
+            width = (this.size.width - strokePx).coerceAtLeast(1f),
+            height = (this.size.height - strokePx).coerceAtLeast(1f),
+        )
+        drawArc(
+            color = trackColor,
+            startAngle = -225f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+        if (animatedProgress > 0.005f) {
+            drawArc(
+                color = activeColor,
+                startAngle = -225f,
+                sweepAngle = 270f * animatedProgress,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+        }
     }
 }

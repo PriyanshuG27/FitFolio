@@ -19,7 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -64,12 +68,13 @@ fun CutoutImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     slotFallback: GarmentSlot = GarmentSlot.TOP,
-    cornerRadius: Dp = 2.dp,
+    cornerRadius: Dp = 14.dp,
     contentScale: ContentScale = ContentScale.Fit,
     showFrame: Boolean = true,
     alignment: Alignment = Alignment.Center,
     innerPadding: Dp = if (showFrame) 8.dp else 4.dp,
     sharedKey: String? = null,
+    castShadow: Boolean = false,
 ) {
     val context = LocalContext.current
     val cutoutsDir = rememberCutoutsDirCompat()
@@ -117,6 +122,30 @@ fun CutoutImage(
                     .data(safeFile)
                     .crossfade(if (prefersReducedMotion) 0 else 220)
                     .build()
+            }
+            if (castShadow) {
+                val shadowAlpha = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    0.34f
+                } else {
+                    0.16f
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = contentScale,
+                    alignment = alignment,
+                    colorFilter = ColorFilter.tint(Color(0xFF1B1815), BlendMode.SrcIn),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .graphicsLayer {
+                            translationX = 5f
+                            translationY = 10f
+                            scaleX = settleScale * 1.015f
+                            scaleY = settleScale * 1.015f
+                            alpha = shadowAlpha
+                        },
+                )
             }
             AsyncImage(
                 model = request,

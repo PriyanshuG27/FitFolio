@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -120,7 +122,8 @@ fun BackupRestoreScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding(),
         ) {
             AtelierNoticeBanner(
                 text = uiState.statusMessage,
@@ -134,10 +137,11 @@ fun BackupRestoreScreen(
             )
 
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -145,11 +149,11 @@ fun BackupRestoreScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = semantic.cutoutStage,
                             border = BorderStroke(1.dp, semantic.cutoutBorder),
                             shadowElevation = 0.dp,
-                            modifier = Modifier.size(42.dp),
+                            modifier = Modifier.size(44.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -186,10 +190,11 @@ fun BackupRestoreScreen(
             }
 
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -204,9 +209,9 @@ fun BackupRestoreScreen(
                     Button(
                         onClick = onExportClick,
                         enabled = !uiState.isBusy,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
+                            defaultElevation = 1.dp,
                             pressedElevation = 0.dp,
                         ),
                         modifier = Modifier
@@ -230,10 +235,11 @@ fun BackupRestoreScreen(
             }
 
             EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
                 showTopDivider = false,
-                showBottomDivider = true,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                showBottomDivider = false,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -248,8 +254,8 @@ fun BackupRestoreScreen(
                     OutlinedButton(
                         onClick = onRestoreClick,
                         enabled = !uiState.isBusy,
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
@@ -292,9 +298,9 @@ fun BackupRestoreScreen(
             confirmButton = {
                 Button(
                     onClick = onConfirmRestore,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 0.dp,
+                        defaultElevation = 1.dp,
                         pressedElevation = 0.dp,
                     ),
                     colors = ButtonDefaults.buttonColors(

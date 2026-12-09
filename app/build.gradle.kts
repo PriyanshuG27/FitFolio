@@ -1,5 +1,6 @@
 import com.android.build.api.variant.HasHostTests
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -18,12 +19,60 @@ android {
         }
     }
 
+    val targetAbi = providers.gradleProperty("fitfolioTargetAbi").orNull
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+
+    val keystoreProps = Properties().apply {
+        val propsFile = rootProject.file("keystore.properties")
+        if (propsFile.isFile) {
+            propsFile.inputStream().use(::load)
+        }
+    }
+    val releaseStorePath = providers.gradleProperty("fitfolioKeystorePath").orNull
+        ?: keystoreProps.getProperty("storeFile")
+    val releaseStorePassword = providers.gradleProperty("fitfolioKeystorePassword").orNull
+        ?: keystoreProps.getProperty("storePassword")
+    val releaseKeyAlias = providers.gradleProperty("fitfolioKeyAlias").orNull
+        ?: keystoreProps.getProperty("keyAlias")
+    val releaseKeyPassword = providers.gradleProperty("fitfolioKeyPassword").orNull
+        ?: keystoreProps.getProperty("keyPassword")
+    val releaseStoreFile = releaseStorePath
+        ?.takeIf { it.isNotBlank() }
+        ?.let { rootProject.file(it) }
+        ?.takeIf { it.isFile }
+    val hasReleaseSigning = releaseStoreFile != null &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.fitfolio"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
         versionName = "1.0.0"
+        if (targetAbi.isNotEmpty()) {
+            ndk {
+                abiFilters.addAll(targetAbi)
+            }
+        }
     }
 
     buildTypes {
@@ -33,6 +82,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

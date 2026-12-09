@@ -408,11 +408,11 @@ class AtelierMotionComponentsTest {
 
     @Test
     fun editorialTokensAndComponentPrimitivesRenderAndRespondToInteractions() {
-        assertEquals(RoundedCornerShape(2.dp), FitFolioShapes.extraSmall)
-        assertEquals(RoundedCornerShape(4.dp), FitFolioShapes.small)
-        assertEquals(RoundedCornerShape(4.dp), FitFolioShapes.medium)
-        assertEquals(RoundedCornerShape(6.dp), FitFolioShapes.large)
-        assertEquals(RoundedCornerShape(0.dp), FitFolioShapes.extraLarge)
+        assertEquals(RoundedCornerShape(8.dp), FitFolioShapes.extraSmall)
+        assertEquals(RoundedCornerShape(12.dp), FitFolioShapes.small)
+        assertEquals(RoundedCornerShape(18.dp), FitFolioShapes.medium)
+        assertEquals(RoundedCornerShape(24.dp), FitFolioShapes.large)
+        assertEquals(RoundedCornerShape(28.dp), FitFolioShapes.extraLarge)
         assertEquals("tnum", FitFolioEditorialText.tabularSpec.fontFeatureSettings)
         assertEquals("tnum", FitFolioTypography.labelLarge.fontFeatureSettings)
         assertEquals(23, FitFolioTypography.bodyLarge.lineHeight.value.toInt())
