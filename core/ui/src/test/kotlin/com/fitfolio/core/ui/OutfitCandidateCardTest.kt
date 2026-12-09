@@ -1,17 +1,30 @@
 package com.fitfolio.core.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
@@ -24,14 +37,19 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeakestPieceDiagnosis
+import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.NeverPairDialog
 import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.OutfitCandidateCard
 import com.fitfolio.core.ui.components.SwapOnePieceBottomSheet
 import com.fitfolio.core.ui.components.SwapPreference
 import com.fitfolio.core.ui.components.SwappedLookPin
+import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.theme.DisplayStageMode
+import com.fitfolio.core.ui.theme.EditorialDeckAnchor
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.core.ui.theme.rememberEditorialDeckDragState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -493,6 +511,224 @@ class OutfitCandidateCardTest {
         composeRule.onNodeWithText("Footwear: White Court Sneaker").assertIsSelected()
         composeRule.onNodeWithText("Never Pair").performClick()
         assertEquals(listOf("op1" to "f1"), vetoedPairs)
+    }
+
+    @Test
+    fun woreThisSplitButtonPrimaryTapAndDropdownMenuActionsWork() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+        var woreClicks = 0
+        var calendarClicks = 0
+        var tripClicks = 0
+        var agentClicks = 0
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = { woreClicks++ },
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                    onScheduleOnCalendar = { calendarClicks++ },
+                    onAddToTrip = { tripClicks++ },
+                    onFixWithAgent = { agentClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Wore This").assertIsDisplayed().performClick()
+        assertEquals(1, woreClicks)
+
+        composeRule.onNodeWithTag("wore_this_split_trailing").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Schedule on Calendar").assertIsDisplayed().performClick()
+        assertEquals(1, calendarClicks)
+
+        composeRule.onNodeWithContentDescription("More wear actions").performClick()
+        composeRule.onNodeWithText("Add to Trip").assertIsDisplayed().performClick()
+        assertEquals(1, tripClicks)
+
+        composeRule.onNodeWithContentDescription("More wear actions").performClick()
+        composeRule.onNodeWithText("Fix with Agent").assertIsDisplayed().performClick()
+        assertEquals(1, agentClicks)
+    }
+
+    @Test
+    fun woreThisDropdownExposesItemsSafelyWhenOptionalCallbacksAreNull() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("wore_this_split_trailing").performClick()
+        composeRule.onNodeWithText("Schedule on Calendar").assertIsDisplayed()
+        composeRule.onNodeWithText("Add to Trip").assertIsDisplayed()
+        composeRule.onNodeWithText("Fix with Agent").assertIsDisplayed()
+    }
+
+    @Test
+    fun loadingIndicatorActiveStateRendersSafelyWithoutBlockingTestClock() {
+        val candidate = sampleOutfit(neuralScore = null, diagnosis = null)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                OutfitCandidateCard(
+                    outfit = candidate,
+                    onWoreThis = {},
+                    onSwapOnePiece = {},
+                    onNeverPair = {},
+                    edgeAiAvailable = true,
+                    isLoadingStylingTip = true,
+                    onRequestStylingTip = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Getting styling note...").assertIsDisplayed()
+    }
+
+    @Test
+    fun weatherOverrideSheetStatefulSliderPresetsAndFullColorPaletteSheetWork() {
+        var appliedTemp: Double? = null
+        var appliedPrecip: Double? = null
+        var pickedColor: ColorBucket? = null
+        var paletteDismissed = false
+        var showPalette by mutableStateOf(false)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                if (!showPalette) {
+                    WeatherOverrideSheet(
+                        currentWeather = WeatherContext(tempC = 21.0, apparentTempC = 21.0, precipProb = 10.0),
+                        onApplyWeather = { temp, precip ->
+                            appliedTemp = temp
+                            appliedPrecip = precip
+                        },
+                        onDismiss = {},
+                        cityName = "Tokyo",
+                        citySearchQuery = "Tok",
+                        isRefreshingWeather = true,
+                        isSearchingCity = true,
+                        onRefreshLiveWeather = {},
+                        onCitySearchQueryChange = {},
+                    )
+                } else {
+                    FullColorPaletteBottomSheet(
+                        title = "Choose Primary Color",
+                        selectedColor = ColorBucket.NAVY,
+                        allowClear = true,
+                        onSelectColor = { pickedColor = it },
+                        onDismiss = { paletteDismissed = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Local Weather Context").assertIsDisplayed()
+        composeRule.onNodeWithText("Syncing").assertIsDisplayed()
+        composeRule.onNodeWithText("21°C").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Cool 14°C").performClick()
+        composeRule.onNodeWithText("14°C").assertIsDisplayed()
+        composeRule.onNodeWithText("Below 16°C: requires mid/heavy top or layer").assertIsDisplayed()
+
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .performSemanticsAction(SemanticsActions.SetProgress) { action ->
+                action(27f)
+            }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("27°C").assertIsDisplayed()
+        composeRule.onNodeWithText("Above 24°C: blocks heavy winter layers").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Rainy 18°C").performClick()
+        composeRule.onNodeWithText("18°C").assertIsDisplayed()
+        composeRule.onNodeWithText("Apply Weather").performScrollTo().performClick()
+        assertEquals(18.0, appliedTemp)
+        assertEquals(75.0, appliedPrecip)
+
+        composeRule.runOnIdle { showPalette = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("20-COLOR VOCABULARY").assertIsDisplayed()
+        composeRule.onNodeWithText("Olive").performScrollTo().performClick()
+        assertEquals(ColorBucket.OLIVE, pickedColor)
+        assertTrue(paletteDismissed)
+    }
+
+    @Test
+    fun deckSwipePhysicsWorkOnCardWhileHorizontalPagerRemainsIntactForDefaultCards() {
+        val outfit1 = sampleOutfit(neuralScore = null, diagnosis = null)
+        val outfit2 = outfit1.copy(
+            footwear = outfit1.footwear.copy(id = "f2", name = "Chelsea Boot"),
+        )
+        var swipedLeftCount = 0
+        var swipedRightCount = 0
+        var currentPagerPage = 0
+        var showDeckCard by mutableStateOf(false)
+        var latestDeckSettled = EditorialDeckAnchor.REST
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+                val deckState = rememberEditorialDeckDragState()
+                currentPagerPage = pagerState.currentPage
+                latestDeckSettled = deckState.settledValue
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (!showDeckCard) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lookbook_pager"),
+                        ) { page ->
+                            OutfitCandidateCard(
+                                outfit = if (page == 0) outfit1 else outfit2,
+                                onWoreThis = {},
+                                onSwapOnePiece = {},
+                                onNeverPair = {},
+                            )
+                        }
+                    } else {
+                        OutfitCandidateCard(
+                            outfit = outfit2,
+                            onWoreThis = {},
+                            onSwapOnePiece = {},
+                            onNeverPair = {},
+                            deckDragState = deckState,
+                            onDeckSwipeLeft = { swipedLeftCount++ },
+                            onDeckSwipeRight = { swipedRightCount++ },
+                            modifier = Modifier.testTag("deck_outfit_card"),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Default cards inside HorizontalPager still allow pager swipes cleanly
+        composeRule.onNodeWithTag("lookbook_pager").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(1, currentPagerPage)
+
+        // Opt-in AnchoredDraggable deck physics handles directional swipe actions & snaps to REST
+        composeRule.runOnIdle { showDeckCard = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("deck_outfit_card").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertEquals(1, swipedRightCount)
+        assertEquals(EditorialDeckAnchor.REST, latestDeckSettled)
+
+        composeRule.onNodeWithTag("deck_outfit_card").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(1, swipedLeftCount)
+        assertEquals(EditorialDeckAnchor.REST, latestDeckSettled)
     }
 
     private fun sampleOutfit(

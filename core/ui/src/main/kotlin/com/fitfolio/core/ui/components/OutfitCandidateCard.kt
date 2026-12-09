@@ -37,17 +37,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
+import androidx.compose.material3.SplitButtonShapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -61,9 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -80,17 +84,22 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.ui.R
 import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierHeartBurstButton
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierMatchScoreGauge
 import com.fitfolio.core.ui.theme.DisplayStageMode
+import com.fitfolio.core.ui.theme.EditorialDeckDragState
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.LookArchetypeNamer
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.editorialCardDeckSwipe
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberEditorialDeckDragState
 import com.fitfolio.core.ui.theme.rememberGyroParallaxOffset
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -98,7 +107,7 @@ import kotlin.math.roundToInt
  * garment-grounded title, collapsible tabular score ledger, 4-level tap-rating tabs,
  * smart swap diagnosis, styling notes, and `4.dp` architectural actions.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OutfitCandidateCard(
     outfit: OutfitCandidate,
@@ -126,18 +135,36 @@ fun OutfitCandidateCard(
     isPlannedForToday: Boolean = false,
     enableSharedGarments: Boolean = false,
     sharedKeyPrefix: String? = null,
+    onScheduleOnCalendar: (() -> Unit)? = null,
+    onAddToTrip: (() -> Unit)? = null,
+    onFixWithAgent: (() -> Unit)? = null,
+    deckDragState: EditorialDeckDragState? = null,
+    onDeckSwipeLeft: (() -> Unit)? = null,
+    onDeckSwipeRight: (() -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     var showSlotPicker by remember { mutableStateOf(false) }
     var showScoreBreakdown by remember { mutableStateOf(false) }
+    var woreMenuExpanded by remember { mutableStateOf(false) }
+    val internalDeckDragState = deckDragState ?: rememberEditorialDeckDragState()
+    val isDeckSwipeEnabled = !isFeedbackBusy &&
+        (deckDragState != null || onDeckSwipeLeft != null || onDeckSwipeRight != null)
+    val cardDragHighlight = (abs(internalDeckDragState.dragFraction(220f)) * 1.2f).coerceIn(0f, 1f)
     val archetype = remember(outfit, laneHint) {
         LookArchetypeNamer.describe(outfit, laneHint)
     }
 
     AtelierStudioCard(
-        modifier = modifier.padding(horizontal = 16.dp),
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .editorialCardDeckSwipe(
+                state = internalDeckDragState,
+                enabled = isDeckSwipeEnabled,
+                onSwipeDismissLeft = onDeckSwipeLeft,
+                onSwipeConfirmRight = onDeckSwipeRight,
+            ),
         containerColor = semantic.studioCard,
         cornerRadius = 24.dp,
         shadowElevation = 2.dp,
@@ -307,6 +334,7 @@ fun OutfitCandidateCard(
                                     onGarmentClick = onGarmentClick,
                                     enableSharedGarments = enableSharedGarments,
                                     sharedKeyPrefix = sharedKeyPrefix,
+                                    dragHighlight = cardDragHighlight,
                                     modifier = Modifier.height(232.dp),
                                 )
                             }
@@ -642,9 +670,8 @@ fun OutfitCandidateCard(
                     modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                 ) {
                     if (isLoadingStylingTip) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
+                        AtelierLoadingIndicator(
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
@@ -720,7 +747,7 @@ fun OutfitCandidateCard(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.95f)
                         .defaultMinSize(minHeight = 48.dp)
                         .pressableScale(enabled = !isFeedbackBusy),
                 ) {
@@ -737,38 +764,132 @@ fun OutfitCandidateCard(
                     )
                 }
 
-                Button(
-                    onClick = {
-                        AtelierHaptics.confirm(view)
-                        onWoreThis()
-                    },
-                    enabled = !isFeedbackBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 1.dp,
-                        pressedElevation = 0.dp,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .pressableScale(enabled = !isFeedbackBusy),
+                val splitShape = RoundedCornerShape(4.dp)
+                val splitShapes = SplitButtonShapes(
+                    shape = splitShape,
+                    pressedShape = splitShape,
+                    checkedShape = splitShape,
+                )
+                val primarySplitColors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                )
+                val primarySplitElevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 1.dp,
+                    pressedElevation = 0.dp,
+                )
+                Box(
+                    modifier = Modifier.weight(1.5f),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_fitfolio_check),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                    SplitButtonLayout(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 2.dp,
+                        leadingButton = {
+                            SplitButtonDefaults.LeadingButton(
+                                onClick = {
+                                    AtelierHaptics.confirm(view)
+                                    onWoreThis()
+                                },
+                                enabled = !isFeedbackBusy,
+                                shapes = splitShapes,
+                                colors = primarySplitColors,
+                                elevation = primarySplitElevation,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .pressableScale(enabled = !isFeedbackBusy),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_fitfolio_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Wore This",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        trailingButton = {
+                            SplitButtonDefaults.TrailingButton(
+                                checked = woreMenuExpanded,
+                                onCheckedChange = { woreMenuExpanded = it },
+                                enabled = !isFeedbackBusy,
+                                shapes = splitShapes,
+                                colors = primarySplitColors,
+                                elevation = primarySplitElevation,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("wore_this_split_trailing"),
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (woreMenuExpanded) {
+                                            R.drawable.ic_fitfolio_chevron_up
+                                        } else {
+                                            R.drawable.ic_fitfolio_chevron_down
+                                        },
+                                    ),
+                                    contentDescription = "More wear actions",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        },
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Wore This",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    DropdownMenu(
+                        expanded = woreMenuExpanded,
+                        onDismissRequest = { woreMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Schedule on Calendar") },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_fitfolio_calendar),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            enabled = !isFeedbackBusy && onScheduleOnCalendar != null,
+                            onClick = {
+                                woreMenuExpanded = false
+                                onScheduleOnCalendar?.invoke()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Trip") },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_fitfolio_luggage),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            enabled = !isFeedbackBusy && onAddToTrip != null,
+                            onClick = {
+                                woreMenuExpanded = false
+                                onAddToTrip?.invoke()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Fix with Agent") },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_fitfolio_swap),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            enabled = !isFeedbackBusy && onFixWithAgent != null,
+                            onClick = {
+                                woreMenuExpanded = false
+                                onFixWithAgent?.invoke()
+                            },
+                        )
+                    }
                 }
 
                 Surface(
@@ -1154,9 +1275,9 @@ private fun FlatLayPieceFrame(
     garment: Garment,
     onClick: (() -> Unit)?,
     @Suppress("UNUSED_PARAMETER") tiltDegrees: Float,
+    modifier: Modifier = Modifier,
     parallaxOffset: Offset = Offset.Zero,
     parallaxDepthDp: Float = 0f,
-    modifier: Modifier = Modifier,
     sharedKey: String? = null,
 ) {
     val density = LocalDensity.current
@@ -1341,7 +1462,10 @@ fun SwapOnePieceBottomSheet(
     onSelectCandidate: (OutfitCandidate) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

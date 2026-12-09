@@ -56,6 +56,7 @@ import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import com.fitfolio.core.ui.theme.withScrollInterpolatedWeight
 
 /**
  * Editorial header with tracked bronze eyebrow, Instrument Serif display headline,
@@ -70,10 +71,16 @@ fun AtelierTopHeader(
     subtitle: String? = null,
     onBackClick: (() -> Unit)? = null,
     backEnabled: Boolean = true,
+    headlineScrollFraction: Float? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val prefersReducedMotion = rememberPrefersReducedMotion()
+    val headlineStyle = if (headlineScrollFraction != null) {
+        MaterialTheme.typography.headlineLarge.withScrollInterpolatedWeight(headlineScrollFraction)
+    } else {
+        MaterialTheme.typography.headlineLarge
+    }
     val reveal = remember { Animatable(if (prefersReducedMotion) 1f else 0f) }
     LaunchedEffect(prefersReducedMotion) {
         if (prefersReducedMotion) {
@@ -148,7 +155,7 @@ fun AtelierTopHeader(
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineLarge,
+                style = headlineStyle,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -173,7 +180,7 @@ fun AtelierTopHeader(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = headlineStyle,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

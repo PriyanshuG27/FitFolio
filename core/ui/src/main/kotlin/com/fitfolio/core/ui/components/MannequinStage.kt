@@ -1,5 +1,9 @@
 package com.fitfolio.core.ui.components
 
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
@@ -8,6 +12,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +42,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,11 +57,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -75,18 +83,97 @@ import com.fitfolio.core.model.SkinDepth
 import com.fitfolio.core.model.Undertone
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberGyroParallaxOffset
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private const val STAGE_ASPECT_RATIO = 2f / 3f
 private const val LAYER_OVERLAY_SHIFT_DP = 6
 private const val LAYER_OVERLAY_ALPHA = 0.88f
+
+internal const val MANNEQUIN_SHEEN_AGSL = """
+uniform float2 uResolution;
+uniform float4 uBaseColor;
+uniform float4 uSheenColor;
+uniform float2 uTiltOffset;
+uniform float uDragHighlight;
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / max(uResolution, float2(1.0));
+    float2 tilt = clamp(uTiltOffset, float2(-1.0), float2(1.0));
+    float2 center = float2(0.50, 0.44) + tilt * float2(0.16, 0.10);
+    float2 delta = (uv - center) * float2(1.85, 1.30);
+    float dist = clamp(length(delta), 0.0, 1.0);
+    float glow = smoothstep(0.92, 0.0, dist);
+    float tiltStrength = clamp(length(tilt) * 0.06, 0.0, 0.06);
+    float dragStrength = clamp(uDragHighlight, 0.0, 1.0) * 0.16;
+    float sheenMix = glow * (uSheenColor.a + tiltStrength + dragStrength);
+    float grain = (fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.02;
+    half3 mixed = mix(half3(uBaseColor.rgb), half3(uSheenColor.rgb), half(clamp(sheenMix, 0.0, 0.45)));
+    half3 finalRgb = clamp(mixed + half3(half(grain)), half3(0.0), half3(1.0));
+    return half4(finalRgb * half(uBaseColor.a), half(uBaseColor.a));
+}
+"""
+
+internal fun probeMannequinSheenShader(
+    shaderSource: String = MANNEQUIN_SHEEN_AGSL,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): RuntimeShader? {
+    if (sdkInt < Build.VERSION_CODES.TIRAMISU || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        return null
+    }
+    return runCatching { createRuntimeShader(shaderSource) }.getOrNull()
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun createRuntimeShader(shaderSource: String): RuntimeShader =
+    RuntimeShader(shaderSource)
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun updateMannequinSheenUniforms(
+    runtimeShader: RuntimeShader,
+    size: Size,
+    baseColor: Color,
+    sheenColor: Color,
+    tiltOffset: Offset,
+    dragHighlight: Float,
+) {
+    runtimeShader.setFloatUniform(
+        "uResolution",
+        size.width.coerceAtLeast(1f),
+        size.height.coerceAtLeast(1f),
+    )
+    runtimeShader.setFloatUniform(
+        "uBaseColor",
+        baseColor.red,
+        baseColor.green,
+        baseColor.blue,
+        baseColor.alpha,
+    )
+    runtimeShader.setFloatUniform(
+        "uSheenColor",
+        sheenColor.red,
+        sheenColor.green,
+        sheenColor.blue,
+        sheenColor.alpha,
+    )
+    runtimeShader.setFloatUniform(
+        "uTiltOffset",
+        tiltOffset.x.coerceIn(-1f, 1f),
+        tiltOffset.y.coerceIn(-1f, 1f),
+    )
+    runtimeShader.setFloatUniform(
+        "uDragHighlight",
+        dragHighlight.coerceIn(0f, 1f),
+    )
+}
 
 /**
  * Computes the normalized `[0f..1f]` horizontal alpha center-of-mass across [alphas]
@@ -277,16 +364,33 @@ private fun accessoryAnchorFor(subCategory: String?): MannequinSlotAnchor {
 
 /**
  * Editorial 2:3 boutique mannequin silhouette featuring matte obsidian resin in light theme
- * and matte alabaster plaster in dark theme, optional subtle [skinToneTint], and optional
- * [fadeFootTipsForFootwear] when shoes cover bare feet.
+ * and matte alabaster plaster in dark theme, optional subtle [skinToneTint], optional
+ * [fadeFootTipsForFootwear] when shoes cover bare feet, and an optional API 33+ AGSL
+ * paper-grain & physical-interaction sheen backdrop ([showStudioBackdrop]).
  */
 @Composable
 fun MannequinSilhouetteCanvas(
     modifier: Modifier = Modifier,
     skinToneTint: Color? = null,
     fadeFootTipsForFootwear: Boolean = false,
+    tiltOffset: Offset = Offset.Zero,
+    dragHighlight: Float = 0f,
+    showStudioBackdrop: Boolean = false,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val semantic = FitFolioThemeTokens.semantic
+    val backdropBase = semantic.cutoutStage
+    val sheenColor = semantic.bronzeAccent.copy(alpha = if (isDark) 0.06f else 0.04f)
+    val runtimeShader = remember(showStudioBackdrop) {
+        if (showStudioBackdrop) probeMannequinSheenShader() else null
+    }
+    val shaderBrush = remember(runtimeShader) {
+        if (runtimeShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { ShaderBrush(runtimeShader) }.getOrNull()
+        } else {
+            null
+        }
+    }
     val mannequinTintFilter = remember(skinToneTint, isDark) {
         if (skinToneTint == null) {
             null
@@ -307,6 +411,31 @@ fun MannequinSilhouetteCanvas(
     }
 
     Box(modifier = modifier.aspectRatio(STAGE_ASPECT_RATIO)) {
+        if (showStudioBackdrop) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                if (runtimeShader != null &&
+                    shaderBrush != null &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ) {
+                    val drawn = runCatching {
+                        updateMannequinSheenUniforms(
+                            runtimeShader = runtimeShader,
+                            size = size,
+                            baseColor = backdropBase,
+                            sheenColor = sheenColor,
+                            tiltOffset = tiltOffset,
+                            dragHighlight = dragHighlight,
+                        )
+                        drawRect(brush = shaderBrush)
+                    }.isSuccess
+                    if (!drawn) {
+                        drawRect(color = backdropBase)
+                    }
+                } else {
+                    drawRect(color = backdropBase)
+                }
+            }
+        }
         val mannequinImageModifier = if (fadeFootTipsForFootwear) {
             Modifier
                 .fillMaxSize()
@@ -355,6 +484,7 @@ fun MannequinStage(
     skinToneTint: Color? = null,
     enableSharedGarments: Boolean = false,
     sharedKeyPrefix: String? = null,
+    dragHighlight: Float = 0f,
 ) {
     val shouldShare = enableSharedGarments || !sharedKeyPrefix.isNullOrBlank()
     fun sharedKeyFor(garment: Garment): String? =
@@ -380,6 +510,9 @@ fun MannequinStage(
         MannequinSilhouetteCanvas(
             skinToneTint = skinToneTint,
             fadeFootTipsForFootwear = true,
+            tiltOffset = parallaxNorm,
+            dragHighlight = dragHighlight,
+            showStudioBackdrop = true,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(0f)
@@ -534,6 +667,55 @@ fun MannequinStudioStage(
             .clipToBounds(),
     ) {
         val density = LocalDensity.current
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+        val parallaxNorm by rememberGyroParallaxOffset()
+        val activeDragFraction by remember(
+            layerPagerState,
+            topPagerState,
+            bottomPagerState,
+            onePiecePagerState,
+            footwearPagerState,
+            accessoryPagerState,
+            isOnePieceMode,
+        ) {
+            derivedStateOf {
+                val maxOffset = buildList {
+                    add(abs(layerPagerState.currentPageOffsetFraction))
+                    if (isOnePieceMode && onePiecePagerState != null) {
+                        add(abs(onePiecePagerState.currentPageOffsetFraction))
+                    } else {
+                        add(abs(topPagerState.currentPageOffsetFraction))
+                        add(abs(bottomPagerState.currentPageOffsetFraction))
+                    }
+                    add(abs(footwearPagerState.currentPageOffsetFraction))
+                    if (accessoryPagerState != null) {
+                        add(abs(accessoryPagerState.currentPageOffsetFraction))
+                    }
+                }.maxOrNull() ?: 0f
+                val isDragging = layerPagerState.isScrollInProgress ||
+                    footwearPagerState.isScrollInProgress ||
+                    (isOnePieceMode && onePiecePagerState?.isScrollInProgress == true) ||
+                    (!isOnePieceMode && (topPagerState.isScrollInProgress || bottomPagerState.isScrollInProgress)) ||
+                    (accessoryPagerState?.isScrollInProgress == true)
+                when {
+                    maxOffset > 0.01f -> (0.35f + maxOffset * 1.3f).coerceIn(0f, 1f)
+                    isDragging -> 0.45f
+                    else -> 0f
+                }
+            }
+        }
+        val dragHighlight by animateFloatAsState(
+            targetValue = activeDragFraction,
+            animationSpec = if (prefersReducedMotion) {
+                snap()
+            } else {
+                tween(durationMillis = 160, easing = FitFolioMotion.EditorialEase)
+            },
+            label = "studioDragHighlight",
+        )
+        if (accessoryPagerState != null) {
+            PagerSnapHapticEffect(pagerState = accessoryPagerState)
+        }
         val stageW = if (maxWidth != Dp.Infinity) maxWidth else 260.dp
         val stageH = if (maxHeight != Dp.Infinity) maxHeight else 390.dp
         val stageWPx = with(density) { stageW.toPx() }
@@ -543,6 +725,9 @@ fun MannequinStudioStage(
         MannequinSilhouetteCanvas(
             skinToneTint = skinToneTint,
             fadeFootTipsForFootwear = true,
+            tiltOffset = parallaxNorm,
+            dragHighlight = dragHighlight,
+            showStudioBackdrop = true,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(0f),
@@ -915,6 +1100,19 @@ fun MannequinGarmentLayer(
 }
 
 @Composable
+private fun PagerSnapHapticEffect(pagerState: PagerState) {
+    val view = LocalView.current
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                AtelierHaptics.segmentTick(view)
+            }
+    }
+}
+
+@Composable
 private fun StudioPagerBand(
     slot: GarmentSlot,
     items: List<Garment?>,
@@ -925,6 +1123,7 @@ private fun StudioPagerBand(
     onGarmentTap: ((Garment) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    PagerSnapHapticEffect(pagerState = pagerState)
     val semantic = FitFolioThemeTokens.semantic
     val scope = rememberCoroutineScope()
     val safeIndex = if (items.isNotEmpty()) pagerState.currentPage.coerceIn(0, items.lastIndex) else -1

@@ -1,15 +1,22 @@
 package com.fitfolio.core.ui
 
+import android.graphics.Bitmap
+import android.os.Build
+import android.widget.FrameLayout
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.Garment
@@ -28,11 +36,18 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.MANNEQUIN_SHEEN_AGSL
 import com.fitfolio.core.ui.components.MannequinStage
 import com.fitfolio.core.ui.components.MannequinStudioStage
 import com.fitfolio.core.ui.components.mannequinSlotAnchorFor
+import com.fitfolio.core.ui.components.probeMannequinSheenShader
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.FitFolioTheme
+import com.fitfolio.core.ui.theme.LocalCutoutsDir
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,6 +55,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h1200dp-xhdpi")
@@ -305,6 +322,125 @@ class MannequinStageTest {
         composeRule.onNodeWithContentDescription("Lock One-Piece").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Unlock One-Piece").assertIsDisplayed()
+    }
+
+    @Test
+    fun mannequinSheenAgslProbeSafelyFallsBackAndExcludesIdleBreathing() {
+        assertTrue(MANNEQUIN_SHEEN_AGSL.contains("uTiltOffset"))
+        assertTrue(MANNEQUIN_SHEEN_AGSL.contains("uDragHighlight"))
+        assertTrue(MANNEQUIN_SHEEN_AGSL.contains("0.02"))
+        assertFalse(MANNEQUIN_SHEEN_AGSL.contains("uBreathe"))
+
+        assertNull(probeMannequinSheenShader(sdkInt = Build.VERSION_CODES.S_V2))
+        assertNull(probeMannequinSheenShader(shaderSource = "invalid { shader", sdkInt = 35))
+        // Probing valid AGSL in Robolectric never throws (returns RuntimeShader or null cleanly)
+        runCatching { probeMannequinSheenShader(sdkInt = Build.VERSION_CODES.TIRAMISU) }.getOrThrow()
+    }
+
+    @Test
+    fun mannequinStudioStageEmitsSegmentTickHapticOnPagerSnap() {
+        val top1 = garment("t1", "White Tee", GarmentSlot.TOP)
+        val top2 = garment("t2", "Black Polo", GarmentSlot.TOP)
+        val bottom = garment("b1", "Beige Chinos", GarmentSlot.BOTTOM)
+        val shoe = garment("f1", "White Sneakers", GarmentSlot.FOOTWEAR)
+        val recordedHaptics = mutableListOf<Int>()
+        val spyView = object : FrameLayout(ApplicationProvider.getApplicationContext()) {
+            override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                recordedHaptics.add(feedbackConstant)
+                return true
+            }
+        }
+
+        composeRule.setContent {
+            val layerPager = rememberPagerState(initialPage = 0) { 1 }
+            val topPager = rememberPagerState(initialPage = 0) { 2 }
+            val bottomPager = rememberPagerState(initialPage = 0) { 1 }
+            val footwearPager = rememberPagerState(initialPage = 0) { 1 }
+
+            CompositionLocalProvider(LocalView provides spyView) {
+                FitFolioTheme(darkTheme = false) {
+                    MannequinStudioStage(
+                        layerItems = listOf(null),
+                        layerPagerState = layerPager,
+                        layerLocked = false,
+                        onToggleLayerLock = {},
+                        topItems = listOf(top1, top2),
+                        topPagerState = topPager,
+                        topLocked = false,
+                        onToggleTopLock = {},
+                        bottomItems = listOf(bottom),
+                        bottomPagerState = bottomPager,
+                        bottomLocked = false,
+                        onToggleBottomLock = {},
+                        footwearItems = listOf(shoe),
+                        footwearPagerState = footwearPager,
+                        footwearLocked = false,
+                        onToggleFootwearLock = {},
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertTrue(recordedHaptics.isEmpty())
+
+        composeRule.onNodeWithContentDescription("Next Top").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(AtelierHaptics.resolveSegmentTickConstant()), recordedHaptics)
+    }
+
+    @Test
+    fun cutoutImageWithCastShadowRendersAllSixGarmentSlotsCleanly() {
+        assertCutoutShadowSlotsRenderCleanly()
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun cutoutImageApi28ShadowFallbackRendersAllSixGarmentSlotsCleanly() {
+        assertCutoutShadowSlotsRenderCleanly()
+    }
+
+    private fun assertCutoutShadowSlotsRenderCleanly() {
+        val cutoutsDir = File(
+            ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir,
+            "test_cutouts_${System.nanoTime()}",
+        ).apply { mkdirs() }
+        val sampleFile = File(cutoutsDir, "sample_cutout.webp")
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.argb(255, 40, 40, 40))
+        FileOutputStream(sampleFile).use { out ->
+            @Suppress("DEPRECATION")
+            bmp.compress(Bitmap.CompressFormat.WEBP, 90, out)
+        }
+        bmp.recycle()
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(LocalCutoutsDir provides cutoutsDir) {
+                    FitFolioTheme(darkTheme = true) {
+                        Column {
+                            GarmentSlot.entries.forEach { slot ->
+                                CutoutImage(
+                                    imageCutoutPath = "sample_cutout.webp",
+                                    contentDescription = "Cutout_${slot.name}",
+                                    slotFallback = slot,
+                                    castShadow = true,
+                                    modifier = Modifier.size(48.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            composeRule.waitForIdle()
+            GarmentSlot.entries.forEach { slot ->
+                composeRule.onNodeWithContentDescription("Cutout_${slot.name}").assertIsDisplayed()
+            }
+        } finally {
+            cutoutsDir.deleteRecursively()
+        }
     }
 
     private fun sampleOutfit(withLayer: Boolean): OutfitCandidate {
