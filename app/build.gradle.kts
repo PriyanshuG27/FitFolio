@@ -171,6 +171,9 @@ dependencies {
 
     implementation(libs.nav3.runtime)
     implementation(libs.nav3.ui)
+    implementation(libs.compose.adaptive.navigation3)
+    implementation(libs.haze)
+    implementation(libs.haze.glass)
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.hilt.android)

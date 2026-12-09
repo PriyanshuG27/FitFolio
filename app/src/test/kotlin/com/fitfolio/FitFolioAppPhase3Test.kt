@@ -7,19 +7,34 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.navigation3.runtime.NavKey
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.feature.onboarding.FitFolioOnboardingPreferences
+import com.fitfolio.navigation.AddGarmentKey
+import com.fitfolio.navigation.CalendarKey
+import com.fitfolio.navigation.DockCommandAction
+import com.fitfolio.navigation.DockShadowElevation
+import com.fitfolio.navigation.DockTopDividerThickness
+import com.fitfolio.navigation.MannequinStudioKey
 import com.fitfolio.navigation.MorningFeedKey
 import com.fitfolio.navigation.OnboardingKey
+import com.fitfolio.navigation.PackingKey
+import com.fitfolio.navigation.SettingsKey
 import com.fitfolio.navigation.StartupGateViewModel
+import com.fitfolio.navigation.StoreScannerKey
+import com.fitfolio.navigation.WardrobeKey
 import com.fitfolio.navigation.atelierForwardTransition
 import com.fitfolio.navigation.atelierPopTransition
+import com.fitfolio.navigation.dispatchDockCommandAction
+import com.fitfolio.navigation.resolveDockCommandTarget
 import com.fitfolio.navigation.resolveInitialBackStack
+import com.fitfolio.navigation.supportsHazeGlass
 import com.fitfolio.widget.FitFolioWidgetReceiver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +66,7 @@ class FitFolioAppPhase3Test {
             PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS,
         )
         val permissions = packageInfo.requestedPermissions?.toSet().orEmpty()
+        assertTrue(permissions.contains("android.permission.POST_PROMOTED_NOTIFICATIONS"))
         assertFalse(permissions.contains(android.Manifest.permission.READ_MEDIA_IMAGES))
         assertFalse(permissions.contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
         assertFalse(permissions.contains(android.Manifest.permission.RECORD_AUDIO))
@@ -135,6 +151,41 @@ class FitFolioAppPhase3Test {
         val rightEdgePredictivePop = atelierPopTransition(prefersReducedMotion = false, swipeEdge = 1)
         assertNotEquals(EnterTransition.None, rightEdgePredictivePop.targetContentEnter)
         assertNotEquals(ExitTransition.None, rightEdgePredictivePop.initialContentExit)
+    }
+
+    @Test
+    fun hazeGlassRequiresApi33AndDockUsesZeroShadowWithOneDpDivider() {
+        assertFalse(supportsHazeGlass(24))
+        assertFalse(supportsHazeGlass(32))
+        assertTrue(supportsHazeGlass(33))
+        assertTrue(supportsHazeGlass(35))
+        assertEquals(0.dp, DockShadowElevation)
+        assertEquals(1.dp, DockTopDividerThickness)
+    }
+
+    @Test
+    fun dockCommandRouterMapsQueriesAndQuickActionsCleanly() {
+        assertEquals(WardrobeKey, resolveDockCommandTarget("linen blazer"))
+        assertEquals(MorningFeedKey, resolveDockCommandTarget("ask stylist for rain outfit"))
+        assertEquals(AddGarmentKey, resolveDockCommandTarget("batch import shirts"))
+        assertEquals(MannequinStudioKey(), resolveDockCommandTarget("open mannequin studio"))
+        assertEquals(CalendarKey, resolveDockCommandTarget("weekly schedule calendar"))
+        assertEquals(StoreScannerKey, resolveDockCommandTarget("buy check navy trousers"))
+        assertEquals(PackingKey, resolveDockCommandTarget("trip packing list"))
+        assertEquals(SettingsKey, resolveDockCommandTarget("app settings"))
+
+        val stack = mutableListOf<NavKey>(MorningFeedKey)
+        dispatchDockCommandAction(stack, DockCommandAction.SubmitQuery("   "))
+        assertEquals(listOf<NavKey>(MorningFeedKey), stack)
+
+        dispatchDockCommandAction(stack, DockCommandAction.SearchWardrobe)
+        assertEquals(listOf<NavKey>(MorningFeedKey, WardrobeKey), stack)
+
+        dispatchDockCommandAction(stack, DockCommandAction.AskStylist)
+        assertEquals(listOf<NavKey>(MorningFeedKey), stack)
+
+        dispatchDockCommandAction(stack, DockCommandAction.OpenBatchAdd)
+        assertEquals(listOf<NavKey>(MorningFeedKey, AddGarmentKey), stack)
     }
 
     private class FakeGateModelManager : ModelManager {
