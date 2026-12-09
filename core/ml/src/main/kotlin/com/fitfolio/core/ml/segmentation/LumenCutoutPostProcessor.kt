@@ -21,7 +21,26 @@ internal object LumenCutoutPostProcessor {
     const val SCALE_1024 = 0.99369f
     const val SCALE_640 = 0.99515f
     private const val MIN_FOREGROUND_FRACTION = 0.01f
-    private const val MASK_ALPHA_THRESHOLD = 128
+    internal const val ALPHA_HARD_BACKGROUND = 20
+    internal const val ALPHA_SOFT_TRANSITION_END = 56
+    internal const val ALPHA_BOUNDARY_DECONTAM_MAX = 235
+    private const val MIN_DECONTAM_DENOM = 0.25f
+
+    internal fun softAlphaRamp(rawAlpha: Int): Int {
+        val clamped = rawAlpha.coerceIn(0, 255)
+        return when {
+            clamped <= ALPHA_HARD_BACKGROUND -> 0
+            clamped < ALPHA_SOFT_TRANSITION_END -> {
+                val t = (clamped - ALPHA_HARD_BACKGROUND).toFloat() /
+                    (ALPHA_SOFT_TRANSITION_END - ALPHA_HARD_BACKGROUND).toFloat()
+                val smooth = t * t * (3.0f - 2.0f * t)
+                (smooth * ALPHA_SOFT_TRANSITION_END.toFloat())
+                    .roundToInt()
+                    .coerceIn(0, ALPHA_SOFT_TRANSITION_END)
+            }
+            else -> clamped
+        }
+    }
 
     internal data class LetterboxBox(
         val offsetX: Int,
@@ -130,12 +149,12 @@ internal object LumenCutoutPostProcessor {
                 val mTop = m00 + (m10 - m00) * wx
                 val mBot = m01 + (m11 - m01) * wx
                 val maskVal = mTop + (mBot - mTop) * wy
-                val alpha = (maskVal * 255.0f).roundToInt().coerceIn(0, 255)
-                if (alpha >= MASK_ALPHA_THRESHOLD) {
+                val rawAlpha = (maskVal * 255.0f).roundToInt().coerceIn(0, 255)
+                val softAlpha = softAlphaRamp(rawAlpha)
+                if (softAlpha > 0) {
                     foregroundCount++
                     val rgb = srcPixels[rowOffset + x] and 0x00FFFFFF
-                    val effectiveAlpha = max(alpha, 205)
-                    outPixels[rowOffset + x] = (effectiveAlpha shl 24) or rgb
+                    outPixels[rowOffset + x] = (softAlpha shl 24) or rgb
                 } else {
                     outPixels[rowOffset + x] = Color.TRANSPARENT
                 }
@@ -145,8 +164,84 @@ internal object LumenCutoutPostProcessor {
         val fraction = foregroundCount.toFloat() / (srcW * srcH).toFloat()
         if (fraction < MIN_FOREGROUND_FRACTION) return null
 
+        decontaminateBoundarySpill(
+            srcPixels = srcPixels,
+            outPixels = outPixels,
+            width = srcW,
+            height = srcH,
+        )
+
         val outBitmap = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
         outBitmap.setPixels(outPixels, 0, srcW, 0, 0, srcW, srcH)
         return outBitmap
+    }
+
+    /**
+     * Unmixes background color spill on semi-transparent boundary pixels (`20 <= alpha <= 235`)
+     * using nearby transparent background pixels that originally had opaque source alpha (`> 20`),
+     * mutating [outPixels] in place with zero extra full-bitmap allocations.
+     */
+    internal fun decontaminateBoundarySpill(
+        srcPixels: IntArray,
+        outPixels: IntArray,
+        width: Int,
+        height: Int,
+    ) {
+        if (width <= 0 || height <= 0 || outPixels.size < width * height || srcPixels.size < width * height) {
+            return
+        }
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val idx = rowOffset + x
+                val outPixel = outPixels[idx]
+                val alpha = (outPixel ushr 24) and 0xFF
+                if (alpha < ALPHA_HARD_BACKGROUND || alpha > ALPHA_BOUNDARY_DECONTAM_MAX) continue
+
+                var bgR = 0
+                var bgG = 0
+                var bgB = 0
+                var bgCount = 0
+
+                val yStart = max(0, y - 2)
+                val yEnd = min(height - 1, y + 2)
+                val xStart = max(0, x - 2)
+                val xEnd = min(width - 1, x + 2)
+                for (ny in yStart..yEnd) {
+                    val nRow = ny * width
+                    for (nx in xStart..xEnd) {
+                        val nIdx = nRow + nx
+                        val nOutAlpha = (outPixels[nIdx] ushr 24) and 0xFF
+                        if (nOutAlpha >= ALPHA_HARD_BACKGROUND) continue
+                        val nSrc = srcPixels[nIdx]
+                        val nSrcAlpha = (nSrc ushr 24) and 0xFF
+                        // Skip pre-cleared transparent pixels (srcAlpha <= 20) so synthetic RGBA tests don't unmix black.
+                        if (nSrcAlpha <= ALPHA_HARD_BACKGROUND) continue
+                        bgR += (nSrc ushr 16) and 0xFF
+                        bgG += (nSrc ushr 8) and 0xFF
+                        bgB += nSrc and 0xFF
+                        bgCount++
+                    }
+                }
+                if (bgCount == 0) continue
+
+                val meanBgR = bgR.toFloat() / bgCount.toFloat()
+                val meanBgG = bgG.toFloat() / bgCount.toFloat()
+                val meanBgB = bgB.toFloat() / bgCount.toFloat()
+                val a = alpha.toFloat() / 255.0f
+                val oneMinusA = 1.0f - a
+                val denom = max(a, MIN_DECONTAM_DENOM)
+
+                val obsR = ((outPixel ushr 16) and 0xFF).toFloat()
+                val obsG = ((outPixel ushr 8) and 0xFF).toFloat()
+                val obsB = (outPixel and 0xFF).toFloat()
+
+                val fgR = ((obsR - oneMinusA * meanBgR) / denom).roundToInt().coerceIn(0, 255)
+                val fgG = ((obsG - oneMinusA * meanBgG) / denom).roundToInt().coerceIn(0, 255)
+                val fgB = ((obsB - oneMinusA * meanBgB) / denom).roundToInt().coerceIn(0, 255)
+
+                outPixels[idx] = (alpha shl 24) or (fgR shl 16) or (fgG shl 8) or fgB
+            }
+        }
     }
 }

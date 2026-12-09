@@ -144,7 +144,7 @@ object CielabColorExtractor {
             .sortedBy { (_, proto) -> lab.squaredDistanceTo(proto) }
             .map { (bucket, _) -> bucket }
 
-    private fun linearizeSrgbChannel(c: Double): Double =
+    internal fun linearizeSrgbChannel(c: Double): Double =
         if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
 
     private fun labPivot(t: Double): Double =

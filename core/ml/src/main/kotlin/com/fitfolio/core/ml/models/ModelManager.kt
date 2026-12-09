@@ -56,6 +56,7 @@ interface ModelManager {
     fun getActiveVisionModelKind(): ModelKind
     fun setActiveVisionModelKind(kind: ModelKind)
     fun isLumenCutoutEnabled(): Boolean = false
+    fun isLumenCutoutDisabledByUser(): Boolean = false
     fun setLumenCutoutEnabled(enabled: Boolean) {}
     fun isEdgeAiEnabled(): Boolean = true
     fun setEdgeAiEnabled(enabled: Boolean) {}
@@ -137,8 +138,16 @@ class DefaultModelManager @Inject constructor(
         refreshStatus()
     }
 
-    override fun isLumenCutoutEnabled(): Boolean =
-        prefs.getBoolean(KEY_LUMEN_CUTOUT_ENABLED, false)
+    override fun isLumenCutoutDisabledByUser(): Boolean =
+        prefs.contains(KEY_LUMEN_CUTOUT_ENABLED) &&
+            !prefs.getBoolean(KEY_LUMEN_CUTOUT_ENABLED, true)
+
+    override fun isLumenCutoutEnabled(): Boolean {
+        if (prefs.contains(KEY_LUMEN_CUTOUT_ENABLED)) {
+            return prefs.getBoolean(KEY_LUMEN_CUTOUT_ENABLED, false)
+        }
+        return isModelPresentOnDisk(ModelKind.LUMEN_CUTOUT)
+    }
 
     override fun setLumenCutoutEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_LUMEN_CUTOUT_ENABLED, enabled).apply()

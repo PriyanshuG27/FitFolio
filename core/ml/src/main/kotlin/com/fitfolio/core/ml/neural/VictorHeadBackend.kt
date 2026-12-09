@@ -16,15 +16,24 @@ data class VictorRawOutput(
 }
 
 /**
- * Backend abstraction over LiteRT 2.4.0 `CompiledModel` for VICTOR[MTL] compatibility & MID inference.
+ * Backend abstraction over LiteRT 2.4 `CompiledModel` for both legacy 4-slot VICTOR[MTL]
+ * and 6-token Pre-LN `OutfitTransformerLite` compatibility + Mismatching Item Detection.
  * Allows Robolectric/JVM unit tests to exercise scoring and dimension/fallback guards without native `.so`.
  */
 interface VictorHeadBackend : AutoCloseable {
     val isLoaded: Boolean
     val expectedEmbeddingDim: Int
         get() = Float16Codec.EMBEDDING_DIMENSIONS
+    val isTransformerLite: Boolean
+        get() = false
 
     fun infer(slotEmbeddings: FloatArray, slotMask: FloatArray): VictorRawOutput?
+
+    fun inferTransformer(
+        slotEmbeddings: FloatArray,
+        slotMask: FloatArray,
+        isOnePiece: Boolean,
+    ): VictorRawOutput? = null
 
     override fun close() {}
 }

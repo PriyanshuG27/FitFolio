@@ -80,10 +80,15 @@ class OutfitPhotoSplitter internal constructor(
                     refinedBitmaps.add(refinedCutout)
                 }
 
-                val width = refinedCutout.width
-                val height = refinedCutout.height
+                val studioCutout = com.fitfolio.core.ml.color.StudioLightingNormalizer.normalizeCutoutBitmap(refinedCutout)
+                if (studioCutout !== refinedCutout) {
+                    refinedBitmaps.add(studioCutout)
+                }
+
+                val width = studioCutout.width
+                val height = studioCutout.height
                 val pixels = IntArray(width * height)
-                refinedCutout.getPixels(pixels, 0, width, 0, 0, width, height)
+                studioCutout.getPixels(pixels, 0, width, 0, 0, width, height)
 
                 val colorSummary = runCatching {
                     CielabColorExtractor.extractColors(pixels, width, height)
@@ -98,7 +103,7 @@ class OutfitPhotoSplitter internal constructor(
                     cutoutsDir = storagePaths.cutoutsDir,
                     relativeName = safeName,
                 )
-                writeWebp(refinedCutout, targetFile)
+                writeWebp(studioCutout, targetFile)
                 createdFiles.add(targetFile)
 
                 val allowedSlots = when (part.slotHint) {
@@ -117,7 +122,7 @@ class OutfitPhotoSplitter internal constructor(
                         garmentId = garmentId,
                         cutoutName = safeName,
                         file = targetFile,
-                        cutoutBitmap = refinedCutout,
+                        cutoutBitmap = studioCutout,
                         part = part,
                         colorSummary = colorSummary,
                         allowedSlots = allowedSlots,

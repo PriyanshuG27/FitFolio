@@ -10,7 +10,11 @@ enum class ModelKind {
     SEGFORMER_B3_FASHION,
     LUMEN_CUTOUT,
     FACE_LANDMARKER,
+    POSE_LANDMARKER,
     SMOLVLM2_500M,
+    FUNCTION_GEMMA_270M,
+    GEMMA_4_E2B,
+    MOONSHINE_TINY,
 }
 
 data class ModelVariantChecksum(
@@ -46,7 +50,17 @@ data class ModelSpec(
     val acceptedPreStagedVariants: List<ModelVariantChecksum> = emptyList(),
     val isChecksumVerified: Boolean = true,
     val bundledAssetPath: String? = null,
+    val maxDownloadBytes: Long = maxOf(
+        ModelCatalog.MAX_MODEL_DOWNLOAD_BYTES,
+        primaryChecksum.expectedSizeBytes,
+    ),
 ) {
+    init {
+        require(maxDownloadBytes >= primaryChecksum.expectedSizeBytes) {
+            "maxDownloadBytes ($maxDownloadBytes) must be >= expectedSizeBytes (${primaryChecksum.expectedSizeBytes})"
+        }
+    }
+
     val allAcceptedChecksums: List<ModelVariantChecksum> =
         listOf(primaryChecksum) + acceptedPreStagedVariants
 }
@@ -64,6 +78,7 @@ object ModelCatalog {
     const val LUMEN_CUTOUT_REVISION = "857cd3bd0918c17abf4690d265dc36f51cf01931"
     const val FACE_LANDMARKER_REVISION = "cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1"
     const val SMOLVLM2_REVISION = "0243cfa30742de1eb0d43e143199439b32e99260"
+    const val UNVERIFIED_SHA256_PLACEHOLDER = "0000000000000000000000000000000000000000000000000000000000000000"
 
     val FASHION_SIGLIP_Q4F16 = ModelSpec(
         kind = ModelKind.FASHION_SIGLIP_Q4F16,
@@ -159,6 +174,59 @@ object ModelCatalog {
             expectedSizeBytes = 363_085_824L,
             sha256Hex = "7b432bbc0a5c54ba15ecb2f039a7711c1cfb1fe38badec01397a076b5043f74e",
         ),
+        maxDownloadBytes = 512L * 1024L * 1024L,
+    )
+
+    val FUNCTION_GEMMA_270M = ModelSpec(
+        kind = ModelKind.FUNCTION_GEMMA_270M,
+        displayName = "FunctionGemma 270M-it (LiteRT-LM JSON Tool Router)",
+        fileName = "functiongemma-270m-it.litertlm",
+        downloadUrl = "https://huggingface.co/google/functiongemma-270m-it/resolve/main/functiongemma-270m-it.litertlm",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 285_000_000L,
+            sha256Hex = UNVERIFIED_SHA256_PLACEHOLDER,
+        ),
+        isChecksumVerified = false,
+        maxDownloadBytes = 512L * 1024L * 1024L,
+    )
+
+    val GEMMA_4_E2B = ModelSpec(
+        kind = ModelKind.GEMMA_4_E2B,
+        displayName = "Gemma 4 E2B-it Multimodal Vision+Audio (LiteRT-LM)",
+        fileName = "gemma-4-E2B-it.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 1_580_000_000L,
+            sha256Hex = UNVERIFIED_SHA256_PLACEHOLDER,
+        ),
+        isChecksumVerified = false,
+        maxDownloadBytes = 3_000_000_000L,
+    )
+
+    val MOONSHINE_TINY = ModelSpec(
+        kind = ModelKind.MOONSHINE_TINY,
+        displayName = "Moonshine Tiny Offline ASR",
+        fileName = "moonshine_tiny_int8.onnx",
+        downloadUrl = "https://huggingface.co/UsefulSensors/moonshine/resolve/main/onnx/merged/tiny/quantized/encoder_model.onnx",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 28_000_000L,
+            sha256Hex = UNVERIFIED_SHA256_PLACEHOLDER,
+        ),
+        isChecksumVerified = false,
+        maxDownloadBytes = 128L * 1024L * 1024L,
+    )
+
+    val POSE_LANDMARKER = ModelSpec(
+        kind = ModelKind.POSE_LANDMARKER,
+        displayName = "MediaPipe Pose Landmarker (Lite)",
+        fileName = "pose_landmarker_lite.task",
+        downloadUrl = "https://huggingface.co/litert-community/MediaPipe-PoseLandmarker/resolve/main/pose_landmarker_lite.task",
+        primaryChecksum = ModelVariantChecksum(
+            expectedSizeBytes = 5_800_000L,
+            sha256Hex = UNVERIFIED_SHA256_PLACEHOLDER,
+        ),
+        isChecksumVerified = false,
+        maxDownloadBytes = 64L * 1024L * 1024L,
     )
 
     private val byKind: Map<ModelKind, ModelSpec> = mapOf(
@@ -169,7 +237,11 @@ object ModelCatalog {
         ModelKind.SEGFORMER_B3_FASHION to SEGFORMER_B3_FASHION,
         ModelKind.LUMEN_CUTOUT to LUMEN_CUTOUT,
         ModelKind.FACE_LANDMARKER to FACE_LANDMARKER,
+        ModelKind.POSE_LANDMARKER to POSE_LANDMARKER,
         ModelKind.SMOLVLM2_500M to SMOLVLM2_500M,
+        ModelKind.FUNCTION_GEMMA_270M to FUNCTION_GEMMA_270M,
+        ModelKind.GEMMA_4_E2B to GEMMA_4_E2B,
+        ModelKind.MOONSHINE_TINY to MOONSHINE_TINY,
     )
 
     fun specFor(kind: ModelKind): ModelSpec = byKind.getValue(kind)

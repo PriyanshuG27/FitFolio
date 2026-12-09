@@ -60,15 +60,21 @@ kotlin {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:database"))
+    implementation(project(":core:scoring"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.exifinterface)
     implementation(libs.mlkit.subject.seg)
     implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.genai.speech)
     implementation(libs.litertlm.android)
     implementation(libs.onnxruntime.qnn)
     implementation(libs.litert)
     implementation(libs.litert.gpu)
+    implementation(libs.litert.npu.google.tensor)
+    implementation(libs.litert.npu.qualcomm)
+    implementation(libs.litert.npu.mediatek)
     implementation(libs.mediapipe.vision)
 
     implementation(libs.camerax.core)

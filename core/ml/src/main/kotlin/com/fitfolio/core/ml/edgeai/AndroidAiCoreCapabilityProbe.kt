@@ -54,7 +54,10 @@ class AndroidAiCoreCapabilityProbe @Inject constructor(
         if (aiCoreStatus == EdgeAiCapability.AVAILABLE) {
             return EdgeAiCapability.AVAILABLE
         }
-        if (modelManager.isModelPresentOnDisk(ModelKind.SMOLVLM2_500M)) {
+        if (modelManager.isModelPresentOnDisk(ModelKind.GEMMA_4_E2B) ||
+            modelManager.isModelPresentOnDisk(ModelKind.SMOLVLM2_500M) ||
+            modelManager.isModelPresentOnDisk(ModelKind.FUNCTION_GEMMA_270M)
+        ) {
             return EdgeAiCapability.AVAILABLE
         }
         if (aiCoreStatus == EdgeAiCapability.DOWNLOADABLE) {
