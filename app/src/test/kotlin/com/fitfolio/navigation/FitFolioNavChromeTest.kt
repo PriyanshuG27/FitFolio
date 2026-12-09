@@ -2,6 +2,7 @@ package com.fitfolio.navigation
 
 import android.content.Context
 import android.provider.Settings
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -13,28 +14,33 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
 import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -71,15 +77,18 @@ class FitFolioNavChromeTest {
     fun groundedBottomBarGlidesUnderlineEmitsInactiveTabHapticsAndRemovesOrbAura() {
         var currentKey by mutableStateOf<FitFolioNavKey>(MorningFeedKey)
         var addGarmentClicks = 0
-        val performedHaptics = mutableListOf<HapticFeedbackType>()
-        val recordingHaptics = object : HapticFeedback {
-            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                performedHaptics.add(hapticFeedbackType)
+        val performedHaptics = mutableListOf<Int>()
+        val spyView = object : FrameLayout(appContext) {
+            override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                performedHaptics.add(feedbackConstant)
+                return true
             }
         }
+        var expectedDividerPx = 0f
 
         composeRule.setContent {
-            CompositionLocalProvider(LocalHapticFeedback provides recordingHaptics) {
+            expectedDividerPx = with(LocalDensity.current) { DockTopDividerThickness.toPx() }
+            CompositionLocalProvider(LocalView provides spyView) {
                 FitFolioTheme(darkTheme = false) {
                     AtelierFloatingBottomDock(
                         currentKey = currentKey,
@@ -91,7 +100,12 @@ class FitFolioNavChromeTest {
         }
 
         composeRule.waitForIdle()
+        assertEquals(0.dp, DockShadowElevation)
         composeRule.onNodeWithTag("atelier_floating_bottom_dock").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_top_divider").assertIsDisplayed()
+        val dividerBounds = composeRule.onNodeWithTag("dock_top_divider").fetchSemanticsNode().boundsInRoot
+        assertEquals(expectedDividerPx, dividerBounds.height, 0.5f)
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
         composeRule.onNodeWithText("Today").assertIsDisplayed()
         composeRule.onNodeWithText("Closet").assertIsDisplayed()
         composeRule.onNodeWithText("Calendar").assertIsDisplayed()
@@ -115,16 +129,16 @@ class FitFolioNavChromeTest {
         assertTrue(abs(morningCapsule.height - morningBounds.height) <= 2f)
         assertTrue(abs(morningCapsule.bottom - morningBounds.bottom) <= 2f)
 
-        // Tapping the already-selected tab should not emit TextHandleMove haptic
+        // Tapping the already-selected tab should not emit segment tick haptic
         composeRule.onNodeWithText("Today").performClick()
         composeRule.waitForIdle()
         assertTrue(performedHaptics.isEmpty())
 
-        // Tapping an inactive tab across the center orb emits TextHandleMove and glides the capsule
+        // Tapping an inactive tab across the center orb emits segmentTick and glides the capsule
         composeRule.onNodeWithText("Calendar").performClick()
         composeRule.waitForIdle()
         assertEquals(CalendarKey, currentKey)
-        assertEquals(listOf(HapticFeedbackType.TextHandleMove), performedHaptics)
+        assertEquals(listOf(AtelierHaptics.resolveSegmentTickConstant()), performedHaptics)
         composeRule.onNodeWithTag("dock_tab_CALENDAR").assertIsSelected()
         composeRule.onNodeWithTag("dock_tab_MORNING_FEED").assertIsNotSelected()
 
@@ -141,7 +155,10 @@ class FitFolioNavChromeTest {
         composeRule.waitForIdle()
         assertEquals(WardrobeKey, currentKey)
         assertEquals(
-            listOf(HapticFeedbackType.TextHandleMove, HapticFeedbackType.TextHandleMove),
+            listOf(
+                AtelierHaptics.resolveSegmentTickConstant(),
+                AtelierHaptics.resolveSegmentTickConstant(),
+            ),
             performedHaptics,
         )
         val closetBounds = composeRule.onNodeWithTag("dock_tab_WARDROBE").fetchSemanticsNode().boundsInRoot
@@ -152,11 +169,96 @@ class FitFolioNavChromeTest {
         assertTrue(abs(closetCapsule.height - closetBounds.height) <= 2f)
         assertTrue(abs(closetCapsule.bottom - closetBounds.bottom) <= 2f)
 
-        // Tapping center add orb emits LongPress haptic and triggers quick add
+        // Tapping center add orb emits segmentTick haptic and triggers quick add
         composeRule.onNodeWithContentDescription("Add garment").performClick()
         composeRule.waitForIdle()
         assertEquals(1, addGarmentClicks)
-        assertEquals(HapticFeedbackType.LongPress, performedHaptics.last())
+        assertEquals(AtelierHaptics.resolveSegmentTickConstant(), performedHaptics.last())
+    }
+
+    @Test
+    fun dockCaptureLongPressExpandsInlineCommandStripAndDispatchesActions() {
+        var addGarmentClicks = 0
+        val dispatchedCommands = mutableListOf<DockCommandAction>()
+        val performedHaptics = mutableListOf<Int>()
+        val spyView = object : FrameLayout(appContext) {
+            override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                performedHaptics.add(feedbackConstant)
+                return true
+            }
+        }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalView provides spyView) {
+                FitFolioTheme(darkTheme = false) {
+                    AtelierFloatingBottomDock(
+                        currentKey = MorningFeedKey,
+                        onSelectTab = {},
+                        onQuickAddGarment = { addGarmentClicks++ },
+                        onCommandAction = { dispatchedCommands.add(it) },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Long-pressing capture orb emits confirm haptic and expands flush inline command strip
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(0, addGarmentClicks)
+        assertEquals(listOf(AtelierHaptics.resolveConfirmConstant()), performedHaptics)
+        composeRule.onNodeWithTag("dock_command_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_top_divider").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_submit").assertIsNotEnabled()
+
+        val stripBounds = composeRule.onNodeWithTag("dock_command_strip").fetchSemanticsNode().boundsInRoot
+        val dockBounds = composeRule.onNodeWithTag("atelier_floating_bottom_dock").fetchSemanticsNode().boundsInRoot
+        assertEquals(0f, stripBounds.left, 0.5f)
+        assertTrue(stripBounds.bottom <= dockBounds.top + 1f)
+
+        // Submitting typed command dispatches query and dismisses the strip
+        composeRule.onNodeWithTag("dock_command_input").performTextInput("linen blazer")
+        composeRule.onNodeWithTag("dock_command_submit").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(DockCommandAction.SubmitQuery("linen blazer")), dispatchedCommands)
+        assertEquals(AtelierHaptics.resolveConfirmConstant(), performedHaptics.last())
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Quick action: Search Closet
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_action_wardrobe").performClick()
+        composeRule.waitForIdle()
+        assertEquals(DockCommandAction.SearchWardrobe, dispatchedCommands.last())
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Quick action: Ask Stylist
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_action_stylist").performClick()
+        composeRule.waitForIdle()
+        assertEquals(DockCommandAction.AskStylist, dispatchedCommands.last())
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Quick action: Batch Add
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_action_batch_add").performClick()
+        composeRule.waitForIdle()
+        assertEquals(DockCommandAction.OpenBatchAdd, dispatchedCommands.last())
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Close button dismisses cleanly without dispatching
+        val countBeforeClose = dispatchedCommands.size
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(countBeforeClose, dispatchedCommands.size)
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
     }
 
     @Test
@@ -301,5 +403,187 @@ class FitFolioNavChromeTest {
         assertTrue(abs(capsuleBounds.width - scannerBounds.width) <= 2f)
         assertTrue(abs(capsuleBounds.height - scannerBounds.height) <= 2f)
         assertTrue(abs(capsuleBounds.bottom - scannerBounds.bottom) <= 2f)
+    }
+
+    @Test
+    fun navShellCommandStripRoutesToWardrobeStylistAndBatchAdd() {
+        val backStack = mutableStateListOf<NavKey>(MorningFeedKey)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                FitFolioNavShell(
+                    backStack = backStack,
+                    entryProvider = adaptiveTestEntryProvider(),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Morning Feed Main").assertIsDisplayed()
+
+        // Long-press capture button -> Search Closet routes to WardrobeKey and closes strip
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_action_wardrobe").performClick()
+        composeRule.waitForIdle()
+        assertEquals(WardrobeKey, backStack.lastOrNull())
+        composeRule.onNodeWithText("Wardrobe List Pane").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Long-press -> submit stylist command routes back to MorningFeedKey
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_input").performTextInput("ask stylist for rain")
+        composeRule.onNodeWithTag("dock_command_submit").performClick()
+        composeRule.waitForIdle()
+        assertEquals(MorningFeedKey, backStack.lastOrNull())
+        composeRule.onNodeWithText("Morning Feed Main").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+
+        // Long-press -> Batch Add navigates to AddGarmentKey and hides bottom dock
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_action_batch_add").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AddGarmentKey, backStack.lastOrNull())
+        composeRule.onNodeWithText("Add Garment Route").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_add_garment_orb").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [32], qualifiers = "w411dp-h1200dp-xhdpi")
+    fun navShellPreApi33FallbackRendersSolidScrimDockAndCommandStrip() {
+        assertFalse(supportsHazeGlass())
+        val backStack = mutableStateListOf<NavKey>(MorningFeedKey)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                FitFolioNavShell(
+                    backStack = backStack,
+                    entryProvider = adaptiveTestEntryProvider(),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("atelier_floating_bottom_dock").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_top_divider").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Closet").performClick()
+        composeRule.waitForIdle()
+        assertEquals(WardrobeKey, backStack.lastOrNull())
+        composeRule.onNodeWithText("Wardrobe List Pane").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_command_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w900dp-h600dp-xhdpi")
+    fun navShellExpandedWidthRendersTwoPaneListDetailAndSupportingPane() {
+        val backStack = mutableStateListOf<NavKey>(MorningFeedKey, WardrobeKey)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                FitFolioNavShell(
+                    backStack = backStack,
+                    entryProvider = adaptiveTestEntryProvider(),
+                )
+            }
+        }
+
+        // Wardrobe alone on >= 840dp shows List pane alongside the Detail placeholder
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Wardrobe List Pane").assertIsDisplayed()
+        composeRule.onNodeWithTag("wardrobe_detail_placeholder").assertIsDisplayed()
+        composeRule.onNodeWithText("Select a piece").assertIsDisplayed()
+
+        // Pushing GarmentDetailKey shows Wardrobe List AND Detail side-by-side simultaneously
+        backStack.add(GarmentDetailKey("g_linen"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Wardrobe List Pane").assertIsDisplayed()
+        composeRule.onNodeWithText("Detail Pane g_linen").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_add_garment_orb").assertDoesNotExist()
+
+        // Navigating to MorningFeed + MannequinStudio shows Main AND Supporting panes side-by-side
+        backStack.clear()
+        backStack.add(MorningFeedKey)
+        backStack.add(MannequinStudioKey())
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Morning Feed Main").assertIsDisplayed()
+        composeRule.onNodeWithText("Mannequin Studio Supporting").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_add_garment_orb").assertDoesNotExist()
+    }
+
+    @Test
+    fun navShellCompactWidthKeepsListDetailAndSupportingPaneSinglePane() {
+        val backStack = mutableStateListOf<NavKey>(
+            MorningFeedKey,
+            WardrobeKey,
+            GarmentDetailKey("g_linen"),
+        )
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                FitFolioNavShell(
+                    backStack = backStack,
+                    entryProvider = adaptiveTestEntryProvider(),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Detail Pane g_linen").assertIsDisplayed()
+        composeRule.onNodeWithText("Wardrobe List Pane").assertDoesNotExist()
+
+        backStack.clear()
+        backStack.add(MorningFeedKey)
+        backStack.add(MannequinStudioKey())
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mannequin Studio Supporting").assertIsDisplayed()
+        composeRule.onNodeWithText("Morning Feed Main").assertDoesNotExist()
+    }
+
+    private fun adaptiveTestEntryProvider() = entryProvider<NavKey> {
+        entry<MorningFeedKey>(metadata = fitFolioEntryMetadata(MorningFeedKey)) {
+            AtelierNavEntryScope {
+                Text("Morning Feed Main")
+            }
+        }
+        entry<WardrobeKey>(metadata = fitFolioEntryMetadata(WardrobeKey)) {
+            AtelierNavEntryScope {
+                Text("Wardrobe List Pane")
+            }
+        }
+        entry<GarmentDetailKey>(metadata = fitFolioEntryMetadata(GarmentDetailKey(""))) { key ->
+            AtelierNavEntryScope {
+                Text("Detail Pane ${key.garmentId}")
+            }
+        }
+        entry<MannequinStudioKey>(metadata = fitFolioEntryMetadata(MannequinStudioKey())) {
+            AtelierNavEntryScope {
+                Text("Mannequin Studio Supporting")
+            }
+        }
+        entry<CalendarKey> {
+            AtelierNavEntryScope {
+                Text("Calendar Route")
+            }
+        }
+        entry<StoreScannerKey> {
+            AtelierNavEntryScope {
+                Text("Scanner Route")
+            }
+        }
+        entry<AddGarmentKey> {
+            AtelierNavEntryScope {
+                Text("Add Garment Route")
+            }
+        }
     }
 }
