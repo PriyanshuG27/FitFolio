@@ -12,8 +12,11 @@ import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
@@ -22,6 +25,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -30,8 +36,8 @@ interface WidgetEntryPoint {
 }
 
 /**
- * Pure-Kotlin widget refresh helper that computes today's weather-filtered top picks
- * without loading any vision or neural runtime models.
+ * Pure-Kotlin widget refresh helper that prioritizes today's scheduled [PlannedOutfit] before
+ * computing weather-filtered top picks for the persisted [OccasionLane], with zero vision models loaded.
  */
 object WidgetRefreshHelper {
 
@@ -50,24 +56,51 @@ object WidgetRefreshHelper {
         ).wardrobeRepository()
     }.getOrNull()
 
+    /**
+     * Formats [nowEpochMs] as ISO-8601 `yyyy-MM-dd` in [Locale.US] with [timeZone]
+     * matching [PlannedOutfit.dateIso].
+     */
+    internal fun formatTodayIso(
+        nowEpochMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val calendar = Calendar.getInstance(timeZone).apply { timeInMillis = nowEpochMs }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH) + 1,
+            calendar.get(Calendar.DAY_OF_MONTH),
+        )
+    }
+
     suspend fun computePayload(
         repository: WardrobeRepository,
         nowEpochMs: Long = System.currentTimeMillis(),
         scoringEngine: OutfitScoringEngine = OutfitScoringEngine.Default,
         statusBanner: String? = null,
+        selectedLane: OccasionLane? = null,
+        timeZone: TimeZone = TimeZone.getDefault(),
     ): WidgetStatePayload {
+        val todayIso = formatTodayIso(nowEpochMs, timeZone)
+        val planned = repository.getPlannedOutfit(todayIso)
+
         val garments = repository.getAllGarments(nowEpochMs).filterNot { it.isDraft }
         val weather = repository.getWeather() ?: WeatherContext()
-        val preferredLane = defaultLaneForTime(nowEpochMs)
+        val tempCRounded = weather.tempC.roundToInt().coerceIn(-30, 55)
+        val isRainy = weather.precipProb > 50.0
+        val initialLane = selectedLane ?: planned?.lane ?: defaultLaneForTime(nowEpochMs, timeZone)
 
         if (garments.isEmpty()) {
             return WidgetStatePayload(
                 picks = emptyList(),
                 selectedIndex = 0,
                 statusBanner = statusBanner,
-                tempCRounded = weather.tempC.toInt(),
-                isRainy = weather.precipProb > 50.0,
-                lane = preferredLane,
+                tempCRounded = tempCRounded,
+                isRainy = isRainy,
+                lane = initialLane,
+                selectedLane = initialLane,
+                isPlannedForToday = false,
                 updatedAtEpochMs = nowEpochMs,
             )
         }
@@ -75,58 +108,178 @@ object WidgetRefreshHelper {
         val edges = repository.getAllPairEdges()
         val profiles = repository.getColorProfiles()
         val totalWears = repository.getTotalWoreCount()
+        val tasteModel = repository.getUserTasteModel()
 
-        val orderedLanes = buildList {
-            add(preferredLane)
-            laneFallbackOrder.filterNotTo(this) { it == preferredLane }
-        }
+        val baseContext = ScoringContext.fromProfiles(
+            lane = initialLane,
+            weather = weather,
+            nowEpochMs = nowEpochMs,
+            profiles = profiles,
+            pairEdges = edges,
+            totalLoggedWears = totalWears,
+            banditState = tasteModel,
+        )
 
-        var chosenLane = preferredLane
-        var candidates = emptyList<com.fitfolio.core.model.OutfitCandidate>()
-        for (lane in orderedLanes) {
-            val ctx = ScoringContext.fromProfiles(
-                lane = lane,
+        // Prioritize today's PlannedOutfit on initial/default load or when selectedLane matches planned.lane.
+        val shouldPromotePlanned = planned != null && (selectedLane == null || selectedLane == planned.lane)
+        val plannedSummary = if (shouldPromotePlanned && planned != null) {
+            resolvePlannedOutfitSummary(
+                planned = planned,
+                garments = garments,
                 weather = weather,
                 nowEpochMs = nowEpochMs,
-                profiles = profiles,
-                pairEdges = edges,
-                totalLoggedWears = totalWears,
+                scoringEngine = scoringEngine,
+                baseContext = baseContext,
             )
+        } else {
+            null
+        }
+
+        var chosenLane = initialLane
+        var candidates: List<OutfitCandidate> = emptyList()
+        if (selectedLane != null) {
             val result = scoringEngine.generateOutfits(
                 garments = garments,
-                context = ctx,
+                context = baseContext.copy(lane = selectedLane),
                 topK = WidgetStateCodec.MAX_CACHED_PICKS,
                 diverse = true,
             )
-            if (result.outfits.isNotEmpty()) {
-                chosenLane = lane
-                candidates = result.outfits
-                break
+            candidates = result.outfits
+        } else {
+            val orderedLanes = buildList {
+                add(initialLane)
+                if (plannedSummary == null) {
+                    laneFallbackOrder.filterNotTo(this) { it == initialLane }
+                }
+            }
+            for (lane in orderedLanes) {
+                val result = scoringEngine.generateOutfits(
+                    garments = garments,
+                    context = baseContext.copy(lane = lane),
+                    topK = WidgetStateCodec.MAX_CACHED_PICKS,
+                    diverse = true,
+                )
+                if (result.outfits.isNotEmpty()) {
+                    chosenLane = lane
+                    candidates = result.outfits
+                    break
+                }
             }
         }
 
-        val summaries = candidates.map { candidate ->
+        val generatedSummaries = candidates.map { candidate ->
             WidgetOutfitSummary.fromCandidate(
                 candidate = candidate,
                 lane = chosenLane,
                 weather = weather,
             )
         }
+        val combinedPicks = if (plannedSummary != null) {
+            val plannedKey = plannedSummary.tupleKey()
+            (listOf(plannedSummary) + generatedSummaries.filterNot { it.tupleKey() == plannedKey })
+                .take(WidgetStateCodec.MAX_CACHED_PICKS)
+        } else {
+            generatedSummaries.take(WidgetStateCodec.MAX_CACHED_PICKS)
+        }
+        val effectiveSelectedLane = selectedLane ?: chosenLane
+
         return WidgetStatePayload(
-            picks = summaries,
+            picks = combinedPicks,
             selectedIndex = 0,
             statusBanner = statusBanner,
-            tempCRounded = weather.tempC.toInt(),
-            isRainy = weather.precipProb > 50.0,
+            tempCRounded = tempCRounded,
+            isRainy = isRainy,
             lane = chosenLane,
+            selectedLane = effectiveSelectedLane,
+            isPlannedForToday = plannedSummary != null,
             updatedAtEpochMs = nowEpochMs,
         )
+    }
+
+    private fun resolvePlannedOutfitSummary(
+        planned: PlannedOutfit,
+        garments: List<Garment>,
+        weather: WeatherContext,
+        nowEpochMs: Long,
+        scoringEngine: OutfitScoringEngine,
+        baseContext: ScoringContext,
+    ): WidgetOutfitSummary? {
+        val byId = garments.associateBy { it.id }
+        val footwear = byId[planned.footwearId]
+            ?.takeIf { it.slot == GarmentSlot.FOOTWEAR && !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+            ?: return null
+        val layer = if (planned.layerId != null) {
+            byId[planned.layerId]
+                ?.takeIf { it.slot == GarmentSlot.LAYER && !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+                ?: return null
+        } else {
+            null
+        }
+        val accessories = ArrayList<Garment>(planned.accessoryIds.size)
+        for (accId in planned.accessoryIds) {
+            val acc = byId[accId]
+                ?.takeIf { it.slot == GarmentSlot.ACCESSORY && !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+                ?: return null
+            accessories.add(acc)
+        }
+        val primaryAccessory = accessories.firstOrNull()
+        val plannedContext = baseContext.copy(lane = planned.lane)
+
+        val candidate = if (planned.onePieceId != null) {
+            if (planned.topId != null || planned.bottomId != null) return null
+            val onePiece = byId[planned.onePieceId]
+                ?.takeIf { it.slot == GarmentSlot.ONE_PIECE && !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+                ?: return null
+            scoringEngine.scoreOnePieceOutfit(
+                onePiece = onePiece,
+                footwear = footwear,
+                layer = layer,
+                accessory = primaryAccessory,
+                context = plannedContext,
+                closetForDiagnosis = garments,
+            )
+        } else {
+            val top = planned.topId?.let { byId[it] }
+                ?.takeIf { it.slot == GarmentSlot.TOP && !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+                ?: return null
+            val bottom = planned.bottomId?.let { byId[it] }
+                ?.takeIf { it.slot == GarmentSlot.BOTTOM && !it.isDraft && !it.isOnCooldown(nowEpochMs) }
+                ?: return null
+            scoringEngine.scoreOutfit(
+                top = top,
+                bottom = bottom,
+                footwear = footwear,
+                layer = layer,
+                accessory = primaryAccessory,
+                context = plannedContext,
+                closetForDiagnosis = garments,
+            )
+        }
+
+        return WidgetOutfitSummary.fromCandidate(
+            candidate = candidate,
+            lane = planned.lane,
+            weather = weather,
+            isPlanned = true,
+            plannedNotes = planned.notes,
+        )
+    }
+
+    internal suspend fun readPersistedLane(
+        context: Context,
+        glanceId: GlanceId,
+        gateway: WidgetStateGateway = GlanceWidgetStateGateway,
+    ): OccasionLane? {
+        val prefs = gateway.readPreferences(context, glanceId) ?: return null
+        if (!prefs.contains(WidgetStateCodec.KEY_STATE_JSON)) return null
+        return WidgetStateCodec.read(prefs).selectedLane
     }
 
     suspend fun refreshIfUnpopulated(
         context: Context,
         glanceId: GlanceId,
         nowEpochMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
     ) {
         val existingPrefs = runCatching {
             getAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId)
@@ -134,14 +287,42 @@ object WidgetRefreshHelper {
         val current = existingPrefs?.let { WidgetStateCodec.read(it) }
         if (current != null && current.updatedAtEpochMs > 0L) return
 
+        val persistedLane = if (existingPrefs?.contains(WidgetStateCodec.KEY_STATE_JSON) == true) {
+            current?.selectedLane
+        } else {
+            null
+        }
         val repo = obtainRepository(context) ?: return
-        val fresh = computePayload(repo, nowEpochMs = nowEpochMs)
+        val fresh = computePayload(
+            repository = repo,
+            nowEpochMs = nowEpochMs,
+            selectedLane = persistedLane,
+            timeZone = timeZone,
+        )
         updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
             prefs.toMutablePreferences().apply {
                 WidgetStateCodec.write(this, fresh)
             }
         }
     }
+
+    suspend fun refresh(
+        context: Context,
+        glanceId: GlanceId,
+        repository: WardrobeRepository,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        statusBanner: String? = null,
+        selectedLane: OccasionLane? = null,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): WidgetStatePayload = refreshGlanceId(
+        context = context,
+        glanceId = glanceId,
+        repository = repository,
+        nowEpochMs = nowEpochMs,
+        statusBanner = statusBanner,
+        selectedLane = selectedLane,
+        timeZone = timeZone,
+    )
 
     suspend fun refreshGlanceId(
         context: Context,
@@ -149,18 +330,41 @@ object WidgetRefreshHelper {
         repository: WardrobeRepository,
         nowEpochMs: Long = System.currentTimeMillis(),
         statusBanner: String? = null,
+        selectedLane: OccasionLane? = null,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): WidgetStatePayload = refreshGlanceIdInternal(
+        context = context,
+        glanceId = glanceId,
+        repository = repository,
+        gateway = GlanceWidgetStateGateway,
+        nowEpochMs = nowEpochMs,
+        statusBanner = statusBanner,
+        selectedLane = selectedLane,
+        timeZone = timeZone,
+    )
+
+    internal suspend fun refreshGlanceIdInternal(
+        context: Context,
+        glanceId: GlanceId,
+        repository: WardrobeRepository,
+        gateway: WidgetStateGateway,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        statusBanner: String? = null,
+        selectedLane: OccasionLane? = null,
+        timeZone: TimeZone = TimeZone.getDefault(),
     ): WidgetStatePayload {
+        val effectiveLane = selectedLane ?: readPersistedLane(context, glanceId, gateway)
         val fresh = computePayload(
             repository = repository,
             nowEpochMs = nowEpochMs,
             statusBanner = statusBanner,
+            selectedLane = effectiveLane,
+            timeZone = timeZone,
         )
-        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-            prefs.toMutablePreferences().apply {
-                WidgetStateCodec.write(this, fresh)
-            }
+        gateway.updatePreferences(context, glanceId) { prefs ->
+            WidgetStateCodec.write(prefs, fresh)
         }
-        FitFolioWidget().update(context, glanceId)
+        gateway.notifyWidgetUpdated(context, glanceId)
         return fresh
     }
 
@@ -168,13 +372,23 @@ object WidgetRefreshHelper {
         context: Context,
         repository: WardrobeRepository,
         nowEpochMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
     ): Int {
         val manager = GlanceAppWidgetManager(context)
         val glanceIds = manager.getGlanceIds(FitFolioWidget::class.java)
         if (glanceIds.isEmpty()) return 0
 
-        val fresh = computePayload(repository = repository, nowEpochMs = nowEpochMs)
+        val cachedByLane = HashMap<OccasionLane?, WidgetStatePayload>()
         for (glanceId in glanceIds) {
+            val persistedLane = readPersistedLane(context, glanceId)
+            val fresh = cachedByLane.getOrPut(persistedLane) {
+                computePayload(
+                    repository = repository,
+                    nowEpochMs = nowEpochMs,
+                    selectedLane = persistedLane,
+                    timeZone = timeZone,
+                )
+            }
             updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
                 prefs.toMutablePreferences().apply {
                     WidgetStateCodec.write(this, fresh)
@@ -215,8 +429,11 @@ object WidgetRefreshHelper {
         }.getOrNull()
     }
 
-    internal fun defaultLaneForTime(nowEpochMs: Long): OccasionLane {
-        val calendar = Calendar.getInstance().apply { timeInMillis = nowEpochMs }
+    internal fun defaultLaneForTime(
+        nowEpochMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): OccasionLane {
+        val calendar = Calendar.getInstance(timeZone).apply { timeInMillis = nowEpochMs }
         val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
         val hour = calendar.get(Calendar.HOUR_OF_DAY)
         val isWeekday = dayOfWeek in Calendar.MONDAY..Calendar.FRIDAY

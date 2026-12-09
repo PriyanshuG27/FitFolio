@@ -11,6 +11,7 @@ import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.fitfolio.core.database.repository.WardrobeRepository
 import kotlinx.coroutines.CancellationException
+import java.util.TimeZone
 
 internal interface WidgetStateGateway {
     suspend fun readPreferences(context: Context, glanceId: GlanceId): Preferences?
@@ -43,8 +44,57 @@ internal object GlanceWidgetStateGateway : WidgetStateGateway {
     }
 }
 
+internal suspend fun executeCycleLook(
+    context: Context,
+    glanceId: GlanceId,
+    gateway: WidgetStateGateway,
+    repository: WardrobeRepository?,
+    forward: Boolean,
+    nowEpochMs: Long = System.currentTimeMillis(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+) {
+    val existingPrefs = gateway.readPreferences(context, glanceId)
+    val current = existingPrefs?.let { WidgetStateCodec.read(it) }
+
+    if (current != null && (current.picks.size > 1 || (current.picks.size == 1 && current.updatedAtEpochMs > 0L))) {
+        val cycled = if (forward) {
+            WidgetStateCodec.cycleNext(current)
+        } else {
+            WidgetStateCodec.cyclePrev(current)
+        }
+        gateway.updatePreferences(context, glanceId) { prefs ->
+            WidgetStateCodec.write(prefs, cycled)
+        }
+        gateway.notifyWidgetUpdated(context, glanceId)
+        return
+    }
+
+    if (repository != null) {
+        val persistedLane = if (existingPrefs?.contains(WidgetStateCodec.KEY_STATE_JSON) == true) {
+            current?.selectedLane
+        } else {
+            null
+        }
+        val refreshed = WidgetRefreshHelper.computePayload(
+            repository = repository,
+            nowEpochMs = nowEpochMs,
+            selectedLane = persistedLane,
+            timeZone = timeZone,
+        )
+        val next = if (refreshed.picks.size > 1) {
+            if (forward) WidgetStateCodec.cycleNext(refreshed) else WidgetStateCodec.cyclePrev(refreshed)
+        } else {
+            refreshed
+        }
+        gateway.updatePreferences(context, glanceId) { prefs ->
+            WidgetStateCodec.write(prefs, next)
+        }
+        gateway.notifyWidgetUpdated(context, glanceId)
+    }
+}
+
 /**
- * 1-tap `Shuffle` ActionCallback cycling diverse top picks in DataStore (`PreferencesGlanceStateDefinition`)
+ * 1-tap `Shuffle` ActionCallback cycling diverse top picks forward in DataStore (`PreferencesGlanceStateDefinition`)
  * without launching the app or loading vision models.
  */
 class ShuffleOutfitActionCallback : ActionCallback {
@@ -69,33 +119,145 @@ class ShuffleOutfitActionCallback : ActionCallback {
             repository: WardrobeRepository?,
             nowEpochMs: Long = System.currentTimeMillis(),
         ) {
+            executeCycleLook(
+                context = context,
+                glanceId = glanceId,
+                gateway = gateway,
+                repository = repository,
+                forward = true,
+                nowEpochMs = nowEpochMs,
+            )
+        }
+    }
+}
+
+/**
+ * 1-tap `Next` ActionCallback cycling forward across cached looks (`selectedIndex + 1 mod size`)
+ * while preserving the user's persisted [com.fitfolio.core.model.OccasionLane].
+ */
+class CycleNextOutfitActionCallback : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        executeCycleNext(
+            context = context,
+            glanceId = glanceId,
+            gateway = GlanceWidgetStateGateway,
+            repository = WidgetRefreshHelper.obtainRepository(context),
+        )
+    }
+
+    internal companion object {
+        suspend fun executeCycleNext(
+            context: Context,
+            glanceId: GlanceId,
+            gateway: WidgetStateGateway = GlanceWidgetStateGateway,
+            repository: WardrobeRepository? = null,
+            nowEpochMs: Long = System.currentTimeMillis(),
+        ) {
+            executeCycleLook(
+                context = context,
+                glanceId = glanceId,
+                gateway = gateway,
+                repository = repository,
+                forward = true,
+                nowEpochMs = nowEpochMs,
+            )
+        }
+    }
+}
+
+/**
+ * 1-tap `Prev` ActionCallback cycling backward across cached looks (`(selectedIndex - 1 + size) mod size`)
+ * while preserving the user's persisted [com.fitfolio.core.model.OccasionLane].
+ */
+class CyclePrevOutfitActionCallback : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        executeCyclePrev(
+            context = context,
+            glanceId = glanceId,
+            gateway = GlanceWidgetStateGateway,
+            repository = WidgetRefreshHelper.obtainRepository(context),
+        )
+    }
+
+    internal companion object {
+        suspend fun executeCyclePrev(
+            context: Context,
+            glanceId: GlanceId,
+            gateway: WidgetStateGateway = GlanceWidgetStateGateway,
+            repository: WardrobeRepository? = null,
+            nowEpochMs: Long = System.currentTimeMillis(),
+        ) {
+            executeCycleLook(
+                context = context,
+                glanceId = glanceId,
+                gateway = gateway,
+                repository = repository,
+                forward = false,
+                nowEpochMs = nowEpochMs,
+            )
+        }
+    }
+}
+
+/**
+ * Persistent on-widget Occasion Lane cycler advancing `selectedLane` across [com.fitfolio.core.model.OccasionLane.entries],
+ * resetting `selectedIndex` to 0, and immediately refreshing widget picks via [WidgetRefreshHelper] when available.
+ */
+class CycleLaneActionCallback : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        executeCycleLane(
+            context = context,
+            glanceId = glanceId,
+            gateway = GlanceWidgetStateGateway,
+            repository = WidgetRefreshHelper.obtainRepository(context),
+        )
+    }
+
+    internal companion object {
+        suspend fun executeCycleLane(
+            context: Context,
+            glanceId: GlanceId,
+            gateway: WidgetStateGateway = GlanceWidgetStateGateway,
+            repository: WardrobeRepository? = null,
+            nowEpochMs: Long = System.currentTimeMillis(),
+            timeZone: TimeZone = TimeZone.getDefault(),
+        ) {
             val existingPrefs = gateway.readPreferences(context, glanceId)
-            val current = existingPrefs?.let { WidgetStateCodec.read(it) }
+            val current = existingPrefs?.let { WidgetStateCodec.read(it) } ?: WidgetStatePayload()
+            val nextLane = WidgetStateCodec.nextLane(current.selectedLane)
 
-            if (current != null && current.picks.size > 1) {
-                val cycled = WidgetStateCodec.cycleNext(current)
-                gateway.updatePreferences(context, glanceId) { prefs ->
-                    WidgetStateCodec.write(prefs, cycled)
-                }
-                gateway.notifyWidgetUpdated(context, glanceId)
-                return
-            }
-
-            if (repository != null) {
-                val refreshed = WidgetRefreshHelper.computePayload(
+            val nextPayload = if (repository != null) {
+                WidgetRefreshHelper.computePayload(
                     repository = repository,
                     nowEpochMs = nowEpochMs,
+                    selectedLane = nextLane,
+                    timeZone = timeZone,
                 )
-                val next = if (refreshed.picks.size > 1) {
-                    WidgetStateCodec.cycleNext(refreshed)
-                } else {
-                    refreshed
-                }
-                gateway.updatePreferences(context, glanceId) { prefs ->
-                    WidgetStateCodec.write(prefs, next)
-                }
-                gateway.notifyWidgetUpdated(context, glanceId)
+            } else {
+                current.copy(
+                    lane = nextLane,
+                    selectedLane = nextLane,
+                    selectedIndex = 0,
+                    statusBanner = null,
+                )
             }
+
+            gateway.updatePreferences(context, glanceId) { prefs ->
+                WidgetStateCodec.write(prefs, nextPayload)
+            }
+            gateway.notifyWidgetUpdated(context, glanceId)
         }
     }
 }
@@ -154,6 +316,7 @@ class WoreItActionCallback : ActionCallback {
             repository: WardrobeRepository,
             gateway: WidgetStateGateway = GlanceWidgetStateGateway,
             nowEpochMs: Long = System.currentTimeMillis(),
+            timeZone: TimeZone = TimeZone.getDefault(),
         ): Boolean {
             val prefs = gateway.readPreferences(context, glanceId) ?: return false
             val payload = WidgetStateCodec.read(prefs)
@@ -208,6 +371,8 @@ class WoreItActionCallback : ActionCallback {
                 repository = repository,
                 nowEpochMs = nowEpochMs,
                 statusBanner = banner,
+                selectedLane = payload.selectedLane,
+                timeZone = timeZone,
             )
             gateway.updatePreferences(context, glanceId) { mutablePrefs ->
                 WidgetStateCodec.write(mutablePrefs, fresh)
