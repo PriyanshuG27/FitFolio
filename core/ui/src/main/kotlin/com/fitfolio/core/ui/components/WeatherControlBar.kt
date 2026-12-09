@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -27,14 +26,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
@@ -154,13 +156,22 @@ fun WeatherOverrideSheet(
     onCitySearchQueryChange: ((String) -> Unit)? = null,
     onSelectSearchedCity: ((Int) -> Unit)? = null,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var tempSlider by remember(currentWeather) {
-        mutableFloatStateOf(currentWeather.tempC.toFloat().coerceIn(5f, 38f))
-    }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    val clampedWeatherTemp = currentWeather.tempC.toFloat().coerceIn(5f, 38f)
+    val sliderState = rememberSliderState(
+        value = clampedWeatherTemp,
+        trackRange = 5f..38f,
+    )
     var isRainy by remember(currentWeather) {
         mutableStateOf(currentWeather.precipProb > 50.0)
     }
+    LaunchedEffect(clampedWeatherTemp) {
+        sliderState.value = clampedWeatherTemp
+    }
+    val tempSlider = sliderState.value
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -214,19 +225,19 @@ fun WeatherOverrideSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 WeatherPresetButton("Cool 14°C") {
-                    tempSlider = 14f
+                    sliderState.value = 14f
                     isRainy = false
                 }
                 WeatherPresetButton("Mild 21°C") {
-                    tempSlider = 21f
+                    sliderState.value = 21f
                     isRainy = false
                 }
                 WeatherPresetButton("Warm 28°C") {
-                    tempSlider = 28f
+                    sliderState.value = 28f
                     isRainy = false
                 }
                 WeatherPresetButton("Rainy 18°C") {
-                    tempSlider = 18f
+                    sliderState.value = 18f
                     isRainy = true
                 }
             }
@@ -250,9 +261,8 @@ fun WeatherOverrideSheet(
                     )
                 }
                 Slider(
-                    value = tempSlider,
-                    onValueChange = { tempSlider = it },
-                    valueRange = 5f..38f,
+                    state = sliderState,
+                    onValueChange = { value -> sliderState.value = value },
                 )
                 val warmthNote = when {
                     tempSlider < 16f -> "Below 16°C: requires mid/heavy top or layer"
@@ -375,9 +385,8 @@ private fun OpenMeteoLiveWeatherSection(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     if (isRefreshingWeather) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
+                        AtelierLoadingIndicator(
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Syncing")
@@ -444,9 +453,8 @@ private fun OpenMeteoLiveWeatherSection(
                     trailingIcon = {
                         when {
                             isSearchingCity -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
+                                AtelierLoadingIndicator(
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                             citySearchQuery.isNotEmpty() -> {

@@ -1,5 +1,6 @@
 package com.fitfolio.core.ui.components
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -26,6 +30,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -124,10 +129,24 @@ fun CutoutImage(
                     .build()
             }
             if (castShadow) {
-                val shadowAlpha = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-                    0.34f
+                val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                val shadowAlpha = when {
+                    isDark && supportsBlur -> 0.32f
+                    isDark -> 0.24f
+                    supportsBlur -> 0.20f
+                    else -> 0.16f
+                }
+                val density = LocalDensity.current
+                val offsetXPx = with(density) { 1.5.dp.toPx() }
+                val offsetYPx = with(density) { 4.dp.toPx() }
+                val shadowBlurModifier = if (supportsBlur) {
+                    Modifier.blur(
+                        radius = 5.dp,
+                        edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                    )
                 } else {
-                    0.16f
+                    Modifier
                 }
                 AsyncImage(
                     model = request,
@@ -139,12 +158,13 @@ fun CutoutImage(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .graphicsLayer {
-                            translationX = 5f
-                            translationY = 10f
+                            translationX = offsetXPx
+                            translationY = offsetYPx
                             scaleX = settleScale * 1.015f
                             scaleY = settleScale * 1.015f
                             alpha = shadowAlpha
-                        },
+                        }
+                        .then(shadowBlurModifier),
                 )
             }
             AsyncImage(

@@ -1,5 +1,6 @@
 package com.fitfolio.core.ui.theme
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.database.ContentObserver
 import android.hardware.Sensor
@@ -22,6 +23,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -41,8 +43,15 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -62,9 +71,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LoadingIndicatorDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -72,8 +84,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +96,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -88,6 +104,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
@@ -98,12 +116,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.blur.BlurRadiusSpec
+import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -131,6 +152,7 @@ import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.R
 import com.fitfolio.core.ui.components.displayName
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -347,6 +369,33 @@ fun StaggeredEntrance(
 }
 
 /**
+ * Material 3 Expressive polygon morphing loading indicator that automatically freezes to a static
+ * frame when reduced-motion accessibility (`ANIMATOR_DURATION_SCALE == 0f`) is active.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AtelierLoadingIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = LocalContentColor.current,
+) {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    if (prefersReducedMotion) {
+        LoadingIndicator(
+            progress = { 0.35f },
+            modifier = modifier,
+            color = color,
+            polygons = LoadingIndicatorDefaults.IndeterminateIndicatorPolygons,
+        )
+    } else {
+        LoadingIndicator(
+            modifier = modifier,
+            color = color,
+            polygons = LoadingIndicatorDefaults.IndeterminateIndicatorPolygons,
+        )
+    }
+}
+
+/**
  * Breathing studio ring indicator used during on-device segmentation, face analysis,
  * and store rack simulation.
  */
@@ -404,9 +453,8 @@ fun AtelierPulseIndicator(
                 style = Stroke(width = 1.dp.toPx()),
             )
         }
-        CircularProgressIndicator(
-            modifier = Modifier.size(size * 0.44f),
-            strokeWidth = 2.5.dp,
+        AtelierLoadingIndicator(
+            modifier = Modifier.size(size * 0.48f),
             color = MaterialTheme.colorScheme.primary,
         )
     }
@@ -1150,38 +1198,79 @@ object LookArchetypeNamer {
  * with clean fallbacks for older Android APIs and headless tests.
  */
 object AtelierHaptics {
-    fun confirm(view: View) {
-        val constant = if (Build.VERSION.SDK_INT >= 30) {
+    @SuppressLint("InlinedApi")
+    fun resolveConfirmConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.CONFIRM
         } else {
             HapticFeedbackConstants.LONG_PRESS
         }
-        view.performHapticFeedback(constant)
-    }
 
-    fun reject(view: View) {
-        val constant = if (Build.VERSION.SDK_INT >= 30) {
+    @SuppressLint("InlinedApi")
+    fun resolveRejectConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.REJECT
         } else {
             HapticFeedbackConstants.LONG_PRESS
         }
-        view.performHapticFeedback(constant)
-    }
 
-    fun segmentTick(view: View) {
-        val constant = if (Build.VERSION.SDK_INT >= 34) {
+    @SuppressLint("InlinedApi")
+    fun resolveSegmentTickConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             HapticFeedbackConstants.SEGMENT_TICK
         } else {
             HapticFeedbackConstants.CLOCK_TICK
         }
-        view.performHapticFeedback(constant)
+
+    fun confirm(view: View) {
+        view.performHapticFeedback(resolveConfirmConstant())
+    }
+
+    fun reject(view: View) {
+        view.performHapticFeedback(resolveRejectConstant())
+    }
+
+    fun segmentTick(view: View) {
+        view.performHapticFeedback(resolveSegmentTickConstant())
     }
 }
 
+const val GYRO_MAX_TILT_DEGREES = 4f
+const val GYRO_EMA_ALPHA = 0.12f
+private val GYRO_MAX_TILT_RADIANS = Math.toRadians(GYRO_MAX_TILT_DEGREES.toDouble()).toFloat()
+
 /**
- * Low-pass rotation-vector parallax offset (`[-1f..1f]` normalized) strictly active while the
- * lifecycle is `STARTED` and automatically zeroed when reduced motion is preferred or on devices
- * without motion sensors.
+ * Clamps relative roll/pitch radians strictly within `[-4°, +4°]`, normalizes into `[-1f..1f]`,
+ * and applies exponential moving average smoothing (`alpha = 0.12f`).
+ */
+fun clampAndNormalizeGyroTilt(
+    deltaRollRad: Float,
+    deltaPitchRad: Float,
+    previousNormalized: Offset = Offset.Zero,
+    alpha: Float = GYRO_EMA_ALPHA,
+): Offset {
+    val maxRad = GYRO_MAX_TILT_RADIANS.coerceAtLeast(1e-4f)
+    val targetX = (deltaRollRad.coerceIn(-maxRad, maxRad) / maxRad).coerceIn(-1f, 1f)
+    val targetY = (deltaPitchRad.coerceIn(-maxRad, maxRad) / maxRad).coerceIn(-1f, 1f)
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
+    return Offset(
+        x = (previousNormalized.x + (targetX - previousNormalized.x) * clampedAlpha).coerceIn(-1f, 1f),
+        y = (previousNormalized.y + (targetY - previousNormalized.y) * clampedAlpha).coerceIn(-1f, 1f),
+    )
+}
+
+/**
+ * Converts normalized `[-1f..1f]` gyro parallax into clamped `[-4°, +4°]` physical tilt degrees.
+ */
+fun gyroParallaxToTiltDegrees(normalizedParallax: Offset): Offset = Offset(
+    x = normalizedParallax.x.coerceIn(-1f, 1f) * GYRO_MAX_TILT_DEGREES,
+    y = normalizedParallax.y.coerceIn(-1f, 1f) * GYRO_MAX_TILT_DEGREES,
+)
+
+/**
+ * Low-pass rotation-vector parallax offset (`[-1f..1f]` normalized from `[-4°, +4°]` tilt with
+ * EMA `alpha = 0.12f`) strictly active while the lifecycle is `STARTED` and automatically zeroed
+ * when reduced motion is preferred or on devices without motion sensors.
  */
 @Composable
 fun rememberGyroParallaxOffset(enabled: Boolean = true): State<Offset> {
@@ -1208,26 +1297,27 @@ fun rememberGyroParallaxOffset(enabled: Boolean = true): State<Offset> {
         val orientationAngles = FloatArray(3)
         var baselineRoll: Float? = null
         var baselinePitch: Float? = null
-        var smoothX = 0f
-        var smoothY = 0f
+        var smoothed = Offset.Zero
         var registered = false
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
+                if (event.values.size < 3) return
                 SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                 SensorManager.getOrientation(rotationMatrix, orientationAngles)
                 val pitch = orientationAngles[1]
                 val roll = orientationAngles[2]
                 val refPitch = baselinePitch ?: pitch.also { baselinePitch = it }
                 val refRoll = baselineRoll ?: roll.also { baselineRoll = it }
-                val targetX = ((roll - refRoll) * 2.4f).coerceIn(-1f, 1f)
-                val targetY = ((pitch - refPitch) * 2.4f).coerceIn(-1f, 1f)
-                val nextX = smoothX + (targetX - smoothX) * 0.14f
-                val nextY = smoothY + (targetY - smoothY) * 0.14f
-                if (abs(nextX - smoothX) > 0.002f || abs(nextY - smoothY) > 0.002f) {
-                    smoothX = nextX
-                    smoothY = nextY
-                    parallaxState.value = Offset(nextX, nextY)
+                val next = clampAndNormalizeGyroTilt(
+                    deltaRollRad = roll - refRoll,
+                    deltaPitchRad = pitch - refPitch,
+                    previousNormalized = smoothed,
+                    alpha = GYRO_EMA_ALPHA,
+                )
+                if (abs(next.x - smoothed.x) > 0.001f || abs(next.y - smoothed.y) > 0.001f) {
+                    smoothed = next
+                    parallaxState.value = next
                 }
             }
 
@@ -1248,6 +1338,8 @@ fun rememberGyroParallaxOffset(enabled: Boolean = true): State<Offset> {
                 sensorManager.unregisterListener(listener)
                 registered = false
             }
+            baselineRoll = null
+            baselinePitch = null
         }
 
         val observer = LifecycleEventObserver { _, event ->
@@ -1267,6 +1359,312 @@ fun rememberGyroParallaxOffset(enabled: Boolean = true): State<Offset> {
     }
 
     return parallaxState
+}
+
+/**
+ * Exposes clamped `[-4°, +4°]` physical tilt degrees backed by [rememberGyroParallaxOffset].
+ */
+@Composable
+fun rememberGyroTiltDegrees(enabled: Boolean = true): State<Offset> {
+    val parallax by rememberGyroParallaxOffset(enabled = enabled)
+    return remember {
+        derivedStateOf { gyroParallaxToTiltDegrees(parallax) }
+    }
+}
+
+/**
+ * Builds validated vertical [BlurStop] gradients for [editorialScrollEdgeBlur].
+ */
+fun buildEditorialScrollEdgeBlurStops(
+    scrollProgress: Float = 1f,
+    topBlurRadius: Dp = 10.dp,
+    bottomBlurRadius: Dp = 0.dp,
+    edgeFraction: Float = 0.08f,
+): List<BlurStop> {
+    val intensity = scrollProgress.coerceIn(0f, 1f)
+    val topDp = (topBlurRadius.value * intensity).coerceAtLeast(0f).dp
+    val bottomDp = (bottomBlurRadius.value * intensity).coerceAtLeast(0f).dp
+    val clampedEdge = edgeFraction.coerceIn(0.02f, 0.40f)
+    return buildList {
+        add(BlurStop(0f, topDp))
+        add(BlurStop(clampedEdge, 0.dp))
+        if (bottomDp > 0.1.dp) {
+            add(BlurStop(1f - clampedEdge, 0.dp))
+            add(BlurStop(1f, bottomDp))
+        } else {
+            add(BlurStop(1f, 0.dp))
+        }
+    }
+}
+
+/**
+ * Progressive edge blur built on Compose 1.13 [BlurRadiusSpec.verticalGradient] + [Modifier.blur],
+ * gated safely to API 31+ (`Build.VERSION_CODES.S`) with clean no-op fallbacks on API 24–30
+ * and whenever reduced-motion accessibility is enabled.
+ */
+fun Modifier.editorialScrollEdgeBlur(
+    enabled: Boolean = true,
+    scrollProgress: Float = 1f,
+    topBlurRadius: Dp = 10.dp,
+    bottomBlurRadius: Dp = 0.dp,
+    edgeFraction: Float = 0.08f,
+): Modifier = if (!enabled) {
+    this
+} else {
+    composed {
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+        val intensity = scrollProgress.coerceIn(0f, 1f)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || prefersReducedMotion || intensity <= 0.01f) {
+            this
+        } else {
+            val stops = remember(intensity, topBlurRadius, bottomBlurRadius, edgeFraction) {
+                buildEditorialScrollEdgeBlurStops(
+                    scrollProgress = intensity,
+                    topBlurRadius = topBlurRadius,
+                    bottomBlurRadius = bottomBlurRadius,
+                    edgeFraction = edgeFraction,
+                )
+            }
+            if (stops.all { it.radius <= 0.1.dp }) {
+                this
+            } else {
+                this.blur {
+                    blurRadiusSpec = BlurRadiusSpec.verticalGradient(stops)
+                    edgeTreatment = BlurredEdgeTreatment.Rectangle
+                }
+            }
+        }
+    }
+}
+
+const val HEADLINE_MIN_FONT_WEIGHT = 350
+const val HEADLINE_MAX_FONT_WEIGHT = 650
+
+/**
+ * Deterministically interpolates headline [FontWeight] across `[350..650]` for a normalized
+ * `[0f..1f]` scroll fraction, locking to [minWeight] when [prefersReducedMotion] is active.
+ */
+fun interpolateHeadlineFontWeight(
+    scrollFraction: Float,
+    prefersReducedMotion: Boolean = false,
+    minWeight: Int = HEADLINE_MIN_FONT_WEIGHT,
+    maxWeight: Int = HEADLINE_MAX_FONT_WEIGHT,
+): FontWeight {
+    val low = minOf(minWeight, maxWeight).coerceIn(1, 1000)
+    val high = maxOf(minWeight, maxWeight).coerceIn(1, 1000)
+    if (prefersReducedMotion) return FontWeight(low)
+    val t = scrollFraction.coerceIn(0f, 1f)
+    val weight = (minWeight + (maxWeight - minWeight) * t).roundToInt().coerceIn(low, high)
+    return FontWeight(weight)
+}
+
+/**
+ * Animates variable [FontWeight] cleanly across `FontWeight(350)..FontWeight(650)` on normalized
+ * scroll fraction while respecting [rememberPrefersReducedMotion].
+ */
+@Composable
+fun rememberScrollInterpolatedHeadlineWeight(
+    scrollFraction: Float,
+    minWeight: Int = HEADLINE_MIN_FONT_WEIGHT,
+    maxWeight: Int = HEADLINE_MAX_FONT_WEIGHT,
+): FontWeight {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    return remember(scrollFraction, prefersReducedMotion, minWeight, maxWeight) {
+        interpolateHeadlineFontWeight(
+            scrollFraction = scrollFraction,
+            prefersReducedMotion = prefersReducedMotion,
+            minWeight = minWeight,
+            maxWeight = maxWeight,
+        )
+    }
+}
+
+/**
+ * Pixel-offset overload converting scroll offset (`0f..maxScrollPx`) into `[350..650]` [FontWeight].
+ */
+@Composable
+fun rememberScrollInterpolatedHeadlineWeight(
+    scrollOffsetPx: Float,
+    maxScrollPx: Float = 180f,
+    minWeight: Int = HEADLINE_MIN_FONT_WEIGHT,
+    maxWeight: Int = HEADLINE_MAX_FONT_WEIGHT,
+): FontWeight {
+    val fraction = if (maxScrollPx <= 0f) 0f else (scrollOffsetPx / maxScrollPx).coerceIn(0f, 1f)
+    return rememberScrollInterpolatedHeadlineWeight(
+        scrollFraction = fraction,
+        minWeight = minWeight,
+        maxWeight = maxWeight,
+    )
+}
+
+/**
+ * Returns a [TextStyle] whose [FontWeight] interpolates smoothly across `[350..650]` with scroll.
+ */
+@Composable
+fun TextStyle.withScrollInterpolatedWeight(
+    scrollFraction: Float,
+    minWeight: Int = HEADLINE_MIN_FONT_WEIGHT,
+    maxWeight: Int = HEADLINE_MAX_FONT_WEIGHT,
+): TextStyle {
+    val weight = rememberScrollInterpolatedHeadlineWeight(
+        scrollFraction = scrollFraction,
+        minWeight = minWeight,
+        maxWeight = maxWeight,
+    )
+    return remember(this, weight) { copy(fontWeight = weight) }
+}
+
+/**
+ * Anchors for horizontal lookbook card-deck swipe physics built on Foundation [AnchoredDraggableState].
+ */
+enum class EditorialDeckAnchor {
+    DISMISS_LEFT,
+    REST,
+    CONFIRM_RIGHT,
+}
+
+/**
+ * State wrapper holding a Foundation [AnchoredDraggableState] for lookbook card-deck swipe physics
+ * (pure horizontal translation + subtle scale/alpha settle, zero 3D perspective tilt wobble).
+ */
+@Stable
+class EditorialDeckDragState(
+    val anchoredState: AnchoredDraggableState<EditorialDeckAnchor>,
+) {
+    val currentValue: EditorialDeckAnchor
+        get() = anchoredState.currentValue
+
+    val settledValue: EditorialDeckAnchor
+        get() = anchoredState.settledValue
+
+    val targetValue: EditorialDeckAnchor
+        get() = anchoredState.targetValue
+
+    val offsetPx: Float
+        get() = if (anchoredState.offset.isNaN()) 0f else anchoredState.offset
+
+    fun dragFraction(travelPx: Float): Float =
+        if (travelPx <= 0f) 0f else (offsetPx / travelPx).coerceIn(-1f, 1f)
+
+    suspend fun snapToRest() {
+        anchoredState.snapTo(EditorialDeckAnchor.REST)
+    }
+
+    suspend fun animateTo(
+        target: EditorialDeckAnchor,
+        animationSpec: AnimationSpec<Float> = FitFolioMotion.ExpressiveSpring,
+    ) {
+        anchoredState.animateTo(target, animationSpec)
+    }
+}
+
+@Composable
+fun rememberEditorialDeckDragState(
+    initialValue: EditorialDeckAnchor = EditorialDeckAnchor.REST,
+): EditorialDeckDragState = remember(initialValue) {
+    EditorialDeckDragState(
+        anchoredState = AnchoredDraggableState(initialValue = initialValue),
+    )
+}
+
+/**
+ * Applies Foundation [AnchoredDraggableState] + [DraggableAnchors] + [anchoredDraggable] lookbook
+ * card-deck swipe physics with damped spring settling and zero 3D perspective tilt.
+ */
+fun Modifier.editorialCardDeckSwipe(
+    state: EditorialDeckDragState,
+    enabled: Boolean = true,
+    swipeThresholdFraction: Float = 0.38f,
+    maxTravelDp: Dp = 220.dp,
+    onSwipeDismissLeft: (() -> Unit)? = null,
+    onSwipeConfirmRight: (() -> Unit)? = null,
+): Modifier = if (!enabled) {
+    this
+} else {
+    composed {
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+        val density = LocalDensity.current
+        val fallbackTravelPx = with(density) { maxTravelDp.toPx().coerceAtLeast(120f) }
+        var containerWidthPx by remember { mutableFloatStateOf(0f) }
+        val travelPx = if (containerWidthPx > 0f) {
+            (containerWidthPx * 0.65f).coerceAtLeast(120f)
+        } else {
+            fallbackTravelPx
+        }
+
+        val anchors = remember(travelPx) {
+            DraggableAnchors {
+                EditorialDeckAnchor.DISMISS_LEFT at -travelPx
+                EditorialDeckAnchor.REST at 0f
+                EditorialDeckAnchor.CONFIRM_RIGHT at travelPx
+            }
+        }
+
+        LaunchedEffect(state.anchoredState, anchors) {
+            val preserved = if (anchors.hasPositionFor(state.anchoredState.currentValue)) {
+                state.anchoredState.currentValue
+            } else {
+                EditorialDeckAnchor.REST
+            }
+            state.anchoredState.updateAnchors(anchors, preserved)
+        }
+
+        val latestDismissLeft by rememberUpdatedState(onSwipeDismissLeft)
+        val latestConfirmRight by rememberUpdatedState(onSwipeConfirmRight)
+        LaunchedEffect(state.anchoredState) {
+            snapshotFlow { state.settledValue }
+                .distinctUntilChanged()
+                .collect { settled ->
+                    when (settled) {
+                        EditorialDeckAnchor.DISMISS_LEFT -> {
+                            latestDismissLeft?.let { callback ->
+                                callback()
+                                state.snapToRest()
+                            }
+                        }
+                        EditorialDeckAnchor.CONFIRM_RIGHT -> {
+                            latestConfirmRight?.let { callback ->
+                                callback()
+                                state.snapToRest()
+                            }
+                        }
+                        EditorialDeckAnchor.REST -> Unit
+                    }
+                }
+        }
+
+        val snapSpec: AnimationSpec<Float> = if (prefersReducedMotion) {
+            snap()
+        } else {
+            FitFolioMotion.ExpressiveSpring
+        }
+        val clampedThreshold = swipeThresholdFraction.coerceIn(0.2f, 0.75f)
+        val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
+            state = state.anchoredState,
+            positionalThreshold = { totalDistance -> totalDistance * clampedThreshold },
+            animationSpec = snapSpec,
+        )
+
+        this
+            .onSizeChanged { size ->
+                containerWidthPx = size.width.toFloat()
+            }
+            .anchoredDraggable(
+                state = state.anchoredState,
+                orientation = Orientation.Horizontal,
+                enabled = true,
+                flingBehavior = flingBehavior,
+            )
+            .graphicsLayer {
+                val offset = state.offsetPx
+                val frac = abs(state.dragFraction(travelPx))
+                translationX = offset
+                val scale = if (prefersReducedMotion) 1f else (1f - frac * 0.035f).coerceIn(0.95f, 1f)
+                scaleX = scale
+                scaleY = scale
+                alpha = (1f - frac * 0.28f).coerceIn(0.65f, 1f)
+            }
+    }
 }
 
 /**
