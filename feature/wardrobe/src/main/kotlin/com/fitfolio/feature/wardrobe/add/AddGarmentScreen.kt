@@ -56,6 +56,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -67,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -110,11 +112,14 @@ import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.core.ui.components.AtelierCameraPreview
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierSpeechInputBar
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
 import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
+import com.fitfolio.core.ui.components.EditorialLedgerRow
 import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.FullColorPaletteBottomSheet
 import com.fitfolio.core.ui.components.StockCountStepper
@@ -177,6 +182,27 @@ fun AddGarmentRoute(
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.onBatchImportSelected(uris)
+        }
+    }
+
+    val careTagGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.scanCareTag(uri)
+        }
+    }
+
+    var pendingCareTagTarget by remember { mutableStateOf<CameraTempFileHelper.CameraCaptureTarget?>(null) }
+    val careTagCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { captured ->
+        val target = pendingCareTagTarget
+        pendingCareTagTarget = null
+        if (captured && target != null) {
+            viewModel.scanCareTag(target.contentUri)
+        } else {
+            viewModel.onCareTagCaptureFailed(target?.file)
         }
     }
 
@@ -312,6 +338,31 @@ fun AddGarmentRoute(
         onCancelBatchImport = viewModel::cancelBatchImport,
         onOpenDraftReview = onSaved,
         onDismissBatchNotice = viewModel::dismissBatchNotice,
+        onScanCareLabel = {
+            if (uiState.cameraPermission == CameraPermissionState.GRANTED) {
+                val target = viewModel.createCameraCaptureTarget()
+                pendingCareTagTarget = target
+                viewModel.onCareTagCaptureStarted(target.file)
+                runCatching {
+                    careTagCameraLauncher.launch(target.contentUri)
+                }.onFailure {
+                    pendingCareTagTarget = null
+                    viewModel.onCareTagCaptureFailed(target.file)
+                }
+            } else {
+                careTagGalleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+        },
+        onPickCareLabelFromGallery = {
+            careTagGalleryLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onToggleSpeechDictation = viewModel::toggleSpeechDictation,
+        onApplySpeechToName = viewModel::applyVoiceTranscriptToName,
+        onClearSpeechTranscript = viewModel::clearSpeechTranscript,
     )
 }
 
@@ -350,6 +401,11 @@ fun AddGarmentScreen(
     onCancelBatchImport: () -> Unit = {},
     onOpenDraftReview: () -> Unit = {},
     onDismissBatchNotice: () -> Unit = {},
+    onScanCareLabel: () -> Unit = {},
+    onPickCareLabelFromGallery: () -> Unit = {},
+    onToggleSpeechDictation: () -> Unit = {},
+    onApplySpeechToName: (String) -> Unit = {},
+    onClearSpeechTranscript: () -> Unit = {},
 ) {
     var activePaletteTarget by remember { mutableStateOf<PaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
@@ -601,9 +657,18 @@ fun AddGarmentScreen(
                                 edgeAiAvailable = uiState.edgeAiAvailable,
                                 isRunningEdgeAiTagFallback = uiState.isRunningEdgeAiTagFallback,
                                 edgeAiTagNotice = uiState.edgeAiTagNotice,
+                                isScanningCareTag = uiState.isScanningCareTag,
+                                careTagNotice = uiState.careTagNotice,
+                                speechAvailable = uiState.speechAvailable,
+                                speechStatus = uiState.speechStatus,
                                 showMoreAttributes = uiState.showMoreAttributes,
                                 onDownloadModelsOnWifi = onDownloadModelsOnWifi,
                                 onRequestEdgeAiTagFallback = onRequestEdgeAiTagFallback,
+                                onScanCareLabel = onScanCareLabel,
+                                onPickCareLabelFromGallery = onPickCareLabelFromGallery,
+                                onToggleSpeechDictation = onToggleSpeechDictation,
+                                onApplySpeechToName = onApplySpeechToName,
+                                onClearSpeechTranscript = onClearSpeechTranscript,
                                 onSelectPrimaryColor = onSelectPrimaryColor,
                                 onOpenPrimaryPalette = { activePaletteTarget = PaletteTarget.PRIMARY },
                                 onOpenSecondaryPalette = { activePaletteTarget = PaletteTarget.SECONDARY },
@@ -1273,9 +1338,18 @@ private fun ReviewGarmentStage(
     edgeAiAvailable: Boolean,
     isRunningEdgeAiTagFallback: Boolean,
     edgeAiTagNotice: String?,
+    isScanningCareTag: Boolean,
+    careTagNotice: String?,
+    speechAvailable: Boolean,
+    speechStatus: AtelierSpeechStatus,
     showMoreAttributes: Boolean,
     onDownloadModelsOnWifi: () -> Unit,
     onRequestEdgeAiTagFallback: () -> Unit,
+    onScanCareLabel: () -> Unit,
+    onPickCareLabelFromGallery: () -> Unit,
+    onToggleSpeechDictation: () -> Unit,
+    onApplySpeechToName: (String) -> Unit,
+    onClearSpeechTranscript: () -> Unit,
     onSelectPrimaryColor: (ColorBucket) -> Unit,
     onOpenPrimaryPalette: () -> Unit,
     onOpenSecondaryPalette: () -> Unit,
@@ -1469,15 +1543,37 @@ private fun ReviewGarmentStage(
             shadowElevation = 1.5.dp,
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = onUpdateName,
-                label = { Text("Garment label") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = onUpdateName,
+                    label = { Text("Garment label") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_garment_name_input"),
+                )
+                AtelierSpeechInputBar(
+                    status = speechStatus,
+                    isAvailable = speechAvailable,
+                    onToggleListening = onToggleSpeechDictation,
+                    placeholder = "Dictate custom garment label...",
+                    applyLabel = "Use as Label",
+                    onApplyTranscript = onApplySpeechToName,
+                    onClearTranscript = onClearSpeechTranscript,
+                )
+            }
         }
+
+        CareLabelOcrSection(
+            draft = draft,
+            isScanningCareTag = isScanningCareTag,
+            careTagNotice = careTagNotice,
+            onScanCareLabel = onScanCareLabel,
+            onPickCareLabelFromGallery = onPickCareLabelFromGallery,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
 
         EditorialSection(
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -1824,6 +1920,177 @@ private fun AiTagStatusBar(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CareLabelOcrSection(
+    draft: DraftGarmentReview,
+    isScanningCareTag: Boolean,
+    careTagNotice: String?,
+    onScanCareLabel: () -> Unit,
+    onPickCareLabelFromGallery: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val careTag = draft.careTagInfo
+    val fiberSummary = careTag?.fibers
+        ?.takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ") { "${it.percentage}% ${it.material}" }
+    val brandSummary = careTag?.brandName?.trim()?.takeIf { it.isNotEmpty() }
+    val warningsSummary = careTag?.careWarnings
+        ?.filter { it.isNotBlank() }
+        ?.takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ")
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(4.dp),
+        color = semantic.studioCard,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "CARE LABEL",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                    )
+                    Text(
+                        text = "Extract fibers, rain sensitivity & brand on-device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onScanCareLabel,
+                    enabled = !isScanningCareTag,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .defaultMinSize(minHeight = 44.dp)
+                        .testTag("add_scan_care_label_button"),
+                ) {
+                    if (isScanningCareTag) {
+                        AtelierLoadingIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Reading Label...",
+                            style = FitFolioEditorialText.tabularSpec,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_camera),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Scan Care Label",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onPickCareLabelFromGallery,
+                    enabled = !isScanningCareTag,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .defaultMinSize(minHeight = 44.dp)
+                        .testTag("add_pick_care_label_button"),
+                ) {
+                    Text(
+                        text = "Pick Tag",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (careTag != null) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (fiberSummary != null) {
+                        EditorialLedgerRow(
+                            label = "Fibers",
+                            value = fiberSummary,
+                            showBottomDivider = true,
+                            modifier = Modifier.testTag("add_care_tag_fibers_row"),
+                        )
+                    }
+                    EditorialLedgerRow(
+                        label = "Fabric",
+                        value = draft.selectedFabric.displayName(),
+                        showBottomDivider = brandSummary != null || draft.rainSensitive || warningsSummary != null,
+                    )
+                    if (brandSummary != null) {
+                        EditorialLedgerRow(
+                            label = "Brand",
+                            value = brandSummary,
+                            showBottomDivider = draft.rainSensitive || warningsSummary != null,
+                            modifier = Modifier.testTag("add_care_tag_brand_row"),
+                        )
+                    }
+                    if (draft.rainSensitive) {
+                        EditorialLedgerRow(
+                            label = "Weather Care",
+                            value = "Rain-sensitive material",
+                            valueColor = semantic.laundryContent,
+                            showBottomDivider = warningsSummary != null,
+                            modifier = Modifier.testTag("add_care_tag_rain_row"),
+                        )
+                    }
+                    if (warningsSummary != null) {
+                        EditorialLedgerRow(
+                            label = "Care Notes",
+                            value = warningsSummary,
+                            showBottomDivider = false,
+                        )
+                    }
+                }
+            }
+
+            if (!careTagNotice.isNullOrBlank()) {
+                Text(
+                    text = careTagNotice,
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("add_care_tag_notice"),
                 )
             }
         }

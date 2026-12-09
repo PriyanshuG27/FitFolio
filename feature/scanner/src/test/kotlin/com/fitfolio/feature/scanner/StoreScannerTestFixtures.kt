@@ -15,6 +15,7 @@ import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -23,9 +24,11 @@ import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.LiveMirrorCheckResult
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
@@ -267,6 +270,13 @@ internal class FakeScannerRepository(
 internal class FakeStoreScannerGateway : StoreScannerGateway {
     val analysisByUri = LinkedHashMap<Uri, Result<EphemeralGarmentAnalysis>>()
     var defaultAnalysis: Result<EphemeralGarmentAnalysis>? = null
+    val hangTagByUri = LinkedHashMap<Uri, Result<CareTagInfo>>()
+    var framingAssessmentHandler: (Bitmap) -> MirrorFramingAssessment = {
+        MirrorFramingAssessment(isFullBodyVisible = false, confidence = 0f)
+    }
+    var mirrorCheckHandler: (Bitmap, List<Garment>, List<GarmentEmbedding>, ScoringContext) -> LiveMirrorCheckResult =
+        { _, _, _, _ -> LiveMirrorCheckResult() }
+    val mirrorCheckUriResults = LinkedHashMap<Uri, Result<LiveMirrorCheckResult>>()
     val deletedTempFiles = mutableListOf<File?>()
     var nextCaptureFile: File = File("fake_store_capture.jpg")
 
@@ -282,6 +292,27 @@ internal class FakeStoreScannerGateway : StoreScannerGateway {
             ?: Result.failure(IllegalArgumentException("No fake analysis registered for $sourceUri"))
         return result.getOrThrow()
     }
+
+    override suspend fun scanHangTag(sourceUri: Uri): CareTagInfo =
+        hangTagByUri[sourceUri]?.getOrThrow() ?: CareTagInfo()
+
+    override suspend fun assessMirrorFraming(bitmap: Bitmap): MirrorFramingAssessment =
+        framingAssessmentHandler(bitmap)
+
+    override suspend fun analyzeMirrorCheck(
+        bitmap: Bitmap,
+        closetGarments: List<Garment>,
+        closetEmbeddings: List<GarmentEmbedding>,
+        scoringContext: ScoringContext,
+    ): LiveMirrorCheckResult = mirrorCheckHandler(bitmap, closetGarments, closetEmbeddings, scoringContext)
+
+    override suspend fun analyzeMirrorCheckFromUri(
+        sourceUri: Uri,
+        closetGarments: List<Garment>,
+        closetEmbeddings: List<GarmentEmbedding>,
+        scoringContext: ScoringContext,
+    ): LiveMirrorCheckResult =
+        mirrorCheckUriResults[sourceUri]?.getOrThrow() ?: LiveMirrorCheckResult()
 }
 
 internal class FakeScannerModelManager(

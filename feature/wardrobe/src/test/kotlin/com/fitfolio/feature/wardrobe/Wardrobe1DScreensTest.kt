@@ -28,6 +28,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.model.CareTagFiber
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiCapability
@@ -39,6 +41,8 @@ import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.scoring.OutfitScoringEngine
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
@@ -1310,5 +1314,103 @@ class Wardrobe1DScreensTest {
                 composeRule.onAllNodesWithTag("wardrobe_tile_t_gym").fetchSemanticsNodes().isEmpty()
         }
         assertFalse(vm.uiState.value.isSelectionMode)
+    }
+
+    @Test
+    fun addGarmentCareLabelLedgerAndSpeechBarRenderAndInvokeActions() {
+        val preset = CategoryDefaults.findBySubCategory("Casual Solid Shirt")!!
+        val draft = DraftGarmentReview(
+            garmentId = "g_care_ui",
+            imageCutoutPath = "",
+            detectedPrimaryColor = ColorBucket.OFF_WHITE_CREAM,
+            detectedLightnessTier = LightnessTier.LIGHT,
+            top3ColorCandidates = listOf(ColorBucket.OFF_WHITE_CREAM, ColorBucket.WHITE),
+            selectedPrimaryColor = ColorBucket.OFF_WHITE_CREAM,
+            selectedSecondaryColor = null,
+            selectedLightnessTier = LightnessTier.LIGHT,
+            selectedPreset = preset,
+            availablePresets = CategoryDefaults.all,
+            selectedSlot = GarmentSlot.TOP,
+            name = "Off-White / Cream Casual Solid Shirt",
+            hasCustomName = false,
+            stockCount = 1,
+            selectedFit = GarmentFit.REGULAR,
+            selectedPattern = GarmentPattern.SOLID,
+            selectedWarmth = WarmthTier.LIGHT,
+            selectedFabric = FabricClass.OXFORD_POPLIN,
+            selectedFormality = 3,
+            selectedOccasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+            isVersatileBridge = false,
+            rainSensitive = true,
+            careTagInfo = CareTagInfo(
+                rawText = "60% Linen / 40% Cotton",
+                fibers = listOf(
+                    CareTagFiber("Linen", 60),
+                    CareTagFiber("Cotton", 40),
+                ),
+                inferredFabric = FabricClass.OXFORD_POPLIN,
+                inferredRainSensitive = true,
+                brandName = "COS",
+            ),
+        )
+        var scanClicked = false
+        var toggleSpeechClicked = false
+        var appliedVoiceName: String? = null
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                AddGarmentScreen(
+                    uiState = AddGarmentUiState(
+                        stage = AddGarmentStage.REVIEW,
+                        reviewQueue = listOf(draft),
+                        currentReviewIndex = 0,
+                        careTagNotice = "Care label: 60% Linen · 40% Cotton · COS",
+                        speechAvailable = true,
+                        speechStatus = AtelierSpeechStatus(
+                            engine = AtelierSpeechEngineKind.GENAI_AICORE,
+                            isListening = false,
+                            finalTranscript = "COS Linen Shirt",
+                        ),
+                    ),
+                    onBackClick = {},
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateName = {},
+                    onUpdateStockCount = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleVersatileBridge = {},
+                    onToggleRainSensitive = {},
+                    onToggleMoreAttributes = {},
+                    onSaveDraft = {},
+                    onDiscardDraft = {},
+                    onDismissError = {},
+                    onScanCareLabel = { scanClicked = true },
+                    onToggleSpeechDictation = { toggleSpeechClicked = true },
+                    onApplySpeechToName = { appliedVoiceName = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("add_scan_care_label_button").performScrollTo().performClick()
+        assertTrue(scanClicked)
+
+        composeRule.onNodeWithText("60% Linen · 40% Cotton").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("COS").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Rain-sensitive material").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("atelier_speech_mic_button").performScrollTo().performClick()
+        assertTrue(toggleSpeechClicked)
+        composeRule.onNodeWithTag("atelier_speech_apply_button").performScrollTo().performClick()
+        assertEquals("COS Linen Shirt", appliedVoiceName)
     }
 }

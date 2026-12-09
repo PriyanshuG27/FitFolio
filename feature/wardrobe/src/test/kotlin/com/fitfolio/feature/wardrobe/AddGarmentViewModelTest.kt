@@ -11,6 +11,8 @@ import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.model.CareTagFiber
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
@@ -36,6 +38,8 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
 import com.fitfolio.core.model.WildcardContextResult
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.feature.wardrobe.add.AddGarmentStage
 import com.fitfolio.feature.wardrobe.add.AddGarmentViewModel
 import com.fitfolio.feature.wardrobe.add.CameraPermissionState
@@ -45,6 +49,7 @@ import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
+import com.fitfolio.feature.wardrobe.di.WardrobeSpeechGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +57,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -645,6 +651,146 @@ class AddGarmentViewModelTest {
         assertEquals(BatchIngestionStatus.CANCELLED, vm.uiState.value.batchProgress.status)
     }
 
+    @Test
+    fun `careTagScanMapsLinenCottonAndSuedeRainSensitiveAndPreservesUserEdits`() = runTest {
+        val garmentUri = Uri.parse("content://picker/shirt_care")
+        val linenTagUri = Uri.parse("content://picker/tag_linen")
+        val suedeTagUri = Uri.parse("content://picker/tag_suede")
+        val emptyTagUri = Uri.parse("content://picker/tag_empty")
+
+        fakeGateway.resultsByUri[garmentUri] = Result.success(
+            IngestionResult(
+                garmentId = "g_care",
+                imageCutoutPath = "g_care.webp",
+                primaryColor = ColorBucket.OFF_WHITE_CREAM,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.OFF_WHITE_CREAM, ColorBucket.WHITE),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Casual Solid Shirt")!!,
+            ),
+        )
+        fakeGateway.careTagResultsByUri[linenTagUri] = Result.success(
+            CareTagInfo(
+                rawText = "60% Linen / 40% Cotton\nCOS",
+                fibers = listOf(
+                    CareTagFiber("Linen", 60),
+                    CareTagFiber("Cotton", 40),
+                ),
+                inferredFabric = FabricClass.OXFORD_POPLIN,
+                inferredRainSensitive = false,
+                brandName = "COS",
+            ),
+        )
+        fakeGateway.careTagResultsByUri[suedeTagUri] = Result.success(
+            CareTagInfo(
+                rawText = "100% Suede\nSpecialist leather clean only",
+                fibers = listOf(CareTagFiber("Suede", 100)),
+                inferredFabric = FabricClass.LEATHER_SUEDE,
+                inferredRainSensitive = true,
+                careWarnings = listOf("Specialist leather clean only"),
+            ),
+        )
+        fakeGateway.careTagResultsByUri[emptyTagUri] = Result.success(
+            CareTagInfo(
+                rawText = "RN 12345",
+                fibers = emptyList(),
+                inferredFabric = null,
+                inferredRainSensitive = null,
+                brandName = null,
+            ),
+        )
+
+        viewModel.onImagesSelected(listOf(garmentUri))
+        advanceUntilIdle()
+
+        // 1. "60% Linen / 40% Cotton" sets OXFORD_POPLIN and leaves rainSensitive false
+        viewModel.scanCareTag(linenTagUri)
+        advanceUntilIdle()
+        val afterLinen = viewModel.uiState.value.currentDraft!!
+        assertEquals(FabricClass.OXFORD_POPLIN, afterLinen.selectedFabric)
+        assertFalse(afterLinen.rainSensitive)
+        assertEquals("COS", afterLinen.careTagInfo?.brandName)
+        assertTrue(viewModel.uiState.value.careTagNotice?.contains("60% Linen · 40% Cotton") == true)
+
+        // 2. "100% Suede" sets LEATHER_SUEDE and rainSensitive = true
+        viewModel.scanCareTag(suedeTagUri)
+        advanceUntilIdle()
+        val afterSuede = viewModel.uiState.value.currentDraft!!
+        assertEquals(FabricClass.LEATHER_SUEDE, afterSuede.selectedFabric)
+        assertTrue(afterSuede.rainSensitive)
+        assertTrue(viewModel.uiState.value.careTagNotice?.contains("Rain-sensitive") == true)
+
+        // 3. Null inferred fields preserve prior user edits
+        viewModel.updateFabric(FabricClass.DENIM)
+        viewModel.scanCareTag(emptyTagUri)
+        advanceUntilIdle()
+        val afterEmpty = viewModel.uiState.value.currentDraft!!
+        assertEquals(FabricClass.DENIM, afterEmpty.selectedFabric)
+        assertTrue("Existing rainSensitive edit must be preserved when care tag is null", afterEmpty.rainSensitive)
+    }
+
+    @Test
+    fun `speechDictationStreamsTranscriptAndAppliesCustomGarmentName`() = runTest {
+        val speechGateway = object : WardrobeSpeechGateway {
+            override val activeEngine = AtelierSpeechEngineKind.GENAI_AICORE
+            var stopCalls = 0
+            override suspend fun isAvailable(): Boolean = true
+            override fun listen(): Flow<AtelierSpeechStatus> = flowOf(
+                AtelierSpeechStatus(
+                    engine = AtelierSpeechEngineKind.GENAI_AICORE,
+                    isListening = true,
+                    partialTranscript = "Cream Linen",
+                ),
+                AtelierSpeechStatus(
+                    engine = AtelierSpeechEngineKind.GENAI_AICORE,
+                    isListening = false,
+                    finalTranscript = "Cream Linen Overshirt",
+                ),
+            )
+            override fun stop() {
+                stopCalls++
+            }
+        }
+        val vm = AddGarmentViewModel(
+            repository = fakeRepository,
+            ingestionGateway = fakeGateway,
+            clockMs = { 500_000L },
+            speechGateway = speechGateway,
+        )
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.speechAvailable)
+
+        val garmentUri = Uri.parse("content://picker/overshirt")
+        fakeGateway.resultsByUri[garmentUri] = Result.success(
+            IngestionResult(
+                garmentId = "g_speech",
+                imageCutoutPath = "g_speech.webp",
+                primaryColor = ColorBucket.OFF_WHITE_CREAM,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.OFF_WHITE_CREAM),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Overshirt/Shacket")!!,
+            ),
+        )
+        vm.onImagesSelected(listOf(garmentUri))
+        advanceUntilIdle()
+
+        vm.toggleSpeechDictation()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.speechStatus.isListening)
+        assertEquals("Cream Linen Overshirt", vm.uiState.value.speechStatus.finalTranscript)
+
+        vm.applyVoiceTranscriptToName(vm.uiState.value.speechStatus.finalTranscript!!)
+        val draft = vm.uiState.value.currentDraft!!
+        assertEquals("Cream Linen Overshirt", draft.name)
+        assertTrue(draft.hasCustomName)
+
+        vm.clearSpeechTranscript()
+        assertNull(vm.uiState.value.speechStatus.finalTranscript)
+        assertEquals("", vm.uiState.value.speechStatus.partialTranscript)
+    }
+
     private class FakeBatchIngestionGateway : BatchIngestionGateway {
         val progressFlow = MutableStateFlow(BatchIngestionProgress())
         var lastEnqueuedUris: List<Uri> = emptyList()
@@ -687,6 +833,7 @@ class AddGarmentViewModelTest {
 
     private class FakeIngestionGateway : GarmentIngestionGateway {
         val resultsByUri = LinkedHashMap<Uri, Result<IngestionResult>>()
+        val careTagResultsByUri = LinkedHashMap<Uri, Result<CareTagInfo>>()
         val outfitSplitResults = LinkedHashMap<Uri, List<IngestionResult>>()
         var outfitSplitException: Throwable? = null
         val deletedTempFiles = mutableListOf<File?>()
@@ -708,6 +855,9 @@ class AddGarmentViewModelTest {
             outfitSplitException?.let { throw it }
             return outfitSplitResults[sourceUri] ?: emptyList()
         }
+
+        override suspend fun scanCareTag(sourceUri: Uri): CareTagInfo =
+            careTagResultsByUri[sourceUri]?.getOrThrow() ?: CareTagInfo()
 
         override suspend fun discardCutout(imageCutoutPath: String) {
             discardedCutouts.add(imageCutoutPath)

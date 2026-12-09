@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +18,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -50,10 +53,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -75,6 +80,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,11 +100,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
@@ -106,6 +119,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -115,8 +129,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -131,6 +147,7 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierCameraPreview
 import com.fitfolio.core.ui.components.AtelierNoticeBanner
+import com.fitfolio.core.ui.components.AtelierSpeechInputBar
 import com.fitfolio.core.ui.components.AtelierTopHeader
 import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
 import com.fitfolio.core.ui.components.ColorDot
@@ -142,12 +159,12 @@ import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.Top3ColorOverrideBar
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierMatchScoreGauge
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.AtelierScanVeil
 import com.fitfolio.core.ui.theme.AtelierShimmerSurface
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
-import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
@@ -155,6 +172,7 @@ import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.atelierSharedGarment
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -181,6 +199,35 @@ fun StoreScannerRoute(
     ) { uri ->
         if (uri != null) {
             viewModel.onImageSelected(uri)
+        }
+    }
+
+    val hangTagGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.scanHangTag(uri)
+        }
+    }
+
+    var pendingHangTagTarget by remember { mutableStateOf<CameraTempFileHelper.CameraCaptureTarget?>(null) }
+    val hangTagCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { captured ->
+        val target = pendingHangTagTarget
+        pendingHangTagTarget = null
+        if (captured && target != null) {
+            viewModel.scanHangTag(target.contentUri)
+        } else {
+            viewModel.onHangTagCaptureFailed(target?.file)
+        }
+    }
+
+    val mirrorPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onMirrorPhotoSelected(uri)
         }
     }
 
@@ -232,12 +279,13 @@ fun StoreScannerRoute(
 
     BackHandler(
         enabled = uiState.activeTab == StoreScannerTab.WISHLIST ||
-            (uiState.stage == StoreScannerStage.REPORT && !uiState.isCapturingPhoto),
+            (uiState.activeTab == StoreScannerTab.MIRROR_CHECK && uiState.mirrorStage == MirrorCheckStage.RESULT) ||
+            (uiState.activeTab == StoreScannerTab.SCAN && uiState.stage == StoreScannerStage.REPORT && !uiState.isCapturingPhoto),
     ) {
-        if (uiState.activeTab == StoreScannerTab.WISHLIST) {
-            viewModel.selectTab(StoreScannerTab.SCAN)
-        } else {
-            viewModel.resetScan()
+        when (uiState.activeTab) {
+            StoreScannerTab.WISHLIST -> viewModel.selectTab(StoreScannerTab.SCAN)
+            StoreScannerTab.MIRROR_CHECK -> viewModel.resetMirrorCheck()
+            StoreScannerTab.SCAN -> viewModel.resetScan()
         }
     }
 
@@ -305,6 +353,61 @@ fun StoreScannerRoute(
         onOpenGarmentDetail = onOpenGarmentDetail,
         onDismissError = viewModel::dismissError,
         onDismissStatusMessage = viewModel::dismissStatusMessage,
+        onScanHangTag = {
+            if (uiState.cameraPermission == ScannerCameraPermissionState.GRANTED) {
+                val target = viewModel.createCameraCaptureTarget()
+                pendingHangTagTarget = target
+                viewModel.onHangTagCaptureStarted(target.file)
+                runCatching {
+                    hangTagCameraLauncher.launch(target.contentUri)
+                }.onFailure {
+                    pendingHangTagTarget = null
+                    viewModel.onHangTagCaptureFailed(target.file)
+                }
+            } else {
+                hangTagGalleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+        },
+        onPickHangTagFromGallery = {
+            hangTagGalleryLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onMirrorPreviewFrame = viewModel::processMirrorPreviewFrame,
+        onMirrorManualCapture = { imageCapture ->
+            val target = viewModel.createCameraCaptureTarget()
+            viewModel.onMirrorCaptureStarted(target.file)
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(target.file).build()
+            runCatching {
+                imageCapture.takePicture(
+                    outputOptions,
+                    ContextCompat.getMainExecutor(context),
+                    object : ImageCapture.OnImageSavedCallback {
+                        override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                            viewModel.onMirrorPhotoSelected(target.contentUri)
+                        }
+
+                        override fun onError(exception: ImageCaptureException) {
+                            viewModel.onMirrorCaptureFailed(target.file)
+                        }
+                    },
+                )
+            }.onFailure {
+                viewModel.onMirrorCaptureFailed(target.file)
+            }
+        },
+        onPickMirrorPhoto = {
+            mirrorPhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onResetMirrorCheck = viewModel::resetMirrorCheck,
+        onToggleSpeechDictation = viewModel::toggleSpeechDictation,
+        onApplySpeechToBrand = viewModel::applyVoiceTranscriptToBrandNote,
+        onApplySpeechToMirrorQuery = viewModel::applyVoiceTranscriptToMirrorQuery,
+        onClearSpeechTranscript = viewModel::clearSpeechTranscript,
     )
 }
 
@@ -342,6 +445,16 @@ fun StoreScannerScreen(
     onBoughtThis: (String) -> Unit = {},
     onDeleteWishlistItem: (String) -> Unit = {},
     onDismissStatusMessage: () -> Unit = {},
+    onScanHangTag: () -> Unit = {},
+    onPickHangTagFromGallery: () -> Unit = {},
+    onMirrorPreviewFrame: (Bitmap) -> Unit = {},
+    onMirrorManualCapture: (ImageCapture) -> Unit = {},
+    onPickMirrorPhoto: () -> Unit = {},
+    onResetMirrorCheck: () -> Unit = {},
+    onToggleSpeechDictation: () -> Unit = {},
+    onApplySpeechToBrand: (String) -> Unit = {},
+    onApplySpeechToMirrorQuery: (String) -> Unit = {},
+    onClearSpeechTranscript: () -> Unit = {},
     wishlistDir: File? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -359,6 +472,11 @@ fun StoreScannerScreen(
             val subtitle = when (uiState.activeTab) {
                 StoreScannerTab.WISHLIST ->
                     "${uiState.wishlistItems.size} saved · Live ${uiState.closetSize}-item closet check"
+                StoreScannerTab.MIRROR_CHECK -> when (uiState.mirrorStage) {
+                    MirrorCheckStage.PREVIEW_FRAMING -> "Full-body mirror framing · 800 ms hold"
+                    MirrorCheckStage.ANALYZING -> "Matching outfit pieces..."
+                    MirrorCheckStage.RESULT -> "${uiState.selectedLane.displayName} · Live mirror result"
+                }
                 StoreScannerTab.SCAN -> when (uiState.stage) {
                     StoreScannerStage.CAPTURE -> "${uiState.closetSize} closet items · Zero saved cutouts"
                     StoreScannerStage.ANALYZING -> "Evaluating garment..."
@@ -366,18 +484,18 @@ fun StoreScannerScreen(
                 }
             }
             AtelierTopHeader(
-                eyebrow = "BUY CHECK",
-                title = "Should I Buy This?",
+                eyebrow = if (uiState.activeTab == StoreScannerTab.MIRROR_CHECK) "MIRROR CHECK" else "BUY CHECK",
+                title = if (uiState.activeTab == StoreScannerTab.MIRROR_CHECK) "Mirror Check" else "Should I Buy This?",
                 subtitle = subtitle,
                 actions = {
                     when (uiState.activeTab) {
                         StoreScannerTab.WISHLIST -> {
                             Surface(
                                 onClick = { onSelectTab(StoreScannerTab.SCAN) },
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(4.dp),
                                 color = semantic.studioCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                                shadowElevation = 1.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 38.dp)
                                     .pressableScale(pressedScale = 0.95f),
@@ -394,6 +512,35 @@ fun StoreScannerScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text("Scan Item", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+
+                        StoreScannerTab.MIRROR_CHECK -> {
+                            if (uiState.mirrorStage == MirrorCheckStage.RESULT) {
+                                Surface(
+                                    onClick = onResetMirrorCheck,
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = semantic.studioCard,
+                                    border = BorderStroke(1.dp, semantic.bronzeAccent.copy(alpha = 0.6f)),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 38.dp)
+                                        .pressableScale(pressedScale = 0.95f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_refresh),
+                                            contentDescription = null,
+                                            tint = semantic.bronzeAccent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text("Check Another", style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             }
                         }
@@ -511,6 +658,24 @@ fun StoreScannerScreen(
                         )
                     }
 
+                    StoreScannerTab.MIRROR_CHECK -> {
+                        MirrorCheckStageView(
+                            uiState = uiState,
+                            onSelectLane = onSelectLane,
+                            onRequestCameraPermission = onRequestCameraPermission,
+                            onOpenAppSettings = onOpenAppSettings,
+                            onMirrorPreviewFrame = onMirrorPreviewFrame,
+                            onMirrorManualCapture = onMirrorManualCapture,
+                            onPickMirrorPhoto = onPickMirrorPhoto,
+                            onResetMirrorCheck = onResetMirrorCheck,
+                            onOpenGarmentDetail = onOpenGarmentDetail,
+                            onToggleSpeechDictation = onToggleSpeechDictation,
+                            onApplySpeechToMirrorQuery = onApplySpeechToMirrorQuery,
+                            onClearSpeechTranscript = onClearSpeechTranscript,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
                     StoreScannerTab.SCAN -> {
                         val prefersReducedMotion = rememberPrefersReducedMotion()
                         AnimatedContent(
@@ -576,6 +741,11 @@ fun StoreScannerScreen(
                                             onDownloadModelsOnWifi = onDownloadModelsOnWifi,
                                             onCancelDownloads = onCancelDownloads,
                                             onOpenGarmentDetail = onOpenGarmentDetail,
+                                            onScanHangTag = onScanHangTag,
+                                            onPickHangTagFromGallery = onPickHangTagFromGallery,
+                                            onToggleSpeechDictation = onToggleSpeechDictation,
+                                            onApplySpeechToBrand = onApplySpeechToBrand,
+                                            onClearSpeechTranscript = onClearSpeechTranscript,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -614,26 +784,120 @@ private fun ScannerTabBar(
     wishlistEnabled: Boolean,
     onSelectTab: (StoreScannerTab) -> Unit,
 ) {
-    val selectedIndex = if (activeTab == StoreScannerTab.SCAN) 0 else 1
-    val wishlistLabel = if (wishlistCount > 0) "Wishlist ($wishlistCount)" else "Wishlist"
-    EditorialUnderlinedTabs(
-        options = listOf("Scanner", wishlistLabel),
-        selectedIndex = selectedIndex,
-        onSelectIndex = { index ->
-            when (index) {
-                0 -> onSelectTab(StoreScannerTab.SCAN)
-                1 -> if (wishlistEnabled) onSelectTab(StoreScannerTab.WISHLIST)
-            }
-        },
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+
+    val wishlistLabel = if (wishlistCount > 0) "WISHLIST ($wishlistCount)" else "WISHLIST"
+    val tabs = listOf(
+        Triple(StoreScannerTab.SCAN, "STORE BUY", "scanner_tab_scan"),
+        Triple(StoreScannerTab.MIRROR_CHECK, "MIRROR CHECK", "scanner_tab_mirror_check"),
+        Triple(StoreScannerTab.WISHLIST, wishlistLabel, "scanner_tab_wishlist"),
+    )
+    val selectedIndex = tabs.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
+
+    val tabBounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    var initialized by remember { mutableStateOf(false) }
+    var lastIndex by remember { mutableIntStateOf(selectedIndex) }
+    val animX = remember { Animatable(0f) }
+    val animW = remember { Animatable(0f) }
+
+    val targetBounds = tabBounds[selectedIndex]
+    LaunchedEffect(selectedIndex, targetBounds, prefersReducedMotion) {
+        val bounds = targetBounds ?: return@LaunchedEffect
+        val changed = lastIndex != selectedIndex
+        lastIndex = selectedIndex
+        if (!initialized || prefersReducedMotion || !changed) {
+            animX.snapTo(bounds.first)
+            animW.snapTo(bounds.second)
+            initialized = true
+        } else {
+            launch { animX.animateTo(bounds.first, FitFolioMotion.MagneticSpring) }
+            launch { animW.animateTo(bounds.second, FitFolioMotion.MagneticSpring) }
+        }
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
             .testTag("scanner_tab_bar"),
-        optionTestTag = { index ->
-            if (index == 1) "scanner_tab_wishlist" else "scanner_tab_scan"
-        },
-        scrollable = false,
-    )
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
+            val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEachIndexed { index, (tab, label, tag) ->
+                    val isSelected = index == selectedIndex
+                    val enabled = tab != StoreScannerTab.WISHLIST || wishlistEnabled
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = if (prefersReducedMotion) {
+                            snap()
+                        } else {
+                            tween(durationMillis = 180, easing = FitFolioMotion.EditorialEase)
+                        },
+                        label = "scannerTabText_$index",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 42.dp)
+                            .testTag(tag)
+                            .onPlaced { coords ->
+                                tabBounds[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                            }
+                            .selectable(
+                                selected = isSelected,
+                                enabled = enabled,
+                                role = Role.Tab,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                },
+                            )
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = FitFolioEditorialText.eyebrow.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = textColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (activeW > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset { IntOffset(activeX.roundToInt(), 0) }
+                        .width(with(density) { activeW.toDp() })
+                        .height(2.dp)
+                        .background(semantic.bronzeAccent),
+                )
+            }
+        }
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+    }
 }
 
 @Composable
@@ -1206,6 +1470,11 @@ private fun ScannerReportStage(
     onDownloadModelsOnWifi: () -> Unit,
     onCancelDownloads: () -> Unit,
     onOpenGarmentDetail: (String) -> Unit,
+    onScanHangTag: () -> Unit,
+    onPickHangTagFromGallery: () -> Unit,
+    onToggleSpeechDictation: () -> Unit,
+    onApplySpeechToBrand: (String) -> Unit,
+    onClearSpeechTranscript: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
@@ -1632,8 +1901,10 @@ private fun ScannerReportStage(
             onOpenGarmentDetail = onOpenGarmentDetail,
         )
 
-        // 3. Save to Wishlist Band
+        // 3. Save to Wishlist + Hang-Tag OCR Band
         SaveToWishlistSection(
+            uiState = uiState,
+            draft = draft,
             brandNoteInput = uiState.brandNoteInput,
             priceNoteInput = uiState.priceNoteInput,
             isSaving = uiState.isSavingToWishlist,
@@ -1642,6 +1913,11 @@ private fun ScannerReportStage(
             onUpdatePriceNote = onUpdatePriceNote,
             onSaveToWishlist = onSaveToWishlist,
             onOpenWishlist = onOpenWishlist,
+            onScanHangTag = onScanHangTag,
+            onPickHangTagFromGallery = onPickHangTagFromGallery,
+            onToggleSpeechDictation = onToggleSpeechDictation,
+            onApplySpeechToBrand = onApplySpeechToBrand,
+            onClearSpeechTranscript = onClearSpeechTranscript,
         )
 
         // 4. Quick Tag Overrides Band
@@ -1975,6 +2251,8 @@ internal fun EditorialOptionButton(
 
 @Composable
 private fun SaveToWishlistSection(
+    uiState: StoreScannerUiState,
+    draft: CandidateScanDraft,
     brandNoteInput: String,
     priceNoteInput: String,
     isSaving: Boolean,
@@ -1983,9 +2261,19 @@ private fun SaveToWishlistSection(
     onUpdatePriceNote: (String) -> Unit,
     onSaveToWishlist: () -> Unit,
     onOpenWishlist: () -> Unit,
+    onScanHangTag: () -> Unit,
+    onPickHangTagFromGallery: () -> Unit,
+    onToggleSpeechDictation: () -> Unit,
+    onApplySpeechToBrand: (String) -> Unit,
+    onClearSpeechTranscript: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val focusManager = LocalFocusManager.current
+    val hangTag: CareTagInfo? = uiState.scannedHangTag
+    val fiberSummary = hangTag?.fibers
+        ?.takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ") { "${it.percentage}% ${it.material}" }
+
     EditorialSection(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         containerColor = semantic.studioCard,
@@ -1995,15 +2283,91 @@ private fun SaveToWishlistSection(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "SAVE FOR COMPARISON",
+                text = "HANG TAG & WISHLIST",
                 style = FitFolioEditorialText.eyebrow,
                 color = semantic.bronzeAccent,
             )
             Text(
-                text = "Keep in private Wishlist to compare against other store finds without adding to your closet.",
+                text = "Scan the price/care hang tag to auto-fill brand, price, fabric & rain risk, or keep in your private Wishlist.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onScanHangTag,
+                    enabled = !uiState.isScanningHangTag,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .defaultMinSize(minHeight = 42.dp)
+                        .testTag("scanner_scan_hang_tag_button"),
+                ) {
+                    if (uiState.isScanningHangTag) {
+                        AtelierLoadingIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reading Tag...", style = FitFolioEditorialText.tabularSpec)
+                    } else {
+                        Icon(
+                            painter = painterResource(CoreUiR.drawable.ic_fitfolio_camera),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Scan Hang Tag", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onPickHangTagFromGallery,
+                    enabled = !uiState.isScanningHangTag,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .defaultMinSize(minHeight = 42.dp)
+                        .testTag("scanner_pick_hang_tag_button"),
+                ) {
+                    Text("Pick Tag", maxLines = 1)
+                }
+            }
+            if (hangTag != null) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (fiberSummary != null) {
+                        EditorialLedgerRow(
+                            label = "Fibers",
+                            value = fiberSummary,
+                            showBottomDivider = true,
+                            modifier = Modifier.testTag("scanner_hang_tag_fibers_row"),
+                        )
+                    }
+                    EditorialLedgerRow(
+                        label = "Fabric",
+                        value = draft.selectedFabric.displayName(),
+                        showBottomDivider = draft.rainSensitive,
+                    )
+                    if (draft.rainSensitive) {
+                        EditorialLedgerRow(
+                            label = "Weather Care",
+                            value = "Rain-sensitive material",
+                            valueColor = semantic.laundryContent,
+                            showBottomDivider = false,
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2013,7 +2377,7 @@ private fun SaveToWishlistSection(
                     onValueChange = onUpdateBrandNote,
                     label = { Text("Brand (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("scanner_brand_note_input"),
@@ -2023,12 +2387,21 @@ private fun SaveToWishlistSection(
                     onValueChange = onUpdatePriceNote,
                     label = { Text("Price (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .weight(0.75f)
                         .testTag("scanner_price_note_input"),
                 )
             }
+            AtelierSpeechInputBar(
+                status = uiState.speechStatus,
+                isAvailable = uiState.speechAvailable,
+                onToggleListening = onToggleSpeechDictation,
+                placeholder = "Dictate brand or store note...",
+                applyLabel = "Use as Brand",
+                onApplyTranscript = onApplySpeechToBrand,
+                onClearTranscript = onClearSpeechTranscript,
+            )
             if (isSaved) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

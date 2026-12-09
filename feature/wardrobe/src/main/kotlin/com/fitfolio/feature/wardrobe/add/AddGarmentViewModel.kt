@@ -9,6 +9,7 @@ import com.fitfolio.core.ml.edgeai.DefaultEdgeAiAdvisor
 import com.fitfolio.core.ml.ingestion.GarmentIngestionException
 import com.fitfolio.core.ml.ingestion.IngestionResult
 import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
@@ -21,12 +22,15 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.GarmentTagFallbackRequest
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
+import com.fitfolio.feature.wardrobe.di.WardrobeSpeechGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -54,6 +58,7 @@ class AddGarmentViewModel private constructor(
     private val modelManager: ModelManager?,
     private val edgeAiAdvisor: EdgeAiAdvisor?,
     private val batchGateway: BatchIngestionGateway?,
+    private val speechGateway: WardrobeSpeechGateway?,
 ) : ViewModel() {
 
     @Inject
@@ -63,6 +68,7 @@ class AddGarmentViewModel private constructor(
         modelManager: ModelManager,
         edgeAiAdvisor: EdgeAiAdvisor,
         batchGateway: BatchIngestionGateway,
+        speechGateway: WardrobeSpeechGateway,
     ) : this(
         repository = repository,
         ingestionGateway = ingestionGateway,
@@ -71,6 +77,7 @@ class AddGarmentViewModel private constructor(
         modelManager = modelManager,
         edgeAiAdvisor = edgeAiAdvisor,
         batchGateway = batchGateway,
+        speechGateway = speechGateway,
     )
 
     internal constructor(
@@ -80,6 +87,7 @@ class AddGarmentViewModel private constructor(
         modelManager: ModelManager? = null,
         edgeAiAdvisor: EdgeAiAdvisor? = null,
         batchGateway: BatchIngestionGateway? = null,
+        speechGateway: WardrobeSpeechGateway? = null,
     ) : this(
         repository = repository,
         ingestionGateway = ingestionGateway,
@@ -88,6 +96,7 @@ class AddGarmentViewModel private constructor(
         modelManager = modelManager,
         edgeAiAdvisor = edgeAiAdvisor,
         batchGateway = batchGateway,
+        speechGateway = speechGateway,
     )
 
     private val _uiState = MutableStateFlow(AddGarmentUiState())
@@ -99,7 +108,12 @@ class AddGarmentViewModel private constructor(
     @Volatile
     private var pendingCaptureFile: File? = null
 
+    @Volatile
+    private var pendingCareTagFile: File? = null
+
     private var ingestionJob: Job? = null
+    private var careTagJob: Job? = null
+    private var speechJob: Job? = null
 
     init {
         if (modelManager != null) {
@@ -123,6 +137,20 @@ class AddGarmentViewModel private constructor(
             viewModelScope.launch {
                 batchGateway.observeBatchProgress().collect { progress ->
                     _uiState.update { it.copy(batchProgress = progress) }
+                }
+            }
+        }
+        if (speechGateway != null) {
+            _uiState.update {
+                it.copy(speechStatus = it.speechStatus.copy(engine = speechGateway.activeEngine))
+            }
+            viewModelScope.launch {
+                val available = runCatching { speechGateway.isAvailable() }.getOrDefault(false)
+                _uiState.update { state ->
+                    state.copy(
+                        speechAvailable = available,
+                        speechStatus = state.speechStatus.copy(engine = speechGateway.activeEngine),
+                    )
                 }
             }
         }
@@ -442,6 +470,8 @@ class AddGarmentViewModel private constructor(
                             isOutfitSplitResult = isSplitResult,
                             showMoreAttributes = false,
                             edgeAiTagNotice = null,
+                            isScanningCareTag = false,
+                            careTagNotice = null,
                             errorMessage = errorNotice,
                         )
                     }
@@ -600,6 +630,181 @@ class AddGarmentViewModel private constructor(
         _uiState.update { it.copy(showMoreAttributes = !it.showMoreAttributes) }
     }
 
+    fun onCareTagCaptureStarted(tempFile: File? = null) {
+        pendingCareTagFile = tempFile
+        _uiState.update { it.copy(careTagNotice = null, errorMessage = null) }
+    }
+
+    fun onCareTagCaptureFailed(tempFile: File? = null) {
+        val fileToDelete = tempFile ?: pendingCareTagFile
+        pendingCareTagFile = null
+        ingestionGateway.deleteTempFile(fileToDelete)
+        _uiState.update {
+            it.copy(
+                isScanningCareTag = false,
+                careTagNotice = "Could not capture care label photo. Try again or pick from Gallery.",
+            )
+        }
+    }
+
+    fun scanCareTag(sourceUri: Uri) {
+        val currentState = _uiState.value
+        if (currentState.currentDraft == null || currentState.isScanningCareTag) return
+        val captureFileForJob = pendingCareTagFile
+
+        _uiState.update {
+            it.copy(
+                isScanningCareTag = true,
+                careTagNotice = null,
+                errorMessage = null,
+            )
+        }
+        careTagJob?.cancel()
+        careTagJob = viewModelScope.launch {
+            try {
+                val careTag = ingestionGateway.scanCareTag(sourceUri)
+                applyCareTagResult(careTag)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isScanningCareTag = false,
+                        careTagNotice = "Could not read care label — check lighting or select fabric manually.",
+                    )
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (captureFileForJob != null && pendingCareTagFile === captureFileForJob) {
+                        pendingCareTagFile = null
+                        runCatching { ingestionGateway.deleteTempFile(captureFileForJob) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun applyCareTagResult(careTag: CareTagInfo) {
+        updateCurrentDraft { current ->
+            current.copy(
+                selectedFabric = careTag.inferredFabric ?: current.selectedFabric,
+                rainSensitive = if (careTag.inferredRainSensitive == true) true else current.rainSensitive,
+                careTagInfo = careTag,
+            )
+        }
+        _uiState.update {
+            it.copy(
+                isScanningCareTag = false,
+                careTagNotice = formatCareTagSummary(careTag),
+            )
+        }
+    }
+
+    fun dismissCareTagNotice() {
+        _uiState.update { it.copy(careTagNotice = null) }
+    }
+
+    fun toggleSpeechDictation() {
+        val state = _uiState.value
+        val gateway = speechGateway
+        if (gateway == null || !state.speechAvailable || gateway.activeEngine == AtelierSpeechEngineKind.UNAVAILABLE) {
+            _uiState.update {
+                it.copy(
+                    speechStatus = it.speechStatus.copy(
+                        isListening = false,
+                        errorMessage = "Voice input unavailable on this device.",
+                    ),
+                )
+            }
+            return
+        }
+        if (state.speechStatus.isListening) {
+            stopSpeechDictation()
+            return
+        }
+        speechJob?.cancel()
+        _uiState.update {
+            it.copy(
+                speechStatus = AtelierSpeechStatus(
+                    engine = gateway.activeEngine,
+                    isListening = true,
+                    partialTranscript = "",
+                    finalTranscript = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        speechJob = viewModelScope.launch {
+            try {
+                gateway.listen().collect { nextStatus ->
+                    _uiState.update { it.copy(speechStatus = nextStatus) }
+                }
+                _uiState.update {
+                    it.copy(speechStatus = it.speechStatus.copy(isListening = false))
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        speechStatus = it.speechStatus.copy(
+                            isListening = false,
+                            errorMessage = "Speech recognition failed. Try again.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopSpeechDictation() {
+        speechJob?.cancel()
+        speechJob = null
+        speechGateway?.stop()
+        _uiState.update {
+            it.copy(speechStatus = it.speechStatus.copy(isListening = false))
+        }
+    }
+
+    fun applyVoiceTranscriptToName(transcript: String) {
+        val cleaned = sanitizeGarmentNameInput(transcript).trim()
+        if (cleaned.isBlank()) return
+        updateName(cleaned)
+    }
+
+    fun clearSpeechTranscript() {
+        _uiState.update {
+            it.copy(
+                speechStatus = it.speechStatus.copy(
+                    partialTranscript = "",
+                    finalTranscript = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    private fun formatCareTagSummary(careTag: CareTagInfo): String {
+        val parts = ArrayList<String>(4)
+        if (careTag.fibers.isNotEmpty()) {
+            parts.add(careTag.fibers.joinToString(" · ") { "${it.percentage}% ${it.material}" })
+        } else if (careTag.inferredFabric != null) {
+            parts.add(careTag.inferredFabric!!.displayName())
+        }
+        careTag.brandName?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        if (careTag.inferredRainSensitive == true) {
+            parts.add("Rain-sensitive")
+        }
+        if (careTag.careWarnings.isNotEmpty()) {
+            parts.addAll(careTag.careWarnings)
+        }
+        return if (parts.isEmpty()) {
+            "No fiber details recognized — try a closer care label photo."
+        } else {
+            "Care label: ${parts.joinToString(" · ")}"
+        }
+    }
+
     fun saveCurrentGarment(onAllFinished: () -> Unit) {
         val state = _uiState.value
         val draft = state.currentDraft ?: return
@@ -649,8 +854,13 @@ class AddGarmentViewModel private constructor(
         if (_uiState.value.isCapturingPhoto || _uiState.value.stage == AddGarmentStage.PROCESSING) {
             return
         }
+        careTagJob?.cancel()
+        careTagJob = null
+        stopSpeechDictation()
         val captureToDelete = pendingCaptureFile
         pendingCaptureFile = null
+        val careTagToDelete = pendingCareTagFile
+        pendingCareTagFile = null
         val pathsToDelete = synchronized(unsavedCutoutPaths) {
             val copy = unsavedCutoutPaths.toList()
             unsavedCutoutPaths.clear()
@@ -658,6 +868,7 @@ class AddGarmentViewModel private constructor(
         }
         viewModelScope.launch {
             ingestionGateway.deleteTempFile(captureToDelete)
+            ingestionGateway.deleteTempFile(careTagToDelete)
             for (path in pathsToDelete) {
                 ingestionGateway.discardCutout(path)
             }
@@ -668,6 +879,8 @@ class AddGarmentViewModel private constructor(
                     currentReviewIndex = 0,
                     isOutfitSplitResult = false,
                     isSaving = false,
+                    isScanningCareTag = false,
+                    careTagNotice = null,
                     errorMessage = null,
                 )
             }
@@ -683,16 +896,24 @@ class AddGarmentViewModel private constructor(
         super.onCleared()
         ingestionJob?.cancel()
         ingestionJob = null
+        careTagJob?.cancel()
+        careTagJob = null
+        speechJob?.cancel()
+        speechJob = null
+        speechGateway?.stop()
         val captureToDelete = pendingCaptureFile
         pendingCaptureFile = null
+        val careTagToDelete = pendingCareTagFile
+        pendingCareTagFile = null
         val leftover = synchronized(unsavedCutoutPaths) {
             val copy = unsavedCutoutPaths.toList()
             unsavedCutoutPaths.clear()
             copy
         }
-        if (captureToDelete != null || leftover.isNotEmpty()) {
+        if (captureToDelete != null || careTagToDelete != null || leftover.isNotEmpty()) {
             CoroutineScope(SupervisorJob() + cleanupDispatcher).launch {
                 runCatching { ingestionGateway.deleteTempFile(captureToDelete) }
+                runCatching { ingestionGateway.deleteTempFile(careTagToDelete) }
                 for (path in leftover) {
                     runCatching { ingestionGateway.discardCutout(path) }
                 }
@@ -715,6 +936,8 @@ class AddGarmentViewModel private constructor(
                     isSaving = false,
                     showMoreAttributes = false,
                     edgeAiTagNotice = null,
+                    isScanningCareTag = false,
+                    careTagNotice = null,
                 )
             }
         } else {
@@ -726,6 +949,8 @@ class AddGarmentViewModel private constructor(
                     isOutfitSplitResult = false,
                     savedCount = nextSavedCount,
                     isSaving = false,
+                    isScanningCareTag = false,
+                    careTagNotice = null,
                 )
             }
             onAllFinished()

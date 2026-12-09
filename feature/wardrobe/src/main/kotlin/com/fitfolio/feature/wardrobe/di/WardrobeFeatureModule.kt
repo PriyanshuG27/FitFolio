@@ -1,13 +1,20 @@
 package com.fitfolio.feature.wardrobe.di
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import com.fitfolio.core.database.backup.BackupExportResult
 import com.fitfolio.core.database.backup.BackupRestoreManager
 import com.fitfolio.core.database.backup.BackupRestoreResult
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
 import com.fitfolio.core.ml.ingestion.IngestionResult
+import com.fitfolio.core.model.CareTagInfo
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
 import com.fitfolio.feature.wardrobe.batch.HiltBatchIngestionGateway
 import dagger.Module
@@ -15,8 +22,14 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Singleton
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Ingestion gateway abstracting Android Context/ML Kit plumbing so [AddGarmentViewModel]
@@ -27,7 +40,31 @@ interface GarmentIngestionGateway {
     fun deleteTempFile(file: File?)
     suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>>
     suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> = emptyList()
+    suspend fun scanCareTag(sourceUri: Uri): CareTagInfo = CareTagInfo()
     suspend fun discardCutout(imageCutoutPath: String)
+}
+
+/**
+ * Decoupled speech capture gateway for [AddGarmentViewModel] so wardrobe voice dictation stays
+ * testable on JVM/Robolectric without depending directly on unmerged `core/ml/audio` classes.
+ */
+interface WardrobeSpeechGateway {
+    val activeEngine: AtelierSpeechEngineKind
+    suspend fun isAvailable(): Boolean
+    fun listen(): Flow<AtelierSpeechStatus>
+    fun stop()
+}
+
+class HiltWardrobeSpeechGateway : WardrobeSpeechGateway {
+    // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.audio.SpeechCaptureClient` and map
+    // `activeEngine`, `isAvailable()`, `listen()`, and `stop()` directly to `SpeechCaptureClient`.
+    override val activeEngine: AtelierSpeechEngineKind = AtelierSpeechEngineKind.UNAVAILABLE
+
+    override suspend fun isAvailable(): Boolean = false
+
+    override fun listen(): Flow<AtelierSpeechStatus> = emptyFlow()
+
+    override fun stop() = Unit
 }
 
 class HiltGarmentIngestionGateway(
@@ -49,8 +86,62 @@ class HiltGarmentIngestionGateway(
     override suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> =
         processor.processOutfitPhoto(sourceUri)
 
+    override suspend fun scanCareTag(sourceUri: Uri): CareTagInfo = withContext(Dispatchers.IO) {
+        var bitmap: Bitmap? = null
+        try {
+            bitmap = decodeScaledTagBitmap(context, sourceUri, maxDimensionPx = 1024)
+            // POST-MERGE HOOK (Wave 2): inject `com.fitfolio.core.ml.ocr.CareTagOcrClient` and
+            // return `careTagOcrClient.recognizeAndParse(bitmap)`.
+            CareTagInfo()
+        } finally {
+            if (bitmap != null && !bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+            cameraTempFileHelper.deleteIfOwnedTempUri(context, sourceUri)
+        }
+    }
+
     override suspend fun discardCutout(imageCutoutPath: String) {
         processor.discardCutout(imageCutoutPath)
+    }
+}
+
+private fun decodeScaledTagBitmap(
+    context: Context,
+    sourceUri: Uri,
+    maxDimensionPx: Int,
+): Bitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val source = ImageDecoder.createSource(context.contentResolver, sourceUri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val maxDim = max(info.size.width, info.size.height)
+            if (maxDim > maxDimensionPx && maxDim > 0) {
+                val scale = maxDimensionPx.toFloat() / maxDim.toFloat()
+                decoder.setTargetSize(
+                    max(1, (info.size.width * scale).roundToInt()),
+                    max(1, (info.size.height * scale).roundToInt()),
+                )
+            }
+        }
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    var currentMax = max(bounds.outWidth, bounds.outHeight)
+    while (currentMax / 2 >= maxDimensionPx) {
+        sampleSize *= 2
+        currentMax /= 2
+    }
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    return context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, opts)
     }
 }
 
@@ -108,6 +199,10 @@ object WardrobeFeatureModule {
         processor = processor,
         cameraTempFileHelper = cameraTempFileHelper,
     )
+
+    @Provides
+    @Singleton
+    fun provideWardrobeSpeechGateway(): WardrobeSpeechGateway = HiltWardrobeSpeechGateway()
 
     @Provides
     @Singleton

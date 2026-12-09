@@ -1,6 +1,7 @@
 package com.fitfolio.feature.scanner
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -13,6 +14,8 @@ import com.fitfolio.core.ml.ingestion.EphemeralGarmentAnalysis
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelDownloadState
+import com.fitfolio.core.model.CareTagFiber
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -21,6 +24,9 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.LiveMirrorCheckResult
+import com.fitfolio.core.model.MirrorMatchedPiece
+import com.fitfolio.core.model.MirrorSwapSuggestion
 import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.NeuralOutfitPrediction
 import com.fitfolio.core.model.NeuralOutfitTuple
@@ -33,8 +39,13 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.PersonalTasteBandit
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
+import com.fitfolio.feature.scanner.di.ScannerSpeechGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -1158,5 +1169,217 @@ class StoreScannerSimulatorAndViewModelTest {
         assertEquals(0, blockedLaneReport.totalCleanOutfitsCount)
         assertEquals(StoreCheckVerdict.SKIP, blockedLaneReport.verdict)
         assertEquals("t_black_1", blockedLaneReport.closestSameSlotGarment?.id)
+    }
+
+    @Test
+    fun `hang tag OCR extracts brand price fabric rain sensitivity and preserves edits`() = runTest {
+        val repo = FakeScannerRepository(
+            initialGarments = StoreScannerFixtures.largeClosetWithLaundry(),
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            storagePaths = storagePaths,
+        )
+        val gateway = FakeStoreScannerGateway()
+        val garmentUri = Uri.parse("content://picker/rack_shirt")
+        val linenTagUri = Uri.parse("content://picker/hang_tag_linen")
+        val suedeTagUri = Uri.parse("content://picker/hang_tag_suede")
+
+        gateway.analysisByUri[garmentUri] = Result.success(
+            EphemeralGarmentAnalysis(
+                primaryColor = ColorBucket.WHITE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.WHITE, ColorBucket.OFF_WHITE_CREAM),
+                lightnessTier = LightnessTier.LIGHT,
+                suggestedPreset = CategoryDefaults.findBySubCategory("Casual Solid Shirt")!!,
+                suggestedFabric = FabricClass.COTTON_KNIT,
+                suggestedSlot = GarmentSlot.TOP,
+            ),
+        )
+        gateway.hangTagByUri[linenTagUri] = Result.success(
+            CareTagInfo(
+                rawText = "Massimo Dutti\n$89.00\n60% Linen / 40% Cotton",
+                fibers = listOf(CareTagFiber("Linen", 60), CareTagFiber("Cotton", 40)),
+                inferredFabric = FabricClass.OXFORD_POPLIN,
+                inferredRainSensitive = false,
+                brandName = "Massimo Dutti",
+                retailPriceAmount = 89.0,
+                retailCurrencyCode = "USD",
+            ),
+        )
+        gateway.hangTagByUri[suedeTagUri] = Result.success(
+            CareTagInfo(
+                rawText = "100% Suede",
+                fibers = listOf(CareTagFiber("Suede", 100)),
+                inferredFabric = FabricClass.LEATHER_SUEDE,
+                inferredRainSensitive = true,
+            ),
+        )
+
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            clockMs = { 10_000L },
+        )
+        advanceUntilIdle()
+
+        vm.onImageSelected(garmentUri)
+        advanceUntilIdle()
+        assertEquals(StoreScannerStage.REPORT, vm.uiState.value.stage)
+
+        vm.scanHangTag(linenTagUri)
+        advanceUntilIdle()
+
+        assertEquals("Massimo Dutti", vm.uiState.value.brandNoteInput)
+        assertEquals("$89", vm.uiState.value.priceNoteInput)
+        assertEquals(FabricClass.OXFORD_POPLIN, vm.uiState.value.draft!!.selectedFabric)
+        assertFalse(vm.uiState.value.draft!!.rainSensitive)
+
+        // Second scan with null brand & price must preserve Massimo Dutti / $89 while setting suede + rainSensitive
+        vm.scanHangTag(suedeTagUri)
+        advanceUntilIdle()
+        assertEquals("Massimo Dutti", vm.uiState.value.brandNoteInput)
+        assertEquals("$89", vm.uiState.value.priceNoteInput)
+        assertEquals(FabricClass.LEATHER_SUEDE, vm.uiState.value.draft!!.selectedFabric)
+        assertTrue(vm.uiState.value.draft!!.rainSensitive)
+    }
+
+    @Test
+    fun `mirror 800ms stillness tracker resets on framing drop or motion and triggers auto capture at 800ms`() = runTest {
+        var nowMs = 1_000L
+        var currentVisible = true
+        var analysisCalls = 0
+        val repo = FakeScannerRepository(
+            initialGarments = StoreScannerFixtures.largeClosetWithLaundry(),
+            initialColorProfiles = StoreScannerFixtures.defaultColorProfiles(),
+            storagePaths = storagePaths,
+        )
+        val gateway = FakeStoreScannerGateway().apply {
+            framingAssessmentHandler = {
+                MirrorFramingAssessment(
+                    isFullBodyVisible = currentVisible,
+                    confidence = if (currentVisible) 0.94f else 0.25f,
+                    message = if (currentVisible) "Hold steady" else "Step back",
+                )
+            }
+            mirrorCheckHandler = { _, _, _, _ ->
+                analysisCalls++
+                LiveMirrorCheckResult(
+                    matchedPieces = listOf(
+                        MirrorMatchedPiece(
+                            slot = GarmentSlot.TOP,
+                            matchedGarmentId = "t_white_1",
+                            matchedTitle = "White Crew Tee",
+                            cosineSimilarity = 0.91f,
+                            matchedCloset = true,
+                        ),
+                    ),
+                    overallScore = 88.0,
+                    summary = "Balanced neutral fit",
+                    swapSuggestion = MirrorSwapSuggestion(
+                        slotToSwap = GarmentSlot.FOOTWEAR,
+                        suggestedGarmentId = "s_white_1",
+                        suggestedTitle = "White Court Sneakers",
+                        scoreDelta = 6.5,
+                        reason = "Brightens contrast with trousers",
+                    ),
+                    isFullBodyFraming = true,
+                )
+            }
+        }
+
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            modelManager = FakeScannerModelManager(MlModelsStatus(visionReady = true)),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            clockMs = { nowMs },
+        )
+        advanceUntilIdle()
+
+        vm.selectTab(StoreScannerTab.MIRROR_CHECK)
+        advanceUntilIdle()
+        assertEquals(StoreScannerTab.MIRROR_CHECK, vm.uiState.value.activeTab)
+        assertEquals(MirrorCheckStage.PREVIEW_FRAMING, vm.uiState.value.mirrorStage)
+
+        // 1. Initial steady frame at t=1000ms -> hold starts, not triggered yet
+        assertFalse(vm.updateMirrorFramingTick(isFullBodyVisible = true, confidence = 0.9f, motionDelta = 0.01f, nowEpochMs = 1_000L))
+        advanceUntilIdle()
+        assertEquals(0L, vm.uiState.value.mirrorStillness.elapsedStillMs)
+
+        // 2. At t=1450ms -> 450ms elapsed (< 800ms)
+        assertFalse(vm.updateMirrorFramingTick(isFullBodyVisible = true, confidence = 0.9f, motionDelta = 0.01f, nowEpochMs = 1_450L))
+        advanceUntilIdle()
+        assertEquals(450L, vm.uiState.value.mirrorStillness.elapsedStillMs)
+
+        // 3. Full-body framing drops at t=1500ms -> resets to 0
+        assertFalse(vm.updateMirrorFramingTick(isFullBodyVisible = false, confidence = 0.2f, motionDelta = 0.01f, nowEpochMs = 1_500L))
+        advanceUntilIdle()
+        assertEquals(0L, vm.uiState.value.mirrorStillness.elapsedStillMs)
+        assertNull(vm.uiState.value.mirrorStillness.holdStartEpochMs)
+
+        // 4. Re-acquired at t=2000ms, then excessive movement at t=2500ms -> resets to 0
+        assertFalse(vm.updateMirrorFramingTick(isFullBodyVisible = true, confidence = 0.9f, motionDelta = 0.01f, nowEpochMs = 2_000L))
+        assertFalse(vm.updateMirrorFramingTick(isFullBodyVisible = true, confidence = 0.9f, motionDelta = 0.25f, nowEpochMs = 2_500L))
+        advanceUntilIdle()
+        assertEquals(0L, vm.uiState.value.mirrorStillness.elapsedStillMs)
+        assertNull(vm.uiState.value.mirrorStillness.holdStartEpochMs)
+
+        // 5. Re-acquired at t=3000ms and held steady past 800ms via processMirrorPreviewFrame -> auto-triggers analysis!
+        currentVisible = true
+        nowMs = 3_000L
+        vm.processMirrorPreviewFrame(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888), motionDelta = 0.01f, nowEpochMs = 3_000L)
+        advanceUntilIdle()
+        assertEquals(MirrorCheckStage.PREVIEW_FRAMING, vm.uiState.value.mirrorStage)
+        assertEquals(0, analysisCalls)
+
+        nowMs = 3_800L
+        vm.processMirrorPreviewFrame(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888), motionDelta = 0.01f, nowEpochMs = 3_800L)
+        advanceUntilIdle()
+
+        assertEquals(1, analysisCalls)
+        assertEquals(MirrorCheckStage.RESULT, vm.uiState.value.mirrorStage)
+        val result = vm.uiState.value.mirrorCheckResult!!
+        assertEquals(88.0, result.overallScore, 1e-6)
+        assertEquals("s_white_1", result.swapSuggestion?.suggestedGarmentId)
+    }
+
+    @Test
+    fun `speech gateway applies brand note and mirror lane voice query`() = runTest {
+        val speechGateway = object : ScannerSpeechGateway {
+            override val activeEngine = AtelierSpeechEngineKind.MOONSHINE_TINY
+            override suspend fun isAvailable(): Boolean = true
+            override fun listen(): Flow<AtelierSpeechStatus> = flowOf(
+                AtelierSpeechStatus(
+                    engine = AtelierSpeechEngineKind.MOONSHINE_TINY,
+                    isListening = false,
+                    finalTranscript = "Date night outfit",
+                ),
+            )
+            override fun stop() = Unit
+        }
+        val vm = StoreScannerViewModel(
+            repository = FakeScannerRepository(initialGarments = StoreScannerFixtures.largeClosetWithLaundry()),
+            scannerGateway = FakeStoreScannerGateway(),
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+            speechGateway = speechGateway,
+        )
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.speechAvailable)
+
+        vm.toggleSpeechDictation()
+        advanceUntilIdle()
+        assertEquals("Date night outfit", vm.uiState.value.speechStatus.finalTranscript)
+
+        vm.applyVoiceTranscriptToMirrorQuery("Date night outfit")
+        advanceUntilIdle()
+        assertEquals(OccasionLane.DATE, vm.uiState.value.selectedLane)
+
+        vm.applyVoiceTranscriptToBrandNote("Uniqlo U")
+        advanceUntilIdle()
+        assertEquals("Uniqlo U", vm.uiState.value.brandNoteInput)
     }
 }

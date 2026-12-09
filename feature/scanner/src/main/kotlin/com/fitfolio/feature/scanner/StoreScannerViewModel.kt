@@ -1,5 +1,6 @@
 package com.fitfolio.feature.scanner
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.ml.models.ModelManager
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -18,6 +20,7 @@ import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.LiveMirrorCheckResult
 import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.PairEdge
@@ -29,7 +32,11 @@ import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.TasteGraphEngine
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
+import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.weather.WeatherRepository
+import com.fitfolio.feature.scanner.di.ScannerSpeechGateway
 import com.fitfolio.feature.scanner.di.StoreScannerGateway
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -48,7 +55,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 private data class ScannerControlsState(
@@ -66,6 +75,13 @@ private data class ScannerControlsState(
     val promotingWishlistId: String? = null,
     val compareCandidateAId: String? = null,
     val compareCandidateBId: String? = null,
+    val isScanningHangTag: Boolean = false,
+    val scannedHangTag: CareTagInfo? = null,
+    val mirrorStage: MirrorCheckStage = MirrorCheckStage.PREVIEW_FRAMING,
+    val mirrorStillness: MirrorStillnessState = MirrorStillnessState(),
+    val mirrorCheckResult: LiveMirrorCheckResult? = null,
+    val speechAvailable: Boolean = false,
+    val speechStatus: AtelierSpeechStatus = AtelierSpeechStatus(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -142,6 +158,7 @@ class StoreScannerViewModel internal constructor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = System::currentTimeMillis,
     initialLane: OccasionLane = OccasionLane.COLLEGE,
+    private val speechGateway: ScannerSpeechGateway? = null,
 ) : ViewModel() {
 
     @Inject
@@ -152,6 +169,7 @@ class StoreScannerViewModel internal constructor(
         weatherRepository: WeatherRepository,
         neuralScorer: NeuralCompatibilityScorer,
         storagePaths: StoragePaths,
+        speechGateway: ScannerSpeechGateway,
     ) : this(
         repository = repository,
         scannerGateway = scannerGateway,
@@ -162,6 +180,7 @@ class StoreScannerViewModel internal constructor(
         ioDispatcher = Dispatchers.IO,
         clockMs = System::currentTimeMillis,
         initialLane = OccasionLane.COLLEGE,
+        speechGateway = speechGateway,
     )
 
     private val controls = MutableStateFlow(ScannerControlsState(selectedLane = initialLane))
@@ -175,7 +194,17 @@ class StoreScannerViewModel internal constructor(
     @Volatile
     private var pendingCaptureFile: File? = null
 
+    @Volatile
+    private var pendingHangTagFile: File? = null
+
+    @Volatile
+    private var pendingMirrorCaptureFile: File? = null
+
     private var analyzeJob: Job? = null
+    private var hangTagJob: Job? = null
+    private var mirrorJob: Job? = null
+    private var speechJob: Job? = null
+    private val mirrorFrameBusy = AtomicBoolean(false)
 
     private val wardrobeSnapshotFlow = combine(
         combine(
@@ -246,6 +275,21 @@ class StoreScannerViewModel internal constructor(
     }
 
     init {
+        viewModelScope.launch {
+            if (speechGateway != null) {
+                controls.update {
+                    it.copy(speechStatus = it.speechStatus.copy(engine = speechGateway.activeEngine))
+                }
+                val available = runCatching { speechGateway.isAvailable() }.getOrDefault(false)
+                controls.update { state ->
+                    state.copy(
+                        speechAvailable = available,
+                        speechStatus = state.speechStatus.copy(engine = speechGateway.activeEngine),
+                    )
+                }
+            }
+        }
+
         viewModelScope.launch {
             try {
                 weatherRepository?.syncIfStale(forceRefresh = false)
@@ -337,6 +381,13 @@ class StoreScannerViewModel internal constructor(
                     compareCandidateAId = resolvedAId,
                     compareCandidateBId = resolvedBId,
                     comparison = comparison,
+                    isScanningHangTag = ctrl.isScanningHangTag,
+                    scannedHangTag = ctrl.scannedHangTag,
+                    mirrorStage = ctrl.mirrorStage,
+                    mirrorStillness = ctrl.mirrorStillness,
+                    mirrorCheckResult = ctrl.mirrorCheckResult,
+                    speechAvailable = ctrl.speechAvailable,
+                    speechStatus = ctrl.speechStatus,
                     statusMessage = ctrl.statusMessage,
                     errorMessage = ctrl.errorMessage,
                 )
@@ -431,6 +482,7 @@ class StoreScannerViewModel internal constructor(
                 brandNoteInput = "",
                 priceNoteInput = "",
                 savedWishlistItemId = null,
+                scannedHangTag = null,
                 statusMessage = null,
                 errorMessage = null,
             )
@@ -591,6 +643,463 @@ class StoreScannerViewModel internal constructor(
     fun updatePriceNote(note: String) {
         val sanitized = sanitizeNoteInput(note, MAX_PRICE_NOTE_LENGTH)
         controls.update { it.copy(priceNoteInput = sanitized, savedWishlistItemId = null) }
+    }
+
+    fun onHangTagCaptureStarted(tempFile: File? = null) {
+        pendingHangTagFile = tempFile
+        controls.update { it.copy(errorMessage = null, statusMessage = null) }
+    }
+
+    fun onHangTagCaptureFailed(tempFile: File? = null) {
+        val fileToDelete = tempFile ?: pendingHangTagFile
+        pendingHangTagFile = null
+        runCatching { scannerGateway.deleteTempFile(fileToDelete) }
+        controls.update {
+            it.copy(
+                isScanningHangTag = false,
+                errorMessage = "Could not capture hang tag photo. Try again or pick from Gallery.",
+            )
+        }
+    }
+
+    fun scanHangTag(sourceUri: Uri) {
+        if (controls.value.isScanningHangTag) return
+        val captureFileForJob = pendingHangTagFile
+        controls.update { it.copy(isScanningHangTag = true, errorMessage = null, statusMessage = null) }
+
+        hangTagJob?.cancel()
+        hangTagJob = viewModelScope.launch {
+            try {
+                val info = scannerGateway.scanHangTag(sourceUri)
+                applyHangTagResult(info)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isScanningHangTag = false,
+                        errorMessage = "Could not read hang tag — adjust lighting or enter brand/price manually.",
+                    )
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (captureFileForJob != null && pendingHangTagFile === captureFileForJob) {
+                        pendingHangTagFile = null
+                        runCatching { scannerGateway.deleteTempFile(captureFileForJob) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun applyHangTagResult(careTag: CareTagInfo) {
+        val parsedBrand = careTag.brandName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { sanitizeNoteInput(it, MAX_BRAND_NOTE_LENGTH) }
+        val parsedPrice = careTag.retailPriceAmount
+            ?.let { formatHangTagPrice(it, careTag.retailCurrencyCode) }
+            ?.let { sanitizeNoteInput(it, MAX_PRICE_NOTE_LENGTH) }
+
+        controls.update { state ->
+            val updatedDraft = state.draft?.let { current ->
+                current.copy(
+                    selectedFabric = careTag.inferredFabric ?: current.selectedFabric,
+                    rainSensitive = if (careTag.inferredRainSensitive == true) true else current.rainSensitive,
+                )
+            }
+            state.copy(
+                isScanningHangTag = false,
+                scannedHangTag = careTag,
+                brandNoteInput = parsedBrand ?: state.brandNoteInput,
+                priceNoteInput = parsedPrice ?: state.priceNoteInput,
+                draft = updatedDraft,
+                savedWishlistItemId = null,
+                statusMessage = buildHangTagStatusMessage(careTag, parsedBrand, parsedPrice),
+                errorMessage = null,
+            )
+        }
+    }
+
+    /**
+     * Pure-Kotlin 800 ms stillness tick for Live Mirror Outfit Check.
+     * Resets when full-body framing drops or movement exceeds threshold; returns true at >= 800 ms.
+     */
+    fun updateMirrorFramingTick(
+        isFullBodyVisible: Boolean,
+        confidence: Float,
+        motionDelta: Float = 0f,
+        nowEpochMs: Long = clockMs(),
+        message: String = "",
+    ): Boolean {
+        val currentCtrl = controls.value
+        if (currentCtrl.mirrorStage != MirrorCheckStage.PREVIEW_FRAMING) {
+            return false
+        }
+        val nextStillness = MirrorStillnessTracker.onFramingTick(
+            current = currentCtrl.mirrorStillness,
+            isFullBodyVisible = isFullBodyVisible,
+            confidence = confidence,
+            motionDelta = motionDelta,
+            nowEpochMs = nowEpochMs,
+            message = message,
+        )
+        controls.update { it.copy(mirrorStillness = nextStillness) }
+        return nextStillness.shouldTriggerCapture
+    }
+
+    fun processMirrorPreviewFrame(
+        bitmap: Bitmap,
+        motionDelta: Float = 0f,
+        nowEpochMs: Long = clockMs(),
+    ) {
+        val ctrl = controls.value
+        if (ctrl.activeTab != StoreScannerTab.MIRROR_CHECK ||
+            ctrl.mirrorStage != MirrorCheckStage.PREVIEW_FRAMING
+        ) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        if (!mirrorFrameBusy.compareAndSet(false, true)) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        viewModelScope.launch {
+            var handedOffToAnalyzer = false
+            try {
+                val assessment = scannerGateway.assessMirrorFraming(bitmap)
+                val shouldTrigger = updateMirrorFramingTick(
+                    isFullBodyVisible = assessment.isFullBodyVisible,
+                    confidence = assessment.confidence,
+                    motionDelta = motionDelta,
+                    nowEpochMs = nowEpochMs,
+                    message = assessment.message,
+                )
+                if (shouldTrigger) {
+                    handedOffToAnalyzer = true
+                    analyzeMirrorBitmap(bitmap)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep live preview responsive even if a single frame fails assessment.
+            } finally {
+                mirrorFrameBusy.set(false)
+                if (!handedOffToAnalyzer && !bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    fun captureMirrorBitmap(bitmap: Bitmap) {
+        if (controls.value.mirrorStage == MirrorCheckStage.ANALYZING) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        analyzeMirrorBitmap(bitmap)
+    }
+
+    fun onMirrorCaptureStarted(tempFile: File? = null) {
+        pendingMirrorCaptureFile = tempFile
+        controls.update { it.copy(isCapturingPhoto = true, errorMessage = null, statusMessage = null) }
+    }
+
+    fun onMirrorCaptureFailed(tempFile: File? = null) {
+        val fileToDelete = tempFile ?: pendingMirrorCaptureFile
+        pendingMirrorCaptureFile = null
+        runCatching { scannerGateway.deleteTempFile(fileToDelete) }
+        controls.update {
+            it.copy(
+                isCapturingPhoto = false,
+                mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                errorMessage = "Could not capture mirror photo. Try again or pick an image.",
+            )
+        }
+    }
+
+    fun onMirrorPhotoSelected(uri: Uri) {
+        if (controls.value.mirrorStage == MirrorCheckStage.ANALYZING) return
+        val captureFileForJob = pendingMirrorCaptureFile
+        controls.update {
+            it.copy(
+                activeTab = StoreScannerTab.MIRROR_CHECK,
+                mirrorStage = MirrorCheckStage.ANALYZING,
+                isCapturingPhoto = false,
+                mirrorCheckResult = null,
+                errorMessage = null,
+                statusMessage = null,
+            )
+        }
+        mirrorJob?.cancel()
+        mirrorJob = viewModelScope.launch {
+            try {
+                val (garments, embeddings, ctx) = loadMirrorClosetAndContext()
+                val result = scannerGateway.analyzeMirrorCheckFromUri(
+                    sourceUri = uri,
+                    closetGarments = garments,
+                    closetEmbeddings = embeddings,
+                    scoringContext = ctx,
+                )
+                applyMirrorCheckResult(result)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                        mirrorStillness = MirrorStillnessTracker.reset(),
+                        errorMessage = "Could not analyze mirror outfit photo. Try clear full-body framing.",
+                    )
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (captureFileForJob != null && pendingMirrorCaptureFile === captureFileForJob) {
+                        pendingMirrorCaptureFile = null
+                        runCatching { scannerGateway.deleteTempFile(captureFileForJob) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun applyMirrorCheckResult(result: LiveMirrorCheckResult) {
+        controls.update {
+            it.copy(
+                activeTab = StoreScannerTab.MIRROR_CHECK,
+                mirrorStage = MirrorCheckStage.RESULT,
+                isCapturingPhoto = false,
+                mirrorCheckResult = result,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun resetMirrorCheck() {
+        mirrorJob?.cancel()
+        mirrorJob = null
+        val captureToDelete = pendingMirrorCaptureFile
+        pendingMirrorCaptureFile = null
+        if (captureToDelete != null) {
+            runCatching { scannerGateway.deleteTempFile(captureToDelete) }
+        }
+        controls.update {
+            it.copy(
+                mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                isCapturingPhoto = false,
+                mirrorStillness = MirrorStillnessTracker.reset(),
+                mirrorCheckResult = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun toggleSpeechDictation() {
+        val state = controls.value
+        val gateway = speechGateway
+        if (gateway == null || !state.speechAvailable || gateway.activeEngine == AtelierSpeechEngineKind.UNAVAILABLE) {
+            controls.update {
+                it.copy(
+                    speechStatus = it.speechStatus.copy(
+                        isListening = false,
+                        errorMessage = "Voice input unavailable on this device.",
+                    ),
+                )
+            }
+            return
+        }
+        if (state.speechStatus.isListening) {
+            stopSpeechDictation()
+            return
+        }
+        speechJob?.cancel()
+        controls.update {
+            it.copy(
+                speechStatus = AtelierSpeechStatus(
+                    engine = gateway.activeEngine,
+                    isListening = true,
+                    partialTranscript = "",
+                    finalTranscript = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        speechJob = viewModelScope.launch {
+            try {
+                gateway.listen().collect { nextStatus ->
+                    controls.update { it.copy(speechStatus = nextStatus) }
+                }
+                controls.update {
+                    it.copy(speechStatus = it.speechStatus.copy(isListening = false))
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        speechStatus = it.speechStatus.copy(
+                            isListening = false,
+                            errorMessage = "Speech recognition failed. Try again.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopSpeechDictation() {
+        speechJob?.cancel()
+        speechJob = null
+        speechGateway?.stop()
+        controls.update {
+            it.copy(speechStatus = it.speechStatus.copy(isListening = false))
+        }
+    }
+
+    fun applyVoiceTranscriptToBrandNote(transcript: String) {
+        val cleaned = sanitizeNoteInput(transcript.trim(), MAX_BRAND_NOTE_LENGTH)
+        if (cleaned.isBlank()) return
+        updateBrandNote(cleaned)
+    }
+
+    fun applyVoiceTranscriptToMirrorQuery(transcript: String) {
+        val normalized = transcript.trim().lowercase(Locale.US)
+        if (normalized.isBlank()) return
+        val matchedLane = when {
+            normalized.contains("gym") || normalized.contains("workout") || normalized.contains("run") -> OccasionLane.GYM
+            normalized.contains("date") || normalized.contains("dinner") || normalized.contains("evening") -> OccasionLane.DATE
+            normalized.contains("outing") || normalized.contains("friend") || normalized.contains("weekend") -> OccasionLane.OUTING
+            normalized.contains("college") || normalized.contains("class") || normalized.contains("campus") -> OccasionLane.COLLEGE
+            normalized.contains("regular") || normalized.contains("casual") || normalized.contains("everyday") -> OccasionLane.REGULAR
+            else -> null
+        }
+        if (matchedLane != null) {
+            selectLane(matchedLane)
+            controls.update {
+                it.copy(statusMessage = "Mirror lane set to ${matchedLane.displayName}")
+            }
+        } else {
+            controls.update {
+                it.copy(statusMessage = "Voice note: ${transcript.trim()}")
+            }
+        }
+    }
+
+    fun clearSpeechTranscript() {
+        controls.update {
+            it.copy(
+                speechStatus = it.speechStatus.copy(
+                    partialTranscript = "",
+                    finalTranscript = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    private fun analyzeMirrorBitmap(bitmap: Bitmap) {
+        controls.update {
+            it.copy(
+                activeTab = StoreScannerTab.MIRROR_CHECK,
+                mirrorStage = MirrorCheckStage.ANALYZING,
+                isCapturingPhoto = false,
+                mirrorCheckResult = null,
+                errorMessage = null,
+                statusMessage = null,
+            )
+        }
+        mirrorJob?.cancel()
+        mirrorJob = viewModelScope.launch {
+            try {
+                val (garments, embeddings, ctx) = loadMirrorClosetAndContext()
+                val result = scannerGateway.analyzeMirrorCheck(
+                    bitmap = bitmap,
+                    closetGarments = garments,
+                    closetEmbeddings = embeddings,
+                    scoringContext = ctx,
+                )
+                applyMirrorCheckResult(result)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                        mirrorStillness = MirrorStillnessTracker.reset(),
+                        errorMessage = "Could not analyze mirror outfit photo. Try clear full-body framing.",
+                    )
+                }
+            } finally {
+                if (!bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    private suspend fun loadMirrorClosetAndContext(): Triple<List<Garment>, List<GarmentEmbedding>, ScoringContext> {
+        val now = clockMs()
+        val garments = repository.getAllGarments(now).filter { !it.isDraft && it.isAvailable }
+        val embeddings = repository.getAllEmbeddings()
+        val edges = repository.getAllPairEdges()
+        val profiles = repository.getColorProfiles()
+        val weather = repository.getWeather() ?: WeatherContext()
+        val totalWore = repository.getTotalWoreCount()
+        val taste = repository.getUserTasteModel()
+        val ctx = ScoringContext.fromProfiles(
+            lane = controls.value.selectedLane,
+            weather = weather,
+            nowEpochMs = now,
+            profiles = profiles,
+            pairEdges = edges,
+            totalLoggedWears = totalWore,
+            embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+            preferenceFeedbackCount = maxOf(
+                TasteGraphEngine.estimatePreferenceFeedbackCount(edges),
+                taste?.updateCount ?: 0,
+            ),
+            banditState = taste,
+        )
+        return Triple(garments, embeddings, ctx)
+    }
+
+    private fun formatHangTagPrice(amount: Double, currencyCode: String?): String {
+        val numeric = if (amount % 1.0 == 0.0) {
+            amount.toLong().toString()
+        } else {
+            String.format(Locale.US, "%.2f", amount)
+        }
+        val code = currencyCode?.trim()?.uppercase(Locale.US).orEmpty()
+        return when (code) {
+            "", "USD", "$" -> "$$numeric"
+            "EUR", "€" -> "€$numeric"
+            "GBP", "£" -> "£$numeric"
+            "INR", "₹" -> "₹$numeric"
+            else -> "$code $numeric"
+        }
+    }
+
+    private fun buildHangTagStatusMessage(
+        careTag: CareTagInfo,
+        brand: String?,
+        price: String?,
+    ): String {
+        val parts = ArrayList<String>(4)
+        brand?.let { parts.add(it) }
+        price?.let { parts.add(it) }
+        if (careTag.fibers.isNotEmpty()) {
+            parts.add(careTag.fibers.joinToString(" · ") { "${it.percentage}% ${it.material}" })
+        } else {
+            careTag.inferredFabric?.let { parts.add(it.displayName()) }
+        }
+        if (careTag.inferredRainSensitive == true) {
+            parts.add("Rain-sensitive")
+        }
+        return if (parts.isEmpty()) {
+            "No hang-tag details detected — try closer focus."
+        } else {
+            "Hang tag: ${parts.joinToString(" · ")}"
+        }
     }
 
     /**
@@ -887,10 +1396,27 @@ class StoreScannerViewModel internal constructor(
     private fun clearEphemeralStateAndTempFiles() {
         analyzeJob?.cancel()
         analyzeJob = null
+        hangTagJob?.cancel()
+        hangTagJob = null
+        mirrorJob?.cancel()
+        mirrorJob = null
+        speechJob?.cancel()
+        speechJob = null
+        speechGateway?.stop()
         val captureToDelete = pendingCaptureFile
         pendingCaptureFile = null
+        val hangTagToDelete = pendingHangTagFile
+        pendingHangTagFile = null
+        val mirrorToDelete = pendingMirrorCaptureFile
+        pendingMirrorCaptureFile = null
         if (captureToDelete != null) {
             runCatching { scannerGateway.deleteTempFile(captureToDelete) }
+        }
+        if (hangTagToDelete != null) {
+            runCatching { scannerGateway.deleteTempFile(hangTagToDelete) }
+        }
+        if (mirrorToDelete != null) {
+            runCatching { scannerGateway.deleteTempFile(mirrorToDelete) }
         }
         controls.update { current ->
             current.copy(
@@ -902,6 +1428,11 @@ class StoreScannerViewModel internal constructor(
                 priceNoteInput = "",
                 savedWishlistItemId = null,
                 isSavingToWishlist = false,
+                isScanningHangTag = false,
+                scannedHangTag = null,
+                mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                mirrorStillness = MirrorStillnessTracker.reset(),
+                mirrorCheckResult = null,
                 errorMessage = null,
             )
         }
@@ -916,6 +1447,11 @@ class StoreScannerViewModel internal constructor(
                 priceNoteInput = "",
                 savedWishlistItemId = null,
                 isSavingToWishlist = false,
+                isScanningHangTag = false,
+                scannedHangTag = null,
+                mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                mirrorStillness = MirrorStillnessTracker.reset(),
+                mirrorCheckResult = null,
                 errorMessage = null,
             )
         }

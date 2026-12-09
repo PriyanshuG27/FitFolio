@@ -3,6 +3,7 @@ package com.fitfolio.feature.wardrobe.add
 import com.fitfolio.core.ml.ingestion.IngestionResult
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -13,6 +14,7 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 
@@ -67,6 +69,7 @@ data class DraftGarmentReview(
     val subcategoryConfidence: Float = 0f,
     val subcategoryMargin: Float = 1f,
     val detectedRegionHint: GarmentSlot? = null,
+    val careTagInfo: CareTagInfo? = null,
 ) {
     fun toGarment(nowEpochMs: Long): Garment {
         val resolvedSubCategory = sanitizeGarmentNameInput(customSubCategory)
@@ -137,7 +140,8 @@ data class DraftGarmentReview(
             modelStatus == other.modelStatus &&
             subcategoryConfidence == other.subcategoryConfidence &&
             subcategoryMargin == other.subcategoryMargin &&
-            detectedRegionHint == other.detectedRegionHint
+            detectedRegionHint == other.detectedRegionHint &&
+            careTagInfo == other.careTagInfo
     }
 
     override fun hashCode(): Int {
@@ -170,6 +174,7 @@ data class DraftGarmentReview(
         result = 31 * result + subcategoryConfidence.hashCode()
         result = 31 * result + subcategoryMargin.hashCode()
         result = 31 * result + (detectedRegionHint?.hashCode() ?: 0)
+        result = 31 * result + (careTagInfo?.hashCode() ?: 0)
         return result
     }
 
@@ -232,6 +237,10 @@ data class AddGarmentUiState(
     val edgeAiTagNotice: String? = null,
     val batchProgress: BatchIngestionProgress = BatchIngestionProgress(),
     val batchNotice: String? = null,
+    val isScanningCareTag: Boolean = false,
+    val careTagNotice: String? = null,
+    val speechAvailable: Boolean = false,
+    val speechStatus: AtelierSpeechStatus = AtelierSpeechStatus(),
     val errorMessage: String? = null,
 ) {
     val currentDraft: DraftGarmentReview?

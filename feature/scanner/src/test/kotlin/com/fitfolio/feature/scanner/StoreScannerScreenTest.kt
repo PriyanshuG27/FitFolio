@@ -23,6 +23,8 @@ import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.ingestion.EphemeralGarmentAnalysis
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.model.CareTagFiber
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -31,9 +33,14 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.LiveMirrorCheckResult
+import com.fitfolio.core.model.MirrorMatchedPiece
+import com.fitfolio.core.model.MirrorSwapSuggestion
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -438,7 +445,7 @@ class StoreScannerScreenTest {
         assertTrue("cutoutsDir must still be empty", storagePaths.cutoutsDir.listFiles().isNullOrEmpty())
 
         // Switch to Wishlist tab and verify 2-up Side-by-Side Comparison card
-        composeRule.onNodeWithText("Wishlist (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("WISHLIST (2)").assertIsDisplayed()
         composeRule.onNodeWithTag("scanner_tab_wishlist").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             vm.uiState.value.activeTab == StoreScannerTab.WISHLIST &&
@@ -595,17 +602,24 @@ class StoreScannerScreenTest {
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             vm.uiState.value.wishlistItems.size == 2 &&
-                composeRule.onAllNodesWithText("Wishlist (2)").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("WISHLIST (2)").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Scanner").assertIsDisplayed()
-        composeRule.onNodeWithText("Wishlist (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("STORE BUY").assertIsDisplayed()
+        composeRule.onNodeWithText("MIRROR CHECK").assertIsDisplayed()
+        composeRule.onNodeWithText("WISHLIST (2)").assertIsDisplayed()
         composeRule.onNodeWithTag("scanner_tab_scan").assertIsSelected()
+        composeRule.onNodeWithTag("scanner_tab_mirror_check").assertIsNotSelected()
         composeRule.onNodeWithTag("scanner_tab_wishlist").assertIsNotSelected()
+
+        composeRule.onNodeWithTag("scanner_tab_mirror_check").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scanner_tab_mirror_check").assertIsSelected()
+        composeRule.onNodeWithTag("scanner_tab_scan").assertIsNotSelected()
 
         composeRule.onNodeWithTag("scanner_tab_wishlist").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scanner_tab_wishlist").assertIsSelected()
-        composeRule.onNodeWithTag("scanner_tab_scan").assertIsNotSelected()
+        composeRule.onNodeWithTag("scanner_tab_mirror_check").assertIsNotSelected()
     }
 
     @Test
@@ -703,5 +717,229 @@ class StoreScannerScreenTest {
             .assertTextEquals("+$totalCleanCount Clean Outfits · 93% Twin · Rain Risk")
             .assertIsDisplayed()
         composeRule.onNodeWithText("1 similar item already in closet").assertIsDisplayed()
+    }
+
+    @Test
+    fun mirrorCheckFramingAndResultAndHangTagControlsRenderCleanly() {
+        val mirrorResult = LiveMirrorCheckResult(
+            matchedPieces = listOf(
+                MirrorMatchedPiece(
+                    slot = GarmentSlot.TOP,
+                    matchedGarmentId = "t_oxford",
+                    matchedTitle = "Navy Oxford Shirt",
+                    cosineSimilarity = 0.91f,
+                    matchedCloset = true,
+                ),
+                MirrorMatchedPiece(
+                    slot = GarmentSlot.BOTTOM,
+                    matchedGarmentId = null,
+                    matchedTitle = "Ecru Chinos",
+                    cosineSimilarity = 0.72f,
+                    matchedCloset = false,
+                ),
+            ),
+            overallScore = 87.0,
+            summary = "Clean proportions for College lane",
+            swapSuggestion = MirrorSwapSuggestion(
+                slotToSwap = GarmentSlot.FOOTWEAR,
+                suggestedGarmentId = "s_loafers",
+                suggestedTitle = "Brown Leather Loafers",
+                scoreDelta = 9.0,
+                reason = "Matches structured collar formality",
+            ),
+            isFullBodyFraming = true,
+        )
+        var openedDetailId: String? = null
+        var resetClicked = false
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = StoreScannerUiState(
+                        activeTab = StoreScannerTab.MIRROR_CHECK,
+                        mirrorStage = MirrorCheckStage.RESULT,
+                        mirrorCheckResult = mirrorResult,
+                        selectedLane = OccasionLane.COLLEGE,
+                        speechAvailable = true,
+                        speechStatus = AtelierSpeechStatus(
+                            engine = AtelierSpeechEngineKind.GENAI_AICORE,
+                            isListening = false,
+                        ),
+                    ),
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectLane = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateCustomSubCategory = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateFabric = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleMoreAttributes = {},
+                    onDownloadModelsOnWifi = {},
+                    onCancelDownloads = {},
+                    onResetScan = {},
+                    onOpenGarmentDetail = { openedDetailId = it },
+                    onDismissError = {},
+                    onResetMirrorCheck = { resetClicked = true },
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("87 / 100").assertIsDisplayed()
+        composeRule.onNodeWithText("Clean proportions for College lane").assertIsDisplayed()
+        composeRule.onNodeWithText("Navy Oxford Shirt").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("91% CLOSET MATCH").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("72% SIMILARITY").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mirror_swap_delta").performScrollTo().assertTextEquals("+9 PTS")
+        composeRule.onNodeWithText("Brown Leather Loafers").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Matches structured collar formality").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("mirror_swap_view_piece_button").performScrollTo().performClick()
+        assertEquals("s_loafers", openedDetailId)
+
+        composeRule.onNodeWithTag("mirror_reset_button").performScrollTo().performClick()
+        assertTrue(resetClicked)
+    }
+
+    @Test
+    fun reportStageRendersScanHangTagButtonAndParsedLedger() {
+        val analysis = EphemeralGarmentAnalysis(
+            primaryColor = ColorBucket.WHITE,
+            secondaryColor = null,
+            top3ColorCandidates = listOf(ColorBucket.WHITE, ColorBucket.OFF_WHITE_CREAM),
+            lightnessTier = LightnessTier.LIGHT,
+            suggestedPreset = CategoryDefaults.findBySubCategory("Casual Solid Shirt")!!,
+            suggestedFabric = FabricClass.OXFORD_POPLIN,
+            suggestedSlot = GarmentSlot.TOP,
+        )
+        val draft = CandidateScanDraft.fromAnalysis(analysis)
+        val report = StoreScannerSimulator().simulate(
+            candidate = draft.toCandidateGarment(),
+            candidateNormalizedEmbedding = null,
+            closet = StoreScannerFixtures.largeClosetWithLaundry(),
+            closetEmbeddings = emptyList(),
+            scoringContext = com.fitfolio.core.model.ScoringContext(lane = OccasionLane.COLLEGE),
+        )
+        var scanHangTagClicked = false
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = StoreScannerUiState(
+                        activeTab = StoreScannerTab.SCAN,
+                        stage = StoreScannerStage.REPORT,
+                        draft = draft,
+                        report = report,
+                        brandNoteInput = "COS",
+                        priceNoteInput = "$75",
+                        scannedHangTag = CareTagInfo(
+                            rawText = "COS $75 60% Linen / 40% Cotton",
+                            fibers = listOf(
+                                CareTagFiber("Linen", 60),
+                                CareTagFiber("Cotton", 40),
+                            ),
+                            inferredFabric = FabricClass.OXFORD_POPLIN,
+                            brandName = "COS",
+                            retailPriceAmount = 75.0,
+                            retailCurrencyCode = "USD",
+                        ),
+                    ),
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectLane = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateCustomSubCategory = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateFabric = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleMoreAttributes = {},
+                    onDownloadModelsOnWifi = {},
+                    onCancelDownloads = {},
+                    onResetScan = {},
+                    onOpenGarmentDetail = {},
+                    onDismissError = {},
+                    onScanHangTag = { scanHangTagClicked = true },
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scanner_scan_hang_tag_button").performScrollTo().performClick()
+        assertTrue(scanHangTagClicked)
+        composeRule.onNodeWithText("60% Linen · 40% Cotton").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("atelier_speech_input_bar").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun mirrorCheckPreviewFramingDisplaysHairlineGaugeAndManualPhotoFallback() {
+        var pickPhotoClicked = false
+        var enableCameraClicked = false
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = StoreScannerUiState(
+                        activeTab = StoreScannerTab.MIRROR_CHECK,
+                        mirrorStage = MirrorCheckStage.PREVIEW_FRAMING,
+                        cameraPermission = ScannerCameraPermissionState.NOT_REQUESTED,
+                        mirrorStillness = MirrorStillnessState(
+                            isFullBodyVisible = true,
+                            framingConfidence = 0.92f,
+                            framingMessage = "Hold still (480 / 800 ms)",
+                            holdStartEpochMs = 1_000L,
+                            elapsedStillMs = 480L,
+                        ),
+                    ),
+                    onRequestCameraPermission = { enableCameraClicked = true },
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectLane = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateCustomSubCategory = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateFabric = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleMoreAttributes = {},
+                    onDownloadModelsOnWifi = {},
+                    onCancelDownloads = {},
+                    onResetScan = {},
+                    onOpenGarmentDetail = {},
+                    onDismissError = {},
+                    onPickMirrorPhoto = { pickPhotoClicked = true },
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("LIVE MIRROR CHECK").assertIsDisplayed()
+        composeRule.onNodeWithText("Full-body outfit check").assertIsDisplayed()
+        composeRule.onNodeWithTag("mirror_pick_photo_button").performClick()
+        assertTrue(pickPhotoClicked)
+        composeRule.onNodeWithTag("mirror_enable_camera_button").performClick()
+        assertTrue(enableCameraClicked)
     }
 }

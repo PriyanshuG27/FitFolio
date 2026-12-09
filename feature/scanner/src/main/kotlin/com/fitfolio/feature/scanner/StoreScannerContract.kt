@@ -3,6 +3,7 @@ package com.fitfolio.feature.scanner
 import com.fitfolio.core.ml.ingestion.EphemeralGarmentAnalysis
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
@@ -11,10 +12,12 @@ import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
+import com.fitfolio.core.model.LiveMirrorCheckResult
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.components.displayName
 
 enum class ScannerCameraPermissionState {
@@ -32,7 +35,110 @@ enum class StoreScannerStage {
 
 enum class StoreScannerTab {
     SCAN,
+    MIRROR_CHECK,
     WISHLIST,
+}
+
+enum class MirrorCheckStage {
+    PREVIEW_FRAMING,
+    ANALYZING,
+    RESULT,
+}
+
+data class MirrorFramingAssessment(
+    val isFullBodyVisible: Boolean = false,
+    val confidence: Float = 0f,
+    val message: String = "",
+)
+
+/**
+ * Pure-Kotlin 800 ms stillness state machine for Live Mirror Outfit Check auto-capture.
+ * Resets immediately whenever full-body framing drops or motion exceeds [DEFAULT_MAX_MOTION_DELTA].
+ */
+data class MirrorStillnessState(
+    val isFullBodyVisible: Boolean = false,
+    val framingConfidence: Float = 0f,
+    val framingMessage: String = DEFAULT_FRAMING_HINT,
+    val holdStartEpochMs: Long? = null,
+    val elapsedStillMs: Long = 0L,
+    val triggeredAtEpochMs: Long? = null,
+    val requiredHoldMs: Long = DEFAULT_REQUIRED_HOLD_MS,
+) {
+    val progress: Float
+        get() = if (requiredHoldMs <= 0L) {
+            if (isFullBodyVisible) 1f else 0f
+        } else {
+            (elapsedStillMs.toFloat() / requiredHoldMs.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val shouldTriggerCapture: Boolean
+        get() = isFullBodyVisible && elapsedStillMs >= requiredHoldMs && triggeredAtEpochMs != null
+
+    companion object {
+        const val DEFAULT_REQUIRED_HOLD_MS: Long = 800L
+        const val DEFAULT_MAX_MOTION_DELTA: Float = 0.08f
+        const val DEFAULT_FRAMING_HINT: String = "Step back so head to ankles are visible"
+    }
+}
+
+object MirrorStillnessTracker {
+    fun onFramingTick(
+        current: MirrorStillnessState,
+        isFullBodyVisible: Boolean,
+        confidence: Float,
+        motionDelta: Float = 0f,
+        nowEpochMs: Long,
+        message: String = "",
+        maxMotionDelta: Float = MirrorStillnessState.DEFAULT_MAX_MOTION_DELTA,
+    ): MirrorStillnessState {
+        val safeConfidence = if (confidence.isFinite()) confidence.coerceIn(0f, 1f) else 0f
+        val safeMotion = if (motionDelta.isFinite()) motionDelta.coerceAtLeast(0f) else Float.MAX_VALUE
+        if (!isFullBodyVisible) {
+            return current.copy(
+                isFullBodyVisible = false,
+                framingConfidence = safeConfidence,
+                framingMessage = message.ifBlank { MirrorStillnessState.DEFAULT_FRAMING_HINT },
+                holdStartEpochMs = null,
+                elapsedStillMs = 0L,
+                triggeredAtEpochMs = null,
+            )
+        }
+        if (safeMotion > maxMotionDelta) {
+            return current.copy(
+                isFullBodyVisible = true,
+                framingConfidence = safeConfidence,
+                framingMessage = message.ifBlank { "Hold steady for capture" },
+                holdStartEpochMs = null,
+                elapsedStillMs = 0L,
+                triggeredAtEpochMs = null,
+            )
+        }
+        val start = current.holdStartEpochMs ?: nowEpochMs
+        val elapsed = (nowEpochMs - start).coerceAtLeast(0L)
+        val triggered = if (elapsed >= current.requiredHoldMs) {
+            current.triggeredAtEpochMs ?: nowEpochMs
+        } else {
+            null
+        }
+        val resolvedMessage = message.ifBlank {
+            if (triggered != null) {
+                "Full body steady — capturing outfit"
+            } else {
+                "Hold still (${elapsed.coerceAtMost(current.requiredHoldMs)} / ${current.requiredHoldMs} ms)"
+            }
+        }
+        return current.copy(
+            isFullBodyVisible = true,
+            framingConfidence = safeConfidence,
+            framingMessage = resolvedMessage,
+            holdStartEpochMs = start,
+            elapsedStillMs = elapsed,
+            triggeredAtEpochMs = triggered,
+        )
+    }
+
+    fun reset(requiredHoldMs: Long = MirrorStillnessState.DEFAULT_REQUIRED_HOLD_MS): MirrorStillnessState =
+        MirrorStillnessState(requiredHoldMs = requiredHoldMs)
 }
 
 /**
@@ -161,6 +267,13 @@ data class StoreScannerUiState(
     val compareCandidateAId: String? = null,
     val compareCandidateBId: String? = null,
     val comparison: WishlistComparisonResult? = null,
+    val isScanningHangTag: Boolean = false,
+    val scannedHangTag: CareTagInfo? = null,
+    val mirrorStage: MirrorCheckStage = MirrorCheckStage.PREVIEW_FRAMING,
+    val mirrorStillness: MirrorStillnessState = MirrorStillnessState(),
+    val mirrorCheckResult: LiveMirrorCheckResult? = null,
+    val speechAvailable: Boolean = false,
+    val speechStatus: AtelierSpeechStatus = AtelierSpeechStatus(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 ) {
