@@ -227,6 +227,83 @@ class HybridSpeechCaptureClient internal constructor(
         runCatching { genAiStopAction() }
         runCatching { moonshineAdapter.stop() }
     }
+
+    companion object {
+        internal fun formatSpeechErrorMessage(
+            error: Throwable?,
+            fallback: String = "Speech recognition error",
+        ): String {
+            val raw = error?.message?.trim().orEmpty()
+            if (raw.contains("INSUFFICIENT_PERMISSION", ignoreCase = true) ||
+                raw.contains("RECORD_AUDIO", ignoreCase = true) ||
+                error is SecurityException
+            ) {
+                return "Voice input unavailable (microphone permission disabled)."
+            }
+            return raw.ifBlank { fallback }
+        }
+
+        internal fun mapGenAiResponses(
+            responses: Flow<SpeechRecognizerResponse>,
+        ): Flow<SpeechCaptureStatus> = flow {
+            var latestPartial = ""
+            var latestFinal: String? = null
+            var lastErrorMessage: String? = null
+            responses.collect { response ->
+                when (response) {
+                    is SpeechRecognizerResponse.PartialTextResponse -> {
+                        latestPartial = response.text
+                        latestFinal = null
+                        lastErrorMessage = null
+                        emit(
+                            SpeechCaptureStatus(
+                                engine = SpeechCaptureEngineKind.GENAI_AICORE,
+                                isListening = true,
+                                partialTranscript = response.text,
+                            ),
+                        )
+                    }
+                    is SpeechRecognizerResponse.FinalTextResponse -> {
+                        latestFinal = response.text
+                        lastErrorMessage = null
+                        emit(
+                            SpeechCaptureStatus(
+                                engine = SpeechCaptureEngineKind.GENAI_AICORE,
+                                isListening = false,
+                                partialTranscript = latestPartial,
+                                finalTranscript = response.text,
+                            ),
+                        )
+                    }
+                    is SpeechRecognizerResponse.ErrorResponse -> {
+                        latestFinal = null
+                        val formattedError = formatSpeechErrorMessage(response.e)
+                        lastErrorMessage = formattedError
+                        emit(
+                            SpeechCaptureStatus(
+                                engine = SpeechCaptureEngineKind.GENAI_AICORE,
+                                isListening = false,
+                                partialTranscript = latestPartial,
+                                errorMessage = formattedError,
+                            ),
+                        )
+                    }
+                    is SpeechRecognizerResponse.CompletedResponse -> {
+                        emit(
+                            SpeechCaptureStatus(
+                                engine = SpeechCaptureEngineKind.GENAI_AICORE,
+                                isListening = false,
+                                partialTranscript = latestPartial,
+                                finalTranscript = latestFinal,
+                                errorMessage = lastErrorMessage,
+                            ),
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.S)
@@ -264,50 +341,11 @@ private object Api31GenAiSpeechBridge {
                 val request = speechRecognizerRequest {
                     audioSource = micSource
                 }
-                recognizer.startRecognition(request).collect { response ->
-                    when (response) {
-                        is SpeechRecognizerResponse.PartialTextResponse -> {
-                            latestPartial = response.text
-                            emit(
-                                SpeechCaptureStatus(
-                                    engine = SpeechCaptureEngineKind.GENAI_AICORE,
-                                    isListening = true,
-                                    partialTranscript = response.text,
-                                ),
-                            )
-                        }
-                        is SpeechRecognizerResponse.FinalTextResponse -> {
-                            emit(
-                                SpeechCaptureStatus(
-                                    engine = SpeechCaptureEngineKind.GENAI_AICORE,
-                                    isListening = false,
-                                    partialTranscript = latestPartial,
-                                    finalTranscript = response.text,
-                                ),
-                            )
-                        }
-                        is SpeechRecognizerResponse.ErrorResponse -> {
-                            emit(
-                                SpeechCaptureStatus(
-                                    engine = SpeechCaptureEngineKind.GENAI_AICORE,
-                                    isListening = false,
-                                    partialTranscript = latestPartial,
-                                    errorMessage = response.e.message ?: "Speech recognition error",
-                                ),
-                            )
-                        }
-                        is SpeechRecognizerResponse.CompletedResponse -> {
-                            emit(
-                                SpeechCaptureStatus(
-                                    engine = SpeechCaptureEngineKind.GENAI_AICORE,
-                                    isListening = false,
-                                    partialTranscript = latestPartial,
-                                ),
-                            )
-                        }
-                        else -> Unit
+                HybridSpeechCaptureClient.mapGenAiResponses(recognizer.startRecognition(request))
+                    .collect { status ->
+                        latestPartial = status.partialTranscript
+                        emit(status)
                     }
-                }
             } finally {
                 runCatching { micSource.close() }
             }
@@ -319,7 +357,10 @@ private object Api31GenAiSpeechBridge {
                     engine = SpeechCaptureEngineKind.GENAI_AICORE,
                     isListening = false,
                     partialTranscript = latestPartial,
-                    errorMessage = t.message ?: "Voice stream failed",
+                    errorMessage = HybridSpeechCaptureClient.formatSpeechErrorMessage(
+                        error = t,
+                        fallback = "Voice stream failed",
+                    ),
                 ),
             )
         } finally {

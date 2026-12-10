@@ -395,7 +395,7 @@ private fun MirrorPreviewFramingView(
             onClearTranscript = onClearSpeechTranscript,
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(72.dp))
     }
 }
 
@@ -738,7 +738,7 @@ private fun MirrorResultView(
             Text("Check Another Outfit")
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(72.dp))
     }
 }
 

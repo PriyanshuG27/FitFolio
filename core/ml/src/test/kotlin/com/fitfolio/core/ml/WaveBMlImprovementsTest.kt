@@ -36,6 +36,8 @@ import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.WarmthTier
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litertlm.Backend
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -281,6 +283,33 @@ class WaveBMlImprovementsTest {
         LiteRtLmGenAiClient.instantiateBackend(LiteRtBackendKind.GOOGLE_TENSOR)
 
         assertTrue(LiteRtLmGenAiClient.isGoogleTensorSoc(hardware = "zuma", board = "shiba", manufacturer = "Google"))
+        assertTrue(
+            LiteRtLmGenAiClient.isGoogleTensorSoc(
+                hardware = "stallion",
+                board = "stallion",
+                manufacturer = "Google",
+                socModel = "Tensor G4",
+            ),
+        )
+        assertTrue(
+            LiteRtLmGenAiClient.isGoogleTensorSoc(
+                hardware = "unknown",
+                board = "unknown",
+                manufacturer = "google",
+                socModel = "Tensor G4",
+            ),
+        )
+        assertTrue(LiteRtLmGenAiClient.isGoogleTensorSoc(hardware = "tegu", board = "tegu", manufacturer = "Google", socModel = ""))
+        assertTrue(LiteRtLmGenAiClient.isGoogleTensorSoc(hardware = "mustang", board = "blazer", manufacturer = "Google", socModel = ""))
+        assertTrue(LiteRtLmGenAiClient.isGoogleTensorSoc(hardware = "rango", board = "rango", manufacturer = "Google", socModel = ""))
+        assertFalse(
+            LiteRtLmGenAiClient.isGoogleTensorSoc(
+                hardware = "stallion",
+                board = "stallion",
+                manufacturer = "samsung",
+                socModel = "Tensor G4",
+            ),
+        )
         assertFalse(LiteRtLmGenAiClient.isGoogleTensorSoc(hardware = "qcom", board = "kalama", manufacturer = "samsung"))
 
         assertTrue(ModelCatalog.GEMMA_4_E2B.maxDownloadBytes > ModelCatalog.MAX_MODEL_DOWNLOAD_BYTES)
@@ -429,6 +458,47 @@ class WaveBMlImprovementsTest {
         assertFalse(securityErrorEvents.single().isListening)
         assertEquals(SpeechCaptureEngineKind.GENAI_AICORE, securityErrorEvents.single().engine)
         assertEquals("RECORD_AUDIO missing", securityErrorEvents.single().errorMessage)
+    }
+
+    @Test
+    fun `hybrid speech GenAI mapper preserves permission error across CompletedResponse and clears on PartialTextResponse`() = runTest {
+        val permissionDeniedFlow = flowOf(
+            SpeechRecognizerResponse.ErrorResponse(
+                GenAiException(
+                    "Speech failure: ERROR_TYPE_INSUFFICIENT_PERMISSION",
+                    null,
+                    GenAiException.ErrorCode.NOT_AVAILABLE,
+                ),
+            ),
+            SpeechRecognizerResponse.CompletedResponse,
+        )
+        val permissionStatuses = HybridSpeechCaptureClient.mapGenAiResponses(permissionDeniedFlow).toList()
+        assertEquals(2, permissionStatuses.size)
+        val expectedPermissionMsg = "Voice input unavailable (microphone permission disabled)."
+        assertFalse(permissionStatuses[0].isListening)
+        assertEquals(expectedPermissionMsg, permissionStatuses[0].errorMessage)
+        assertFalse(permissionStatuses[1].isListening)
+        assertEquals(expectedPermissionMsg, permissionStatuses[1].errorMessage)
+
+        val recoveryFlow = flowOf(
+            SpeechRecognizerResponse.PartialTextResponse("white"),
+            SpeechRecognizerResponse.ErrorResponse(
+                GenAiException("Transient audio hiccup", null, GenAiException.ErrorCode.UNKNOWN),
+            ),
+            SpeechRecognizerResponse.PartialTextResponse("white linen"),
+            SpeechRecognizerResponse.FinalTextResponse("white linen", emptyList()),
+            SpeechRecognizerResponse.CompletedResponse,
+        )
+        val recoveryStatuses = HybridSpeechCaptureClient.mapGenAiResponses(recoveryFlow).toList()
+        assertEquals(5, recoveryStatuses.size)
+        assertEquals("Transient audio hiccup", recoveryStatuses[1].errorMessage)
+        assertTrue(recoveryStatuses[2].isListening)
+        assertNull(recoveryStatuses[2].errorMessage)
+        assertEquals("white linen", recoveryStatuses[3].finalTranscript)
+        assertNull(recoveryStatuses[3].errorMessage)
+        assertFalse(recoveryStatuses[4].isListening)
+        assertEquals("white linen", recoveryStatuses[4].finalTranscript)
+        assertNull(recoveryStatuses[4].errorMessage)
     }
 
     @Test

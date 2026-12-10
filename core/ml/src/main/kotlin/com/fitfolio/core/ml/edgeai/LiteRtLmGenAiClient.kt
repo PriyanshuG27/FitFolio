@@ -290,28 +290,37 @@ class LiteRtLmGenAiClient @Inject constructor(
         @Suppress("DEPRECATION")
         internal const val TRIM_MEMORY_THRESHOLD_LEVEL = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 
+        private val TENSOR_SOC_TOKENS = listOf(
+            "tensor",
+            "gs",
+            "zuma",
+            "zumapro",
+            "laguna",
+            "oriole",
+            "raven",
+            "cheetah",
+            "panther",
+            "husky",
+            "shiba",
+            "tokay",
+            "caiman",
+            "komodo",
+            "stallion",
+            "tegu",
+            "mustang",
+            "blazer",
+            "rango",
+        )
+
         internal fun isGoogleTensorSoc(
             hardware: String = Build.HARDWARE.orEmpty(),
             board: String = Build.BOARD.orEmpty(),
             manufacturer: String = Build.MANUFACTURER.orEmpty(),
+            socModel: String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else "",
         ): Boolean {
-            val combined = "$hardware $board".lowercase(Locale.ROOT)
-            val mfg = manufacturer.lowercase(Locale.ROOT)
-            if (mfg != "google") return false
-            return combined.contains("tensor") ||
-                combined.contains("gs") ||
-                combined.contains("zuma") ||
-                combined.contains("zumapro") ||
-                combined.contains("laguna") ||
-                combined.contains("oriole") ||
-                combined.contains("raven") ||
-                combined.contains("cheetah") ||
-                combined.contains("panther") ||
-                combined.contains("husky") ||
-                combined.contains("shiba") ||
-                combined.contains("tokay") ||
-                combined.contains("caiman") ||
-                combined.contains("komodo")
+            if (!manufacturer.equals("google", ignoreCase = true)) return false
+            val combined = "$hardware $board $socModel".lowercase(Locale.ROOT)
+            return TENSOR_SOC_TOKENS.any { combined.contains(it) }
         }
 
         internal enum class LiteRtBackendKind {

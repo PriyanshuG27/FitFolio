@@ -71,9 +71,10 @@ class WaveBOnDeviceHardwareTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else "n/a"
         logMetric(
             "device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT} " +
-                "abis=${Build.SUPPORTED_ABIS.joinToString()} hardware=${Build.HARDWARE} board=${Build.BOARD}",
+                "abis=${Build.SUPPORTED_ABIS.joinToString()} hardware=${Build.HARDWARE} board=${Build.BOARD} socModel=$socModel",
         )
     }
 
@@ -474,8 +475,19 @@ class WaveBOnDeviceHardwareTest {
 
         assertTrue("EdgeAiCapability must resolve cleanly", capability in EdgeAiCapability.entries)
         assertEquals("Expected null uncaught exception", null, caughtException)
+        val onGoogleTensorHardware = Build.MANUFACTURER.equals("google", ignoreCase = true) && (
+            Build.HARDWARE.contains("stallion", ignoreCase = true) ||
+                Build.BOARD.contains("stallion", ignoreCase = true) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL.orEmpty().contains("tensor", ignoreCase = true))
+            )
+        if (onGoogleTensorHardware) {
+            assertTrue("Expected isGoogleTensorSoc() == true on Google Tensor device", LiteRtLmGenAiClient.isGoogleTensorSoc())
+        }
         if (!speechAvailable) {
             assertTrue("Expected terminal status when speech is unavailable", statuses.isNotEmpty())
+        }
+        if (statuses.any { !it.errorMessage.isNullOrBlank() } && statuses.none { !it.finalTranscript.isNullOrBlank() }) {
+            assertNotNull("Expected terminal status to preserve lastErrorMessage", statuses.last().errorMessage)
         }
     }
 
