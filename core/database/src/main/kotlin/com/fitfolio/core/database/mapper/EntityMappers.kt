@@ -1,5 +1,6 @@
 package com.fitfolio.core.database.mapper
 
+import com.fitfolio.core.database.entity.AgentBriefingEntity
 import com.fitfolio.core.database.entity.DailyWeatherCacheEntity
 import com.fitfolio.core.database.entity.FavoriteOutfitEntity
 import com.fitfolio.core.database.entity.GarmentEmbeddingRow
@@ -9,29 +10,76 @@ import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.OutfitLogEntity
 import com.fitfolio.core.database.entity.PlannedOutfitEntity
 import com.fitfolio.core.database.entity.StoreWishlistEntity
+import com.fitfolio.core.database.entity.TasteRuleEntity
 import com.fitfolio.core.database.entity.TripPackEntity
 import com.fitfolio.core.database.entity.UserColorProfileEntity
 import com.fitfolio.core.database.entity.UserTasteModelEntity
 import com.fitfolio.core.database.entity.WeatherCacheEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentDiffMutation
 import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
+import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.StoreWishlistItem
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private val dbJson = Json { ignoreUnknownKeys = false }
+private val strictMutationJson = Json {
+    ignoreUnknownKeys = false
+    explicitNulls = true
+    encodeDefaults = true
+}
+
+@Serializable
+internal data class AgentDiffMutationRecord(
+    val actionLabel: String,
+    val slot: GarmentSlot? = null,
+    val previousGarmentId: String? = null,
+    val previousLabel: String? = null,
+    val nextGarmentId: String? = null,
+    val nextLabel: String? = null,
+    val scoreDelta: Double = 0.0,
+    val reason: String = "",
+) {
+    fun toDomain(): AgentDiffMutation = AgentDiffMutation(
+        actionLabel = actionLabel,
+        slot = slot,
+        previousGarmentId = previousGarmentId,
+        previousLabel = previousLabel,
+        nextGarmentId = nextGarmentId,
+        nextLabel = nextLabel,
+        scoreDelta = scoreDelta,
+        reason = reason,
+    )
+
+    companion object {
+        fun fromDomain(mutation: AgentDiffMutation): AgentDiffMutationRecord = AgentDiffMutationRecord(
+            actionLabel = mutation.actionLabel,
+            slot = mutation.slot,
+            previousGarmentId = mutation.previousGarmentId,
+            previousLabel = mutation.previousLabel,
+            nextGarmentId = mutation.nextGarmentId,
+            nextLabel = mutation.nextLabel,
+            scoreDelta = mutation.scoreDelta,
+            reason = mutation.reason,
+        )
+    }
+}
 
 fun GarmentRow.toDomain(nowEpochMs: Long = System.currentTimeMillis()): Garment {
     val validatedPath = CutoutPathValidator.validateRelativeCutoutName(imageCutoutPath, allowEmpty = true)
@@ -403,6 +451,80 @@ fun DailyWeatherForecast.toEntity(): DailyWeatherCacheEntity =
         conditionSummary = conditionSummary,
         fetchedEpochMs = fetchedEpochMs,
     )
+
+fun TasteRuleEntity.toDomain(): TasteRule =
+    TasteRule(
+        id = id,
+        ruleKey = ruleKey,
+        description = description,
+        scopeLane = scopeLane,
+        targetSlot = targetSlot,
+        targetGarmentId = targetGarmentId,
+        isExclusion = isExclusion,
+        weight = weight,
+        isActive = isActive,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+fun TasteRule.toEntity(): TasteRuleEntity =
+    TasteRuleEntity(
+        id = id,
+        ruleKey = ruleKey,
+        description = description,
+        scopeLane = scopeLane,
+        targetSlot = targetSlot,
+        targetGarmentId = targetGarmentId,
+        isExclusion = isExclusion,
+        weight = weight,
+        isActive = isActive,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+fun AgentBriefingEntity.toDomain(): AgentBriefing =
+    AgentBriefing(
+        id = id,
+        type = type,
+        status = status,
+        title = title,
+        summary = summary,
+        actionLabel = actionLabel,
+        targetDateIso = targetDateIso,
+        targetGarmentIds = decodeStringListJson(targetGarmentIdsJson),
+        diffMutations = decodeDiffMutationsJson(diffMutationsJson),
+        scoreImpact = scoreImpact,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+        expiresAtEpochMs = expiresAtEpochMs,
+    )
+
+fun AgentBriefing.toEntity(): AgentBriefingEntity =
+    AgentBriefingEntity(
+        id = id,
+        type = type,
+        status = status,
+        title = title,
+        summary = summary,
+        actionLabel = actionLabel,
+        targetDateIso = targetDateIso,
+        targetGarmentIdsJson = encodeStringListJson(targetGarmentIds),
+        diffMutationsJson = encodeDiffMutationsJson(diffMutations),
+        scoreImpact = scoreImpact,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+        expiresAtEpochMs = expiresAtEpochMs,
+    )
+
+internal fun decodeDiffMutationsJson(raw: String): List<AgentDiffMutation> =
+    if (raw.isBlank()) {
+        emptyList()
+    } else {
+        strictMutationJson.decodeFromString<List<AgentDiffMutationRecord>>(raw).map { it.toDomain() }
+    }
+
+internal fun encodeDiffMutationsJson(mutations: List<AgentDiffMutation>): String =
+    strictMutationJson.encodeToString(mutations.map { AgentDiffMutationRecord.fromDomain(it) })
 
 internal fun decodeStringListJson(raw: String): List<String> =
     if (raw.isBlank()) emptyList() else dbJson.decodeFromString<List<String>>(raw)

@@ -15,6 +15,10 @@ import com.fitfolio.core.database.repository.RoomWardrobeRepository
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
+import com.fitfolio.core.model.AgentDiffMutation
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.DailyWeatherForecast
@@ -31,6 +35,7 @@ import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.StoreWishlistItem
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -92,6 +97,7 @@ class BackupRestoreManagerTest {
                         FitFolioDatabase.MIGRATION_2_3,
                         FitFolioDatabase.MIGRATION_3_4,
                         FitFolioDatabase.MIGRATION_4_5,
+                        FitFolioDatabase.MIGRATION_5_6,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -780,7 +786,7 @@ class BackupRestoreManagerTest {
 
         val exportOut = ByteArrayOutputStream()
         val exportResult = backupManager.exportBackup(exportOut, appVersion = "5.0.0", nowEpochMs = 30_000L)
-        assertEquals(5, exportResult.manifest.schemaVersion)
+        assertEquals(FitFolioDatabase.SCHEMA_VERSION, exportResult.manifest.schemaVersion)
         assertEquals(1, exportResult.wishlistCount)
         assertEquals(setOf("wish_1.webp"), exportResult.manifest.wishlistChecksums.keys)
         val zipBytes = exportOut.toByteArray()
@@ -795,7 +801,7 @@ class BackupRestoreManagerTest {
         File(storagePaths.wishlistDir, "stale_wish.webp").writeBytes(byteArrayOf(7, 7, 7))
 
         val restoreResult = backupManager.restoreBackup(ByteArrayInputStream(zipBytes))
-        assertEquals(5, restoreResult.manifest.schemaVersion)
+        assertEquals(FitFolioDatabase.SCHEMA_VERSION, restoreResult.manifest.schemaVersion)
         assertEquals(1, restoreResult.restoredWishlistCutouts)
         assertFalse(File(storagePaths.wishlistDir, "stale_wish.webp").exists())
         assertArrayEquals(wishBytes, File(storagePaths.wishlistDir, "wish_1.webp").readBytes())
@@ -983,6 +989,153 @@ class BackupRestoreManagerTest {
             assertEquals(liveOffset, repository.getGarmentById("g1", 50_000L)!!.mannequinOffset)
         } finally {
             v2TempDb.delete()
+        }
+    }
+
+    @Test
+    fun `legacyV5BackupRestoresOntoV6AndUpgradesCleanly`() = runBlocking {
+        val v5TempDb = File(storagePaths.cacheDir, "v5_${System.nanoTime()}.db")
+        try {
+            FitFolioDatabaseMigrationTest.createSeededV5DatabaseFile(v5TempDb)
+            val v5DbBytes = v5TempDb.readBytes()
+            val v5Manifest = Json.encodeToString(
+                BackupManifest(
+                    schemaVersion = 5,
+                    appVersion = "5.0.0",
+                    createdAtEpochMs = 40_000L,
+                    dbSha256 = sha256Hex(v5DbBytes),
+                    cutoutChecksums = emptyMap(),
+                    wishlistChecksums = emptyMap(),
+                ),
+            ).toByteArray()
+            val v5Zip = buildZip(listOf("manifest.json" to v5Manifest, "database/fitfolio.db" to v5DbBytes))
+
+            val restoreResult = backupManager.restoreBackup(ByteArrayInputStream(v5Zip))
+            assertEquals(5, restoreResult.manifest.schemaVersion)
+
+            assertEquals(setOf("t1", "b1", "s1"), repository.getAllGarments(2_000L).map { it.id }.toSet())
+            assertEquals("Library day", repository.getPlannedOutfit("2026-12-05")!!.notes)
+            assertEquals("College Uniform", repository.getFavoriteOutfit("fav_v5")!!.title)
+            assertEquals("COS", repository.getWishlistItem("wish_v5")!!.brandNote)
+            assertEquals(1, repository.getWeeklyForecastCache().size)
+
+            // v6 writes succeed after restoring a legacy v5 ZIP
+            val rule = TasteRule(
+                id = "rule_post_v5",
+                ruleKey = "avoid_heavy_above_24c",
+                description = "Skip heavy outer layers above 24C",
+                scopeLane = OccasionLane.REGULAR,
+                targetSlot = GarmentSlot.LAYER,
+                createdAtEpochMs = 45_000L,
+            )
+            repository.upsertTasteRule(rule)
+            assertEquals(rule, repository.getTasteRule("rule_post_v5"))
+        } finally {
+            v5TempDb.delete()
+        }
+    }
+
+    @Test
+    fun `v6TasteRulesAndAgentBriefingsRoundTripAndInvalidTablesRejected`() = runBlocking {
+        val (_, expectedCutout1) = seedPopulatedState()
+
+        val rule = TasteRule(
+            id = "rule_rt",
+            ruleKey = "no_sneakers_pitch",
+            description = "Avoid athletic sneakers for formal client pitches",
+            scopeLane = OccasionLane.DATE,
+            targetSlot = GarmentSlot.FOOTWEAR,
+            targetGarmentId = "g3",
+            isExclusion = true,
+            weight = -1.5,
+            isActive = true,
+            createdAtEpochMs = 31_000L,
+            updatedAtEpochMs = 31_500L,
+        )
+        val mutation = AgentDiffMutation(
+            actionLabel = "Swap Footwear",
+            slot = GarmentSlot.FOOTWEAR,
+            previousGarmentId = "g3",
+            previousLabel = "White Sneakers",
+            nextGarmentId = "g_boots",
+            nextLabel = "Chelsea Boots",
+            scoreDelta = -1.0,
+            reason = "Rain probability 75%",
+        )
+        val briefing = AgentBriefing(
+            id = "brief_rt",
+            type = AgentBriefingType.WEATHER_SHIFT_ALERT,
+            status = AgentBriefingStatus.PENDING,
+            title = "Weather Shift Alert",
+            summary = "Rain expected today — swap White Sneakers for Chelsea Boots.",
+            actionLabel = "Apply Swap",
+            targetDateIso = "2026-12-10",
+            targetGarmentIds = listOf("g3", "g_boots"),
+            diffMutations = listOf(mutation),
+            scoreImpact = -1.0,
+            createdAtEpochMs = 32_000L,
+            updatedAtEpochMs = 32_000L,
+            expiresAtEpochMs = 42_000L,
+        )
+        repository.upsertTasteRule(rule)
+        repository.upsertAgentBriefing(briefing)
+
+        val v6Out = ByteArrayOutputStream()
+        val exportResult = backupManager.exportBackup(v6Out, appVersion = "6.0.0", nowEpochMs = 33_000L)
+        assertEquals(6, exportResult.manifest.schemaVersion)
+        val v6ZipBytes = v6Out.toByteArray()
+
+        // Mutate live v6 tables before restoring
+        repository.deleteTasteRule(rule.id)
+        repository.deleteAgentBriefing(briefing.id)
+        assertTrue(repository.getTasteRules().isEmpty())
+        assertTrue(repository.getAgentBriefings().isEmpty())
+
+        val restoreResult = backupManager.restoreBackup(ByteArrayInputStream(v6ZipBytes))
+        assertEquals(6, restoreResult.manifest.schemaVersion)
+        assertEquals(listOf(rule), repository.observeActiveTasteRules().first())
+        assertEquals(listOf(briefing), repository.observePendingAgentBriefings().first())
+
+        fun buildV6Manifest(dbBytes: ByteArray): ByteArray = Json.encodeToString(
+            BackupManifest(
+                schemaVersion = 6,
+                appVersion = "6.0.0",
+                createdAtEpochMs = 40_000L,
+                dbSha256 = sha256Hex(dbBytes),
+                cutoutChecksums = emptyMap(),
+                wishlistChecksums = emptyMap(),
+            ),
+        ).toByteArray()
+
+        val badV6SqlMutations = listOf(
+            "DROP TABLE taste_rules",
+            "DROP TABLE agent_briefings",
+            "UPDATE taste_rules SET scope_lane = 'INVALID_LANE' WHERE id = 'rule_rt'",
+            "UPDATE taste_rules SET target_slot = 'HAT' WHERE id = 'rule_rt'",
+            "UPDATE taste_rules SET weight = 3.5 WHERE id = 'rule_rt'",
+            "UPDATE taste_rules SET weight = 9e999 WHERE id = 'rule_rt'",
+            "UPDATE taste_rules SET is_active = 2 WHERE id = 'rule_rt'",
+            "UPDATE taste_rules SET rule_key = '  ' WHERE id = 'rule_rt'",
+            "ALTER TABLE taste_rules DROP COLUMN weight",
+            "UPDATE agent_briefings SET type = 'BOGUS_TYPE' WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET status = 'UNKNOWN_STATUS' WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET target_date_iso = '2026/12/10' WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET diff_mutations_json = '{not-json}' WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET diff_mutations_json = '[{\"actionLabel\":\"   \"}]' WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET target_garment_ids_json = '[\"\"]' WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET score_impact = 9e999 WHERE id = 'brief_rt'",
+            "UPDATE agent_briefings SET created_at_epoch_ms = -1 WHERE id = 'brief_rt'",
+            "ALTER TABLE agent_briefings DROP COLUMN diff_mutations_json",
+        )
+
+        for (sql in badV6SqlMutations) {
+            val poisonedDb = createPoisonedSqliteCopy(storagePaths.databaseFile, sql)
+            assertRejects<BackupValidationException>(
+                buildZip(listOf("manifest.json" to buildV6Manifest(poisonedDb), "database/fitfolio.db" to poisonedDb)),
+                expectedCutout1,
+            )
+            assertEquals(listOf(rule), repository.getTasteRules())
+            assertEquals(listOf(briefing), repository.getAgentBriefings())
         }
     }
 

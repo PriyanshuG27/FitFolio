@@ -1,6 +1,8 @@
 package com.fitfolio.core.database.converter
 
 import androidx.room3.ColumnTypeConverter
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.FabricClass
@@ -75,4 +77,16 @@ class FitFolioTypeConverters {
 
     @ColumnTypeConverter
     fun toColorProfileSource(value: String): ColorProfileSource = ColorProfileSource.valueOf(value)
+
+    @ColumnTypeConverter
+    fun fromAgentBriefingType(value: AgentBriefingType): String = value.name
+
+    @ColumnTypeConverter
+    fun toAgentBriefingType(value: String): AgentBriefingType = AgentBriefingType.valueOf(value)
+
+    @ColumnTypeConverter
+    fun fromAgentBriefingStatus(value: AgentBriefingStatus): String = value.name
+
+    @ColumnTypeConverter
+    fun toAgentBriefingStatus(value: String): AgentBriefingStatus = AgentBriefingStatus.valueOf(value)
 }

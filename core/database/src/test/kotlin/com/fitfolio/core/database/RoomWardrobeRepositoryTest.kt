@@ -7,6 +7,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.fitfolio.core.database.repository.RoomWardrobeRepository
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
+import com.fitfolio.core.model.AgentDiffMutation
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.DailyWeatherForecast
@@ -25,6 +29,7 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.StoreWishlistItem
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -74,6 +79,7 @@ class RoomWardrobeRepositoryTest {
                         FitFolioDatabase.MIGRATION_2_3,
                         FitFolioDatabase.MIGRATION_3_4,
                         FitFolioDatabase.MIGRATION_4_5,
+                        FitFolioDatabase.MIGRATION_5_6,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -733,5 +739,104 @@ class RoomWardrobeRepositoryTest {
         assertNull(repository.getWishlistItem("wish_1"))
         assertEquals(promoted.id, repository.getGarmentById(promoted.id, nowMs)!!.id)
         assertArrayEquals(emb, repository.getGarmentEmbedding(promoted.id)!!.vectorFp16)
+    }
+
+    @Test
+    fun `tasteRulesAndAgentBriefingsLifecycle`() = runBlocking {
+        val rule1 = TasteRule(
+            id = "rule_1",
+            ruleKey = "no_sneakers_date",
+            description = "Avoid athletic sneakers on date nights",
+            scopeLane = OccasionLane.DATE,
+            targetSlot = GarmentSlot.FOOTWEAR,
+            targetGarmentId = "s_gym",
+            isExclusion = true,
+            weight = -1.25,
+            isActive = true,
+            createdAtEpochMs = 1_000L,
+            updatedAtEpochMs = 1_000L,
+        )
+        val rule2 = TasteRule(
+            id = "rule_2",
+            ruleKey = "keep_cream_overshirt",
+            description = "Prefer Cream Overshirt in College lane",
+            scopeLane = OccasionLane.COLLEGE,
+            targetSlot = GarmentSlot.LAYER,
+            targetGarmentId = "l_cream",
+            isExclusion = false,
+            weight = 1.0,
+            isActive = false,
+            createdAtEpochMs = 2_000L,
+            updatedAtEpochMs = 2_000L,
+        )
+        repository.upsertTasteRule(rule1)
+        repository.upsertTasteRule(rule2)
+
+        assertEquals(listOf(rule2, rule1), repository.observeTasteRules().first())
+        assertEquals(listOf(rule1), repository.observeActiveTasteRules().first())
+        assertEquals(rule1, repository.getTasteRule("rule_1"))
+
+        repository.setTasteRuleActive("rule_1", isActive = false, nowEpochMs = 3_000L)
+        repository.setTasteRuleActive("rule_2", isActive = true, nowEpochMs = 4_000L)
+        assertEquals(listOf("rule_2"), repository.getActiveTasteRules().map { it.id })
+        assertEquals(false, repository.getTasteRule("rule_1")!!.isActive)
+
+        repository.deleteTasteRule("rule_1")
+        assertNull(repository.getTasteRule("rule_1"))
+        assertEquals(1, repository.getTasteRules().size)
+
+        val diff = AgentDiffMutation(
+            actionLabel = "Swap Footwear",
+            slot = GarmentSlot.FOOTWEAR,
+            previousGarmentId = "s_loafers",
+            previousLabel = "Suede Loafers",
+            nextGarmentId = "s_boots",
+            nextLabel = "Chelsea Boots",
+            scoreDelta = -1.0,
+            reason = "75% rain forecast",
+        )
+        val pendingBriefing = AgentBriefing(
+            id = "brief_weather",
+            type = AgentBriefingType.WEATHER_SHIFT_ALERT,
+            status = AgentBriefingStatus.PENDING,
+            title = "Weather Shift Alert",
+            summary = "Rain forecast conflicts with Suede Loafers.",
+            actionLabel = "Apply Swap",
+            targetDateIso = "2026-12-10",
+            targetGarmentIds = listOf("s_loafers", "s_boots"),
+            diffMutations = listOf(diff),
+            scoreImpact = -1.0,
+            createdAtEpochMs = 10_000L,
+            updatedAtEpochMs = 10_000L,
+            expiresAtEpochMs = 20_000L,
+        )
+        val staleBriefing = AgentBriefing(
+            id = "brief_expired",
+            type = AgentBriefingType.LAUNDRY_UNBLOCK,
+            status = AgentBriefingStatus.PENDING,
+            title = "Laundry Unblocker",
+            summary = "Washing Charcoal Chinos unlocks 12 outfits >= 85.",
+            actionLabel = "Mark Clean",
+            targetGarmentIds = listOf("b_chinos"),
+            createdAtEpochMs = 5_000L,
+            updatedAtEpochMs = 5_000L,
+            expiresAtEpochMs = 15_000L,
+        )
+        repository.upsertAgentBriefings(listOf(pendingBriefing, staleBriefing))
+
+        assertEquals(listOf(pendingBriefing, staleBriefing), repository.observeAgentBriefings().first())
+        assertEquals(2, repository.observePendingAgentBriefings().first().size)
+        assertEquals(pendingBriefing, repository.getAgentBriefing("brief_weather"))
+
+        repository.pruneExpiredAgentBriefings(nowEpochMs = 15_000L)
+        assertNull(repository.getAgentBriefing("brief_expired"))
+        assertEquals(listOf("brief_weather"), repository.getPendingAgentBriefings().map { it.id })
+
+        repository.updateAgentBriefingStatus("brief_weather", AgentBriefingStatus.APPLIED, nowEpochMs = 18_000L)
+        assertTrue(repository.getPendingAgentBriefings().isEmpty())
+        assertEquals(AgentBriefingStatus.APPLIED, repository.getAgentBriefing("brief_weather")!!.status)
+
+        repository.deleteAgentBriefing("brief_weather")
+        assertTrue(repository.getAgentBriefings().isEmpty())
     }
 }

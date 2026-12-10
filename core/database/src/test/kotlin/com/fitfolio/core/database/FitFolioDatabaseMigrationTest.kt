@@ -10,12 +10,18 @@ import com.fitfolio.core.database.repository.RoomWardrobeRepository
 import com.fitfolio.core.database.storage.StoragePaths
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
+import com.fitfolio.core.model.AgentDiffMutation
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
+import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitAction
 import com.fitfolio.core.model.OutfitRatingLevel
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.UserTasteModelState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -60,6 +66,7 @@ class FitFolioDatabaseMigrationTest {
                         FitFolioDatabase.MIGRATION_2_3,
                         FitFolioDatabase.MIGRATION_3_4,
                         FitFolioDatabase.MIGRATION_4_5,
+                        FitFolioDatabase.MIGRATION_5_6,
                     )
                     .setDriver(BundledSQLiteDriver())
                     .setQueryCoroutineContext(Dispatchers.IO)
@@ -173,14 +180,14 @@ class FitFolioDatabaseMigrationTest {
         assertNotNull(tripPack)
         assertEquals(listOf("t1", "b1", "s1"), tripPack!!.garmentIds)
 
-        // PRAGMA user_version must now be 5 and user_taste_model starts empty.
+        // PRAGMA user_version must now be 6 and user_taste_model starts empty.
         val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
             conn.usePrepared("PRAGMA user_version") { stmt ->
                 stmt.step()
                 stmt.getLong(0)
             }
         }
-        assertEquals(5L, migratedVersion)
+        assertEquals(6L, migratedVersion)
         assertNull(repository.getUserTasteModel())
         assertNull(repository.observeUserTasteModel().first())
 
@@ -275,7 +282,7 @@ class FitFolioDatabaseMigrationTest {
                 stmt.getLong(0)
             }
         }
-        assertEquals(5L, migratedVersion)
+        assertEquals(6L, migratedVersion)
 
         val customTopOffset = MannequinAnchorOffset(offsetX = 0.45f, offsetY = -0.3f, scale = 1.35f, rotationDegrees = 18f)
         val customBottomOffset = MannequinAnchorOffset(offsetX = -0.5f, offsetY = 0.5f, scale = 0.75f, rotationDegrees = -22f)
@@ -357,9 +364,9 @@ class FitFolioDatabaseMigrationTest {
                 stmt.getLong(0)
             }
         }
-        assertEquals(5L, migratedVersion)
+        assertEquals(6L, migratedVersion)
 
-        // Verify v5 tables & one-piece/draft writes work after 4 -> 5 migration
+        // Verify v5 tables & one-piece/draft writes work after 4 -> 6 migration
         val draftDress = com.fitfolio.core.model.Garment(
             id = "op_draft",
             name = "Midi Dress Draft",
@@ -442,6 +449,116 @@ class FitFolioDatabaseMigrationTest {
         )
         repository.saveWeeklyForecastCache(listOf(forecast))
         assertEquals(listOf(forecast), repository.getWeeklyForecastCache())
+    }
+
+    /**
+     * Verifies Migration(5, 6) preserves all v5 rows across garments, outfit_logs, planned_outfits,
+     * favorite_outfits, store_wishlist, and daily_weather_cache, creates taste_rules and
+     * agent_briefings matching Room schema validation, and supports v6 reads and writes.
+     */
+    @Test
+    fun migration5To6() = runBlocking {
+        val embBytes = Float16Codec.encodeEmbedding(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 5) / 10.0f },
+        )
+        createSeededV5DatabaseFile(storagePaths.databaseFile, embBytes)
+
+        val garments = repository.getAllGarments(nowEpochMs = 2_000L).associateBy { it.id }
+        assertEquals(setOf("t1", "b1", "s1"), garments.keys)
+        assertArrayEquals(embBytes, repository.getGarmentEmbedding("t1")?.vectorFp16)
+        assertNotNull(repository.getPlannedOutfit("2026-12-05"))
+        assertNotNull(repository.getFavoriteOutfit("fav_v5"))
+        assertNotNull(repository.getWishlistItem("wish_v5"))
+        assertEquals(1, repository.getWeeklyForecastCache().size)
+
+        val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
+            conn.usePrepared("PRAGMA user_version") { stmt ->
+                stmt.step()
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(6L, migratedVersion)
+
+        // Verify v6 taste_rules and agent_briefings tables start empty and support full CRUD
+        assertEquals(emptyList<TasteRule>(), repository.getTasteRules())
+        assertEquals(emptyList<AgentBriefing>(), repository.getAgentBriefings())
+
+        val rule = TasteRule(
+            id = "rule_v6",
+            ruleKey = "no_athletic_date",
+            description = "Avoid athletic shoes on dates",
+            scopeLane = OccasionLane.DATE,
+            targetSlot = GarmentSlot.FOOTWEAR,
+            isExclusion = true,
+            weight = -1.0,
+            isActive = true,
+            createdAtEpochMs = 8_000L,
+            updatedAtEpochMs = 8_000L,
+        )
+        repository.upsertTasteRule(rule)
+        assertEquals(listOf(rule), repository.observeActiveTasteRules().first())
+
+        val briefing = AgentBriefing(
+            id = "brief_v6",
+            type = AgentBriefingType.LAUNDRY_UNBLOCK,
+            status = AgentBriefingStatus.PENDING,
+            title = "Laundry Unblocker",
+            summary = "Washing Dark Jeans unlocks 4 outfits >= 85.",
+            actionLabel = "Mark Clean",
+            targetDateIso = "2026-12-10",
+            targetGarmentIds = listOf("b1"),
+            diffMutations = listOf(
+                AgentDiffMutation(
+                    actionLabel = "Mark Clean",
+                    slot = GarmentSlot.BOTTOM,
+                    nextGarmentId = "b1",
+                    nextLabel = "Dark Jeans",
+                    scoreDelta = 0.0,
+                    reason = "Unlocks 4 outfits",
+                ),
+            ),
+            scoreImpact = 4.0,
+            createdAtEpochMs = 9_000L,
+            updatedAtEpochMs = 9_000L,
+            expiresAtEpochMs = 19_000L,
+        )
+        repository.upsertAgentBriefing(briefing)
+        assertEquals(listOf(briefing), repository.observePendingAgentBriefings().first())
+
+        repository.updateAgentBriefingStatus("brief_v6", AgentBriefingStatus.APPLIED, nowEpochMs = 10_000L)
+        assertEquals(emptyList<AgentBriefing>(), repository.getPendingAgentBriefings())
+        assertEquals(AgentBriefingStatus.APPLIED, repository.getAgentBriefing("brief_v6")!!.status)
+    }
+
+    /**
+     * Verifies full chained migration 1 -> 2 -> 3 -> 4 -> 5 -> 6 preserves v1 rows and unlocks v6 tables.
+     */
+    @Test
+    fun migration1To6Chain() = runBlocking {
+        val embBytes = Float16Codec.encodeEmbedding(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { (it % 3) / 10.0f },
+        )
+        createSeededV1DatabaseFile(storagePaths.databaseFile, embBytes)
+
+        assertEquals(setOf("t1", "b1", "s1"), repository.getAllGarments(2_000L).map { it.id }.toSet())
+        val migratedVersion = dbManager.currentDatabase().useReaderConnection { conn ->
+            conn.usePrepared("PRAGMA user_version") { stmt ->
+                stmt.step()
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(6L, migratedVersion)
+
+        val rule = TasteRule(
+            id = "rule_chain",
+            ruleKey = "keep_olive_layer",
+            description = "Prefer olive overshirt in College",
+            scopeLane = OccasionLane.COLLEGE,
+            targetSlot = GarmentSlot.LAYER,
+            createdAtEpochMs = 11_000L,
+        )
+        repository.upsertTasteRule(rule)
+        assertEquals(rule, repository.getTasteRule("rule_chain"))
     }
 
     companion object {
@@ -637,6 +754,44 @@ class FitFolioDatabaseMigrationTest {
                     "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '789a8818030779eee54b08beba282a82')",
                 )
                 conn.execSQL("PRAGMA user_version = 4")
+            } finally {
+                conn.close()
+            }
+        }
+
+        internal fun createSeededV5DatabaseFile(
+            dbFile: File,
+            topEmbeddingFp16: ByteArray = Float16Codec.encodeEmbedding(
+                FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { 0.1f },
+            ),
+            tasteState: UserTasteModelState = UserTasteModelState.initial(),
+        ) {
+            createSeededV4DatabaseFile(dbFile, topEmbeddingFp16, tasteState)
+            val conn = BundledSQLiteDriver().open(dbFile.absolutePath)
+            try {
+                runBlocking {
+                    FitFolioDatabase.MIGRATION_4_5.migrate(conn)
+                }
+                conn.execSQL(
+                    "INSERT INTO planned_outfits (date_iso, lane, top_id, bottom_id, one_piece_id, footwear_id, layer_id, accessory_ids_json, notes, created_at_epoch_ms) " +
+                        "VALUES ('2026-12-05', 'COLLEGE', 't1', 'b1', NULL, 's1', NULL, '[]', 'Library day', 5000)",
+                )
+                conn.execSQL(
+                    "INSERT INTO favorite_outfits (id, title, lane, top_id, bottom_id, one_piece_id, footwear_id, layer_id, accessory_ids_json, created_at_epoch_ms) " +
+                        "VALUES ('fav_v5', 'College Uniform', 'COLLEGE', 't1', 'b1', NULL, 's1', NULL, '[]', 5100)",
+                )
+                conn.execSQL(
+                    "INSERT INTO store_wishlist (id, slot, sub_category, primary_color, lightness_tier, formality_level, warmth_tier, fit, fabric, occasions_json, cutout_path, embedding_fp16, price_note, brand_note, added_epoch_ms, last_versatility_pct, last_new_outfits_count) " +
+                        "VALUES ('wish_v5', 'LAYER', 'Overshirt/Shacket', 'OLIVE', 'MID', 3, 'MID', 'REGULAR', 'CHINO_TWILL', '[\"COLLEGE\"]', '', X'', '$49', 'COS', 5200, 78, 12)",
+                )
+                conn.execSQL(
+                    "INSERT INTO daily_weather_cache (date_iso, temp_min_c, temp_max_c, precip_prob_pct, weather_code, condition_summary, fetched_epoch_ms) " +
+                        "VALUES ('2026-12-05', 14.0, 22.0, 15, 1, 'Partly cloudy', 5300)",
+                )
+                conn.execSQL(
+                    "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '488a7af105feb35d854c701a55996f62')",
+                )
+                conn.execSQL("PRAGMA user_version = 5")
             } finally {
                 conn.close()
             }

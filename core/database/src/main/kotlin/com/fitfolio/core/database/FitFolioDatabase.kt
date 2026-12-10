@@ -7,6 +7,7 @@ import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import com.fitfolio.core.database.converter.FitFolioTypeConverters
+import com.fitfolio.core.database.dao.AgentBriefingDao
 import com.fitfolio.core.database.dao.DailyWeatherCacheDao
 import com.fitfolio.core.database.dao.FavoriteOutfitDao
 import com.fitfolio.core.database.dao.GarmentDao
@@ -14,10 +15,12 @@ import com.fitfolio.core.database.dao.ItemPairDao
 import com.fitfolio.core.database.dao.OutfitLogDao
 import com.fitfolio.core.database.dao.PlannedOutfitDao
 import com.fitfolio.core.database.dao.StoreWishlistDao
+import com.fitfolio.core.database.dao.TasteRuleDao
 import com.fitfolio.core.database.dao.TripPackDao
 import com.fitfolio.core.database.dao.UserColorProfileDao
 import com.fitfolio.core.database.dao.UserTasteModelDao
 import com.fitfolio.core.database.dao.WeatherCacheDao
+import com.fitfolio.core.database.entity.AgentBriefingEntity
 import com.fitfolio.core.database.entity.DailyWeatherCacheEntity
 import com.fitfolio.core.database.entity.FavoriteOutfitEntity
 import com.fitfolio.core.database.entity.GarmentEntity
@@ -25,6 +28,7 @@ import com.fitfolio.core.database.entity.ItemPairEntity
 import com.fitfolio.core.database.entity.OutfitLogEntity
 import com.fitfolio.core.database.entity.PlannedOutfitEntity
 import com.fitfolio.core.database.entity.StoreWishlistEntity
+import com.fitfolio.core.database.entity.TasteRuleEntity
 import com.fitfolio.core.database.entity.TripPackEntity
 import com.fitfolio.core.database.entity.UserColorProfileEntity
 import com.fitfolio.core.database.entity.UserTasteModelEntity
@@ -46,6 +50,8 @@ import com.fitfolio.core.database.entity.WeatherCacheEntity
         FavoriteOutfitEntity::class,
         StoreWishlistEntity::class,
         DailyWeatherCacheEntity::class,
+        TasteRuleEntity::class,
+        AgentBriefingEntity::class,
     ],
     version = FitFolioDatabase.SCHEMA_VERSION,
     exportSchema = true,
@@ -63,10 +69,12 @@ abstract class FitFolioDatabase : RoomDatabase() {
     abstract fun favoriteOutfitDao(): FavoriteOutfitDao
     abstract fun storeWishlistDao(): StoreWishlistDao
     abstract fun dailyWeatherCacheDao(): DailyWeatherCacheDao
+    abstract fun tasteRuleDao(): TasteRuleDao
+    abstract fun agentBriefingDao(): AgentBriefingDao
 
     companion object {
         const val DATABASE_NAME = "fitfolio.db"
-        const val SCHEMA_VERSION = 5
+        const val SCHEMA_VERSION = 6
 
         val V1_REQUIRED_TABLES: Set<String> = setOf(
             "garments",
@@ -86,7 +94,12 @@ abstract class FitFolioDatabase : RoomDatabase() {
             "daily_weather_cache",
         )
 
-        val REQUIRED_TABLES: Set<String> = V5_REQUIRED_TABLES
+        val V6_REQUIRED_TABLES: Set<String> = V5_REQUIRED_TABLES + setOf(
+            "taste_rules",
+            "agent_briefings",
+        )
+
+        val REQUIRED_TABLES: Set<String> = V6_REQUIRED_TABLES
 
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override suspend fun migrate(connection: SQLiteConnection) {
@@ -231,6 +244,59 @@ abstract class FitFolioDatabase : RoomDatabase() {
                         "`fetched_epoch_ms` INTEGER NOT NULL, " +
                         "PRIMARY KEY(`date_iso`)" +
                         ")",
+                )
+            }
+        }
+
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `taste_rules` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`rule_key` TEXT NOT NULL, " +
+                        "`description` TEXT NOT NULL, " +
+                        "`scope_lane` TEXT, " +
+                        "`target_slot` TEXT, " +
+                        "`target_garment_id` TEXT, " +
+                        "`is_exclusion` INTEGER NOT NULL DEFAULT 0, " +
+                        "`weight` REAL NOT NULL DEFAULT 1.0, " +
+                        "`is_active` INTEGER NOT NULL DEFAULT 1, " +
+                        "`created_at_epoch_ms` INTEGER NOT NULL, " +
+                        "`updated_at_epoch_ms` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`)" +
+                        ")",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_taste_rules_rule_key` ON `taste_rules` (`rule_key`)",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_taste_rules_is_active` ON `taste_rules` (`is_active`)",
+                )
+
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `agent_briefings` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`type` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL DEFAULT 'PENDING', " +
+                        "`title` TEXT NOT NULL, " +
+                        "`summary` TEXT NOT NULL, " +
+                        "`action_label` TEXT, " +
+                        "`target_date_iso` TEXT, " +
+                        "`target_garment_ids_json` TEXT NOT NULL DEFAULT '[]', " +
+                        "`diff_mutations_json` TEXT NOT NULL DEFAULT '[]', " +
+                        "`score_impact` REAL, " +
+                        "`created_at_epoch_ms` INTEGER NOT NULL, " +
+                        "`updated_at_epoch_ms` INTEGER NOT NULL, " +
+                        "`expires_at_epoch_ms` INTEGER, " +
+                        "PRIMARY KEY(`id`)" +
+                        ")",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_agent_briefings_status_created_at_epoch_ms` " +
+                        "ON `agent_briefings` (`status`, `created_at_epoch_ms`)",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_agent_briefings_type` ON `agent_briefings` (`type`)",
                 )
             }
         }

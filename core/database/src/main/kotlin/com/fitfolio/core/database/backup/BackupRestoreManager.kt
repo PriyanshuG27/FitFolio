@@ -3,13 +3,17 @@ package com.fitfolio.core.database.backup
 import androidx.sqlite.SQLITE_DATA_BLOB
 import androidx.sqlite.SQLITE_DATA_FLOAT
 import androidx.sqlite.SQLITE_DATA_INTEGER
+import androidx.sqlite.SQLITE_DATA_TEXT
 import androidx.sqlite.SQLiteConnection
 import com.fitfolio.core.database.FitFolioDatabase
 import com.fitfolio.core.database.FitFolioDatabaseManager
 import com.fitfolio.core.database.entity.UserTasteModelEntity
+import com.fitfolio.core.database.mapper.AgentDiffMutationRecord
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.database.util.TasteModelBlobCodec
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentFit
@@ -17,6 +21,7 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.MannequinAnchorOffset
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.WarmthTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -436,6 +441,7 @@ class BackupRestoreManager(
                 }
             }
             val requiredTables = when {
+                userVersion >= 6L -> FitFolioDatabase.V6_REQUIRED_TABLES
                 userVersion >= 5L -> FitFolioDatabase.V5_REQUIRED_TABLES
                 userVersion >= 2L -> FitFolioDatabase.V2_REQUIRED_TABLES
                 else -> FitFolioDatabase.V1_REQUIRED_TABLES
@@ -507,6 +513,12 @@ class BackupRestoreManager(
             }
             if ("daily_weather_cache" in presentTables) {
                 validateDailyWeatherCacheTable(connection)
+            }
+            if ("taste_rules" in presentTables) {
+                validateTasteRulesTable(connection)
+            }
+            if ("agent_briefings" in presentTables) {
+                validateAgentBriefingsTable(connection)
             }
         } finally {
             connection.close()
@@ -803,6 +815,160 @@ class BackupRestoreManager(
                 }
                 if (stmt.getLong(6) < 0L) {
                     throw BackupValidationException("Negative daily_weather_cache.fetched_epoch_ms")
+                }
+            }
+        }
+    }
+
+    private fun validateTasteRulesTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "taste_rules")
+        val required = setOf(
+            "id", "rule_key", "description", "scope_lane", "target_slot", "target_garment_id",
+            "is_exclusion", "weight", "is_active", "created_at_epoch_ms", "updated_at_epoch_ms",
+        )
+        if (!columns.containsAll(required)) {
+            throw BackupValidationException("Backup taste_rules table is missing required columns")
+        }
+        connection.prepare(
+            "SELECT id, rule_key, description, scope_lane, target_slot, target_garment_id, " +
+                "is_exclusion, weight, is_active, created_at_epoch_ms, updated_at_epoch_ms FROM taste_rules",
+        ).use { stmt ->
+            while (stmt.step()) {
+                for (idx in listOf(0, 1, 2, 6, 7, 8, 9, 10)) {
+                    if (stmt.isNull(idx)) {
+                        throw BackupValidationException("NULL taste_rules required column at index $idx")
+                    }
+                }
+                if (stmt.getColumnType(0) != SQLITE_DATA_TEXT ||
+                    stmt.getColumnType(1) != SQLITE_DATA_TEXT ||
+                    stmt.getColumnType(2) != SQLITE_DATA_TEXT
+                ) {
+                    throw BackupValidationException("Invalid taste_rules text column type in backup database")
+                }
+                if (stmt.getText(0).isBlank() || stmt.getText(1).isBlank() || stmt.getText(2).isBlank()) {
+                    throw BackupValidationException("Blank taste_rules id, rule_key, or description in backup database")
+                }
+                if (!stmt.isNull(3)) {
+                    if (stmt.getColumnType(3) != SQLITE_DATA_TEXT) {
+                        throw BackupValidationException("Invalid taste_rules.scope_lane column type")
+                    }
+                    parseEnumOrThrow<OccasionLane>(stmt.getText(3), "taste_rules.scope_lane")
+                }
+                if (!stmt.isNull(4)) {
+                    if (stmt.getColumnType(4) != SQLITE_DATA_TEXT) {
+                        throw BackupValidationException("Invalid taste_rules.target_slot column type")
+                    }
+                    parseEnumOrThrow<GarmentSlot>(stmt.getText(4), "taste_rules.target_slot")
+                }
+                if (!stmt.isNull(5)) {
+                    if (stmt.getColumnType(5) != SQLITE_DATA_TEXT || stmt.getText(5).isBlank()) {
+                        throw BackupValidationException("Invalid taste_rules.target_garment_id in backup database")
+                    }
+                }
+                if (stmt.getColumnType(6) != SQLITE_DATA_INTEGER || stmt.getLong(6) !in 0L..1L) {
+                    throw BackupValidationException("Invalid taste_rules.is_exclusion in backup database")
+                }
+                val weightColType = stmt.getColumnType(7)
+                if (weightColType != SQLITE_DATA_FLOAT && weightColType != SQLITE_DATA_INTEGER) {
+                    throw BackupValidationException("Invalid taste_rules.weight column type in backup database")
+                }
+                val weight = stmt.getDouble(7)
+                if (!weight.isFinite() || weight !in TasteRule.MIN_WEIGHT..TasteRule.MAX_WEIGHT) {
+                    throw BackupValidationException("Invalid taste_rules.weight in backup database: $weight")
+                }
+                if (stmt.getColumnType(8) != SQLITE_DATA_INTEGER || stmt.getLong(8) !in 0L..1L) {
+                    throw BackupValidationException("Invalid taste_rules.is_active in backup database")
+                }
+                if (stmt.getColumnType(9) != SQLITE_DATA_INTEGER || stmt.getLong(9) < 0L) {
+                    throw BackupValidationException("Invalid taste_rules.created_at_epoch_ms in backup database")
+                }
+                if (stmt.getColumnType(10) != SQLITE_DATA_INTEGER || stmt.getLong(10) < 0L) {
+                    throw BackupValidationException("Invalid taste_rules.updated_at_epoch_ms in backup database")
+                }
+            }
+        }
+    }
+
+    private fun validateAgentBriefingsTable(connection: SQLiteConnection) {
+        val columns = readTableColumns(connection, "agent_briefings")
+        val required = setOf(
+            "id", "type", "status", "title", "summary", "action_label", "target_date_iso",
+            "target_garment_ids_json", "diff_mutations_json", "score_impact",
+            "created_at_epoch_ms", "updated_at_epoch_ms", "expires_at_epoch_ms",
+        )
+        if (!columns.containsAll(required)) {
+            throw BackupValidationException("Backup agent_briefings table is missing required columns")
+        }
+        connection.prepare(
+            "SELECT id, type, status, title, summary, action_label, target_date_iso, " +
+                "target_garment_ids_json, diff_mutations_json, score_impact, " +
+                "created_at_epoch_ms, updated_at_epoch_ms, expires_at_epoch_ms FROM agent_briefings",
+        ).use { stmt ->
+            while (stmt.step()) {
+                for (idx in listOf(0, 1, 2, 3, 4, 7, 8, 10, 11)) {
+                    if (stmt.isNull(idx)) {
+                        throw BackupValidationException("NULL agent_briefings required column at index $idx")
+                    }
+                }
+                for (textIdx in listOf(0, 1, 2, 3, 4, 7, 8)) {
+                    if (stmt.getColumnType(textIdx) != SQLITE_DATA_TEXT) {
+                        throw BackupValidationException("Invalid agent_briefings text column type at index $textIdx")
+                    }
+                }
+                if (stmt.getText(0).isBlank() || stmt.getText(3).isBlank() || stmt.getText(4).isBlank()) {
+                    throw BackupValidationException("Blank agent_briefings id, title, or summary in backup database")
+                }
+                parseEnumOrThrow<AgentBriefingType>(stmt.getText(1), "agent_briefings.type")
+                parseEnumOrThrow<AgentBriefingStatus>(stmt.getText(2), "agent_briefings.status")
+                if (!stmt.isNull(5)) {
+                    if (stmt.getColumnType(5) != SQLITE_DATA_TEXT || stmt.getText(5).isBlank()) {
+                        throw BackupValidationException("Invalid agent_briefings.action_label in backup database")
+                    }
+                }
+                if (!stmt.isNull(6)) {
+                    if (stmt.getColumnType(6) != SQLITE_DATA_TEXT || !ISO_DATE_REGEX.matches(stmt.getText(6))) {
+                        throw BackupValidationException("Invalid agent_briefings.target_date_iso in backup database")
+                    }
+                }
+                try {
+                    val targetIds = strictJson.decodeFromString<List<String>>(stmt.getText(7))
+                    if (targetIds.any { it.isBlank() }) {
+                        throw BackupValidationException("Blank garment id in agent_briefings.target_garment_ids_json")
+                    }
+                } catch (e: BackupValidationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw BackupValidationException("Invalid agent_briefings.target_garment_ids_json", e)
+                }
+                try {
+                    val mutations = strictJson.decodeFromString<List<AgentDiffMutationRecord>>(stmt.getText(8))
+                    for (mutation in mutations) {
+                        mutation.toDomain()
+                    }
+                } catch (e: BackupValidationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw BackupValidationException("Invalid agent_briefings.diff_mutations_json", e)
+                }
+                if (!stmt.isNull(9)) {
+                    val scoreColType = stmt.getColumnType(9)
+                    if (scoreColType != SQLITE_DATA_FLOAT && scoreColType != SQLITE_DATA_INTEGER) {
+                        throw BackupValidationException("Invalid agent_briefings.score_impact column type")
+                    }
+                    if (!stmt.getDouble(9).isFinite()) {
+                        throw BackupValidationException("Non-finite agent_briefings.score_impact in backup database")
+                    }
+                }
+                if (stmt.getColumnType(10) != SQLITE_DATA_INTEGER || stmt.getLong(10) < 0L) {
+                    throw BackupValidationException("Invalid agent_briefings.created_at_epoch_ms in backup database")
+                }
+                if (stmt.getColumnType(11) != SQLITE_DATA_INTEGER || stmt.getLong(11) < 0L) {
+                    throw BackupValidationException("Invalid agent_briefings.updated_at_epoch_ms in backup database")
+                }
+                if (!stmt.isNull(12)) {
+                    if (stmt.getColumnType(12) != SQLITE_DATA_INTEGER || stmt.getLong(12) < 0L) {
+                        throw BackupValidationException("Invalid agent_briefings.expires_at_epoch_ms in backup database")
+                    }
                 }
             }
         }

@@ -14,6 +14,8 @@ import com.fitfolio.core.database.mapper.toDomain
 import com.fitfolio.core.database.mapper.toEntity
 import com.fitfolio.core.database.storage.CutoutPathValidator
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
@@ -29,6 +31,7 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.StoreWishlistItem
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -1092,6 +1095,85 @@ class RoomWardrobeRepository(
                 }
             }
         }
+    }
+
+    override fun observeTasteRules(): Flow<List<TasteRule>> =
+        databaseManager.generation.flatMapLatest {
+            db().tasteRuleDao().observeAll().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override fun observeActiveTasteRules(): Flow<List<TasteRule>> =
+        databaseManager.generation.flatMapLatest {
+            db().tasteRuleDao().observeActive().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override suspend fun getTasteRules(): List<TasteRule> =
+        db().tasteRuleDao().getAll().map { it.toDomain() }
+
+    override suspend fun getActiveTasteRules(): List<TasteRule> =
+        db().tasteRuleDao().getActive().map { it.toDomain() }
+
+    override suspend fun getTasteRule(id: String): TasteRule? =
+        db().tasteRuleDao().getById(id)?.toDomain()
+
+    override suspend fun upsertTasteRule(rule: TasteRule) {
+        db().tasteRuleDao().upsert(rule.toEntity())
+    }
+
+    override suspend fun setTasteRuleActive(id: String, isActive: Boolean, nowEpochMs: Long) {
+        require(nowEpochMs >= 0L) { "nowEpochMs must be >= 0, got $nowEpochMs" }
+        db().tasteRuleDao().setActive(id, isActive, nowEpochMs)
+    }
+
+    override suspend fun deleteTasteRule(id: String) {
+        db().tasteRuleDao().deleteById(id)
+    }
+
+    override fun observeAgentBriefings(): Flow<List<AgentBriefing>> =
+        databaseManager.generation.flatMapLatest {
+            db().agentBriefingDao().observeAll().map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override fun observePendingAgentBriefings(): Flow<List<AgentBriefing>> =
+        databaseManager.generation.flatMapLatest {
+            db().agentBriefingDao().observeByStatus(AgentBriefingStatus.PENDING)
+                .map { rows -> rows.map { it.toDomain() } }
+        }
+
+    override suspend fun getAgentBriefings(): List<AgentBriefing> =
+        db().agentBriefingDao().getAll().map { it.toDomain() }
+
+    override suspend fun getPendingAgentBriefings(): List<AgentBriefing> =
+        db().agentBriefingDao().getByStatus(AgentBriefingStatus.PENDING).map { it.toDomain() }
+
+    override suspend fun getAgentBriefing(id: String): AgentBriefing? =
+        db().agentBriefingDao().getById(id)?.toDomain()
+
+    override suspend fun upsertAgentBriefing(briefing: AgentBriefing) {
+        db().agentBriefingDao().upsert(briefing.toEntity())
+    }
+
+    override suspend fun upsertAgentBriefings(briefings: List<AgentBriefing>) {
+        if (briefings.isEmpty()) return
+        db().agentBriefingDao().upsertAll(briefings.map { it.toEntity() })
+    }
+
+    override suspend fun updateAgentBriefingStatus(
+        id: String,
+        status: AgentBriefingStatus,
+        nowEpochMs: Long,
+    ) {
+        require(nowEpochMs >= 0L) { "nowEpochMs must be >= 0, got $nowEpochMs" }
+        db().agentBriefingDao().updateStatus(id, status, nowEpochMs)
+    }
+
+    override suspend fun deleteAgentBriefing(id: String) {
+        db().agentBriefingDao().deleteById(id)
+    }
+
+    override suspend fun pruneExpiredAgentBriefings(nowEpochMs: Long) {
+        require(nowEpochMs >= 0L) { "nowEpochMs must be >= 0, got $nowEpochMs" }
+        db().agentBriefingDao().deleteExpiredPending(nowEpochMs)
     }
 
     private suspend fun applyUniformPairDelta(

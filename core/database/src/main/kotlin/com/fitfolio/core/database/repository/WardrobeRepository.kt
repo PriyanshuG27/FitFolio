@@ -1,5 +1,7 @@
 package com.fitfolio.core.database.repository
 
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.ColorProfileSource
 import com.fitfolio.core.model.DailyWeatherForecast
@@ -12,6 +14,7 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.StoreWishlistItem
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
@@ -354,4 +357,29 @@ interface WardrobeRepository {
             )
         }
     }
+
+    fun observeTasteRules(): Flow<List<TasteRule>> = flowOf(emptyList())
+    fun observeActiveTasteRules(): Flow<List<TasteRule>> = flowOf(emptyList())
+    suspend fun getTasteRules(): List<TasteRule> = emptyList()
+    suspend fun getActiveTasteRules(): List<TasteRule> = emptyList()
+    suspend fun getTasteRule(id: String): TasteRule? = null
+    suspend fun upsertTasteRule(rule: TasteRule) {}
+    suspend fun setTasteRuleActive(id: String, isActive: Boolean, nowEpochMs: Long = System.currentTimeMillis()) {}
+    suspend fun deleteTasteRule(id: String) {}
+
+    fun observeAgentBriefings(): Flow<List<AgentBriefing>> = flowOf(emptyList())
+    fun observePendingAgentBriefings(): Flow<List<AgentBriefing>> = flowOf(emptyList())
+    suspend fun getAgentBriefings(): List<AgentBriefing> = emptyList()
+    suspend fun getPendingAgentBriefings(): List<AgentBriefing> = emptyList()
+    suspend fun getAgentBriefing(id: String): AgentBriefing? = null
+    suspend fun upsertAgentBriefing(briefing: AgentBriefing) {}
+    suspend fun upsertAgentBriefings(briefings: List<AgentBriefing>) {}
+    suspend fun updateAgentBriefingStatus(
+        id: String,
+        status: AgentBriefingStatus,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) {
+    }
+    suspend fun deleteAgentBriefing(id: String) {}
+    suspend fun pruneExpiredAgentBriefings(nowEpochMs: Long = System.currentTimeMillis()) {}
 }
