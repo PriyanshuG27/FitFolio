@@ -3,6 +3,7 @@ package com.fitfolio
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.fitfolio.feature.morningfeed.workers.MorningFeedSentinelScheduler
 import com.fitfolio.widget.MorningWidgetScheduler
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -25,6 +26,7 @@ class FitFolioApplication : Application(), Configuration.Provider {
         super.onCreate()
         runCatching {
             MorningWidgetScheduler.schedulePeriodicMorningRefresh(this)
+            MorningFeedSentinelScheduler.scheduleAll(this)
         }
     }
 }

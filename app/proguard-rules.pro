@@ -116,3 +116,8 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# AndroidX AppFunctions 1.0.0 generated service, inventories & serializable factories
+-keep class * extends androidx.appfunctions.AppFunctionService { *; }
+-keep class com.fitfolio.appfunctions.** { *; }
+-dontwarn android.app.appfunctions.**
