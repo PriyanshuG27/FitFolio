@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
 import com.fitfolio.core.ml.models.MlModelsStatus
 import com.fitfolio.core.model.CareTagFiber
@@ -1412,5 +1413,79 @@ class Wardrobe1DScreensTest {
         assertTrue(toggleSpeechClicked)
         composeRule.onNodeWithTag("atelier_speech_apply_button").performScrollTo().performClick()
         assertEquals("COS Linen Shirt", appliedVoiceName)
+    }
+
+    @Test
+    fun wardrobeGridRendersDormantGemChallengeAndPlansOnlyOnExplicitClickAndSwipeDeckConfirms() {
+        val nowMs = 60L * 24L * 3600_000L
+        val oldMs = 15L * 24L * 3600_000L
+        val garments = listOf(
+            Wardrobe1DFixtures.garment("t_old", "Linen Henley", GarmentSlot.TOP, primaryColor = ColorBucket.WHITE, totalWears = 0, createdAtEpochMs = oldMs),
+            Wardrobe1DFixtures.garment("b_old", "Pleated Chino", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BEIGE_KHAKI, totalWears = 0, createdAtEpochMs = oldMs),
+            Wardrobe1DFixtures.garment("s_worn", "Court Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, isVersatileBridge = true, totalWears = 10, createdAtEpochMs = oldMs),
+            Wardrobe1DFixtures.garment("d_swipe", "Swiped Oxford", GarmentSlot.TOP, primaryColor = ColorBucket.NAVY, isDraft = true),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = garments)
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { nowMs })
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                WardrobeGridScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenGarmentDetail = {},
+                    onOpenLockBuilder = {},
+                    onSelectSlotFilter = vm::selectSlotFilter,
+                    onSelectLaneFilter = vm::selectLaneFilter,
+                    onToggleLaundryOnly = vm::toggleLaundryOnly,
+                    onClearFilters = vm::clearFilters,
+                    onDidLaundry = vm::markDidLaundry,
+                    onCleanNow = vm::markCleanNow,
+                    onDismissStatus = vm::dismissStatusMessage,
+                    onOpenDraftReview = vm::openDraftReview,
+                    onDismissDraftReview = vm::dismissDraftReview,
+                    onSelectDraftIndex = vm::selectDraftIndex,
+                    onPreviousDraft = vm::previousDraft,
+                    onNextDraft = vm::nextDraft,
+                    onUpdateDraftName = vm::updateDraftName,
+                    onUpdateDraftSlot = vm::updateDraftSlot,
+                    onUpdateDraftCategoryPreset = vm::updateDraftCategoryPreset,
+                    onUpdateDraftPrimaryColor = vm::updateDraftPrimaryColor,
+                    onConfirmDraft = vm::confirmDraft,
+                    onConfirmAllDrafts = vm::confirmAllDrafts,
+                    onDiscardDraft = vm::discardDraft,
+                    onCancelBatchImport = vm::cancelBatchImport,
+                    onPlanDormantChallenge = vm::planDormantGemChallenge,
+                )
+            }
+        }
+
+        // Open review deck & swipe right to approve draft
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Review Deck").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Review Deck").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("wardrobe_draft_swipe_card").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("wardrobe_draft_swipe_card").performTouchInput {
+            swipeRight(startX = width * 0.1f, endX = width * 0.95f)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.confirmedDraftGarments.any { it.id == "d_swipe" }
+        }
+
+        // After draft queue clears, 0-Wear Gem Challenge strip shows cleanly with zero silent writes
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("wardrobe_dormant_challenge_strip").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(repo.plannedOutfitsFlow.value.isEmpty())
+        composeRule.onNodeWithTag("wardrobe_plan_3day_button").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.plannedOutfitsFlow.value.isNotEmpty()
+        }
+        assertTrue(repo.plannedOutfitsFlow.value.size >= 2)
     }
 }

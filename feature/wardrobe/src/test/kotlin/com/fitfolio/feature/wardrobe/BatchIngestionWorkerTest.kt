@@ -2,12 +2,17 @@ package com.fitfolio.feature.wardrobe
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
+import android.content.pm.ProviderInfo
 import android.content.pm.ServiceInfo
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -36,6 +41,7 @@ import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
 import com.fitfolio.feature.wardrobe.batch.HiltBatchIngestionGateway
+import org.robolectric.shadows.ShadowContentResolver
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -483,5 +489,232 @@ class BatchIngestionWorkerTest {
         val fgInfo = worker.getForegroundInfo()
         assertEquals(BatchIngestionWorker.NOTIFICATION_ID, fgInfo.notificationId)
         assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, fgInfo.foregroundServiceType)
+    }
+
+    @Test
+    fun batchWorkerWithDeduplicateClustersCollapsesOver085CosineAndPreservesUnique() = runBlocking {
+        val vecA1 = Float16Codec.l2Normalize(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx -> if (idx == 0) 1f else 0f },
+        )
+        val vecA2 = Float16Codec.l2Normalize(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx ->
+                when (idx) {
+                    0 -> 0.92f
+                    1 -> 0.39f
+                    else -> 0f
+                }
+            },
+        )
+        val vecB = Float16Codec.l2Normalize(
+            FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx -> if (idx == 2) 1f else 0f },
+        )
+
+        val topPreset = CategoryDefaults.forSlot(GarmentSlot.TOP).first()
+        val bottomPreset = CategoryDefaults.forSlot(GarmentSlot.BOTTOM).first()
+
+        var callIdx = 0
+        val vectors = listOf(vecA1, vecA2, vecB)
+        val presets = listOf(topPreset, topPreset, bottomPreset)
+        val slots = listOf(GarmentSlot.TOP, GarmentSlot.TOP, GarmentSlot.BOTTOM)
+
+        val stubTagger = object : GarmentVisionTagger {
+            override suspend fun tagCutouts(
+                cutoutBitmaps: List<Bitmap>,
+                allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+            ): VisionBatchOutcome {
+                val i = callIdx++
+                val vec = vectors[i]
+                val preset = presets[i]
+                val slot = slots[i]
+                return VisionBatchOutcome.Success(
+                    listOf(
+                        VisionTagPrediction(
+                            embeddingFp16 = Float16Codec.encodeEmbedding(vec),
+                            normalizedEmbedding = vec,
+                            classification = FashionClassification(
+                                suggestedPreset = preset,
+                                predictedSubCategory = preset.subCategory,
+                                predictedSlot = slot,
+                                predictedPattern = GarmentPattern.SOLID,
+                                predictedFabric = preset.fabric,
+                                predictedFit = preset.fit,
+                                formality = preset.formality,
+                                warmth = preset.warmth,
+                                occasions = preset.occasions,
+                                isVersatileBridge = preset.isVersatileBridge,
+                                rainSensitive = preset.rainSensitive,
+                                wearLimit = preset.wearLimit,
+                                subcategoryConfidence = 0.91f,
+                                subcategoryMargin = 0.40f,
+                            ),
+                        ),
+                    ),
+                )
+            }
+
+            override suspend fun tagCutoutsWithHints(
+                cutoutBitmaps: List<Bitmap>,
+                allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+                visualHintsPerCutout: List<VisualClassificationHints?>,
+            ): VisionBatchOutcome = tagCutouts(cutoutBitmaps, allowedSlotsPerCutout)
+        }
+
+        val processor = GarmentIngestionProcessor(
+            context = context,
+            storagePaths = storagePaths,
+            foregroundSegmenter = object : ForegroundSegmenter {
+                override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap =
+                    Bitmap.createBitmap(sourceBitmap)
+            },
+            cameraTempFileHelper = tempHelper,
+            visionTagger = stubTagger,
+        )
+        val repository = FakeWardrobe1DRepository()
+
+        val palette = listOf(Color.BLACK, Color.BLACK, Color.rgb(0xC8, 0xB8, 0x9A))
+        val uris = palette.mapIndexed { idx, color ->
+            val raw = createExifJpeg(
+                File(storagePaths.cameraTempDir, "dedupe_$idx.jpg"),
+                width = 256,
+                height = 256,
+                color = color,
+            )
+            Uri.fromFile(raw)
+        }
+
+        lateinit var workerRef: BatchIngestionWorker
+        val factory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker = BatchIngestionWorker(
+                appContext = appContext,
+                workerParams = workerParameters,
+                ingestionProcessor = processor,
+                wardrobeRepository = repository,
+            ).also { workerRef = it }
+        }
+
+        val worker = TestListenableWorkerBuilder.from(context, BatchIngestionWorker::class.java)
+            .setWorkerFactory(factory)
+            .setInputData(BatchIngestionWorker.buildInputData(uris, deduplicate = true))
+            .build()
+
+        val result = worker.startWork().await()
+        assertTrue(result is ListenableWorker.Result.Success)
+        val out = (result as ListenableWorker.Result.Success).outputData
+        assertEquals(2, out.getInt(BatchIngestionWorker.KEY_SUCCEEDED_COUNT, -1))
+        assertEquals(2, out.getInt(BatchIngestionWorker.KEY_CLUSTER_COUNT, -1))
+        assertEquals(1, out.getInt(BatchIngestionWorker.KEY_DEDUPLICATED_COUNT, -1))
+        assertEquals(2, repository.observeDraftGarments().first().size)
+        assertEquals(2, workerRef.lastClustersForTest.size)
+        assertEquals(2, workerRef.lastClustersForTest.first().occurrenceCount)
+    }
+
+    @Test
+    fun hiltBatchIngestionGatewayEnforcesContentSchemeMimeHeaderAnd25MibSharedBounds() = runBlocking {
+        val validJpeg = createExifJpeg(File(storagePaths.cameraTempDir, "share_valid.jpg"), 128, 128, Color.BLACK)
+        val textFile = File(storagePaths.cameraTempDir, "share_spoof.txt").apply {
+            writeText("not a jpeg payload")
+        }
+        val oversizedFile = File(storagePaths.cameraTempDir, "share_huge.jpg")
+        FileOutputStream(oversizedFile).use { fos ->
+            fos.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()))
+            val chunk = ByteArray(1024 * 1024)
+            repeat(26) { fos.write(chunk) }
+            fos.flush()
+        }
+
+        val authority = "com.fitfolio.test.shareprovider"
+        val filesByPath = mapOf(
+            "/valid.jpg" to (validJpeg to "image/jpeg"),
+            "/spoof_mime.jpg" to (textFile to "image/jpeg"),
+            "/wrong_mime.txt" to (validJpeg to "text/plain"),
+            "/huge.jpg" to (oversizedFile to "image/jpeg"),
+        )
+        val provider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+            override fun getType(uri: Uri): String? = filesByPath[uri.path]?.second
+            override fun insert(u: Uri, v: ContentValues?): Uri? = null
+            override fun delete(u: Uri, s: String?, a: Array<out String>?): Int = 0
+            override fun update(u: Uri, v: ContentValues?, s: String?, a: Array<out String>?): Int = 0
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+                val f = filesByPath[uri.path]?.first ?: return null
+                return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+        }
+        provider.attachInfo(
+            context,
+            ProviderInfo().apply {
+                this.authority = authority
+                this.exported = true
+            },
+        )
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        assertEquals("image/jpeg", context.contentResolver.getType(Uri.parse("content://$authority/valid.jpg")))
+
+        val processor = GarmentIngestionProcessor(
+            context = context,
+            storagePaths = storagePaths,
+            foregroundSegmenter = object : ForegroundSegmenter {
+                override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap = Bitmap.createBitmap(sourceBitmap)
+            },
+            cameraTempFileHelper = tempHelper,
+        )
+        val repository = FakeWardrobe1DRepository()
+        val factory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker = BatchIngestionWorker(
+                appContext = appContext,
+                workerParams = workerParameters,
+                ingestionProcessor = processor,
+                wardrobeRepository = repository,
+            )
+        }
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder()
+                .setWorkerFactory(factory)
+                .setExecutor(SynchronousExecutor())
+                .build(),
+        )
+
+        val gateway = HiltBatchIngestionGateway(context, tempHelper)
+
+        // All invalid (file://, wrong MIME, spoofed header, >25 MiB) -> rejected cleanly
+        val allRejected = gateway.enqueueSharedBatch(
+            listOf(
+                Uri.fromFile(validJpeg),
+                Uri.parse("content://$authority/wrong_mime.txt"),
+                Uri.parse("content://$authority/spoof_mime.jpg"),
+                Uri.parse("content://$authority/huge.jpg"),
+            ),
+        )
+        assertEquals(0, allRejected.acceptedCount)
+        assertEquals(4, allRejected.rejectedCount)
+        assertEquals(null, allRejected.workId)
+
+        // Mixed batch: 1 valid content:// JPEG + 2 invalid -> stages only valid URI & enables deduplication
+        val mixed = gateway.enqueueSharedBatch(
+            listOf(
+                Uri.fromFile(validJpeg),
+                Uri.parse("content://$authority/huge.jpg"),
+                Uri.parse("content://$authority/valid.jpg"),
+            ),
+        )
+        assertEquals(1, mixed.acceptedCount)
+        assertEquals(2, mixed.rejectedCount)
+        assertNotNull(mixed.workId)
+
+        val info = WorkManager.getInstance(context)
+            .getWorkInfoByIdFlow(mixed.workId!!)
+            .first { it != null && it.state.isFinished }!!
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
+        assertEquals(1, repository.observeDraftGarments().first().size)
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -68,6 +70,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +82,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -86,13 +91,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.DormantGemChallenge
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
@@ -115,12 +123,15 @@ import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.InstrumentSerifFontFamily
 import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 import com.fitfolio.feature.wardrobe.components.EditorialChoiceButton
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun WardrobeGridRoute(
@@ -174,6 +185,7 @@ fun WardrobeGridRoute(
         onRequestBatchDelete = viewModel::requestBatchDelete,
         onDismissBatchDelete = viewModel::dismissBatchDelete,
         onConfirmBatchDelete = viewModel::confirmBatchDelete,
+        onPlanDormantChallenge = viewModel::planDormantGemChallenge,
     )
 }
 
@@ -218,6 +230,7 @@ fun WardrobeGridScreen(
     onRequestBatchDelete: () -> Unit = {},
     onDismissBatchDelete: () -> Unit = {},
     onConfirmBatchDelete: () -> Unit = {},
+    onPlanDormantChallenge: () -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
@@ -443,7 +456,8 @@ fun WardrobeGridScreen(
                 }
             }
 
-            if (uiState.draftGarments.isNotEmpty() || uiState.batchProgress.isActive) {
+            val hasPendingBanner = uiState.draftGarments.isNotEmpty() || uiState.batchProgress.isActive
+            if (hasPendingBanner) {
                 PendingDraftReviewBanner(
                     drafts = uiState.draftGarments,
                     activeDraftIndex = uiState.activeDraftIndex,
@@ -459,6 +473,23 @@ fun WardrobeGridScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
+            val activeChallenge = if (!uiState.isSelectionMode) {
+                uiState.dormantGemChallenge?.takeIf { it.days.isNotEmpty() }
+            } else {
+                null
+            }
+            if (activeChallenge != null && !hasPendingBanner) {
+                DormantGemChallengeStrip(
+                    challenge = activeChallenge,
+                    isPlanning = uiState.isPlanningChallenge,
+                    onPlanChallenge = onPlanDormantChallenge,
+                    onOpenGarmentDetail = onOpenGarmentDetail,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
 
@@ -547,6 +578,20 @@ fun WardrobeGridScreen(
                                     },
                                     onLockClick = { onOpenLockBuilder(item.garment.id) },
                                     onCleanNowClick = { onCleanNow(item.garment.id) },
+                                )
+                            }
+                        }
+                        if (activeChallenge != null && hasPendingBanner) {
+                            item(
+                                key = "dormant_gem_challenge_footer",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                DormantGemChallengeStrip(
+                                    challenge = activeChallenge,
+                                    isPlanning = uiState.isPlanningChallenge,
+                                    onPlanChallenge = onPlanDormantChallenge,
+                                    onOpenGarmentDetail = onOpenGarmentDetail,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
@@ -1037,6 +1082,10 @@ private fun DraftReviewDeckSheet(
                 }
             }
 
+            val density = LocalDensity.current
+            val swipeThresholdPx = with(density) { 84.dp.toPx() }
+            var dragOffsetX by remember(draft.id) { mutableFloatStateOf(0f) }
+
             AnimatedContent(
                 targetState = draft,
                 contentKey = { it.id },
@@ -1072,33 +1121,96 @@ private fun DraftReviewDeckSheet(
                 },
                 label = "draftDeckPreviewTransition",
             ) { shownDraft ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(semantic.cutoutStage),
-                ) {
-                    AtelierShimmerSurface(
-                        cornerRadius = 16.dp,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    CutoutImage(
-                        imageCutoutPath = shownDraft.imageCutoutPath,
-                        contentDescription = shownDraft.name,
-                        slotFallback = shownDraft.slot,
-                        cornerRadius = 16.dp,
-                        showFrame = false,
-                        castShadow = true,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    AtelierScanVeil(
-                        cornerRadius = 16.dp,
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("draft_review_scan_veil")
-                            .graphicsLayer { alpha = if (isBusy) 0.95f else 0.52f },
-                    )
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .testTag("wardrobe_draft_swipe_card")
+                            .pointerInput(shownDraft.id, isBusy) {
+                                if (isBusy) return@pointerInput
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        when {
+                                            dragOffsetX >= swipeThresholdPx -> {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                dragOffsetX = 0f
+                                                onConfirmDraft()
+                                            }
+                                            dragOffsetX <= -swipeThresholdPx -> {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                dragOffsetX = 0f
+                                                onDiscardDraft()
+                                            }
+                                            else -> dragOffsetX = 0f
+                                        }
+                                    },
+                                    onDragCancel = { dragOffsetX = 0f },
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetX += dragAmount
+                                }
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = dragOffsetX
+                                    rotationZ = (dragOffsetX / 36f).coerceIn(-6f, 6f)
+                                }
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(semantic.cutoutStage)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp)),
+                        ) {
+                        AtelierShimmerSurface(
+                            cornerRadius = 6.dp,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        CutoutImage(
+                            imageCutoutPath = shownDraft.imageCutoutPath,
+                            contentDescription = shownDraft.name,
+                            slotFallback = shownDraft.slot,
+                            cornerRadius = 6.dp,
+                            showFrame = false,
+                            castShadow = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        AtelierScanVeil(
+                            cornerRadius = 6.dp,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("draft_review_scan_veil")
+                                .graphicsLayer { alpha = if (isBusy) 0.95f else 0.52f },
+                        )
+                        if (abs(dragOffsetX) > 24f) {
+                            val isApprove = dragOffsetX > 0f
+                            Text(
+                                text = if (isApprove) "APPROVE" else "DISCARD",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = if (isApprove) semantic.scorePositiveContent else MaterialTheme.colorScheme.error,
+                                modifier = Modifier
+                                    .align(if (isApprove) Alignment.TopStart else Alignment.TopEnd)
+                                    .padding(10.dp),
+                            )
+                        }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Swipe left: Discard",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Swipe right: Approve",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
@@ -1165,8 +1277,8 @@ private fun DraftReviewDeckSheet(
                         onDiscardDraft()
                     },
                     enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 46.dp)
@@ -1180,9 +1292,9 @@ private fun DraftReviewDeckSheet(
                         onConfirmDraft()
                     },
                     enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 1.dp,
+                        defaultElevation = 0.dp,
                         pressedElevation = 0.dp,
                     ),
                     modifier = Modifier
@@ -1207,7 +1319,7 @@ private fun DraftReviewDeckSheet(
                         onConfirmAllDrafts()
                     },
                     enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(4.dp),
                     elevation = ButtonDefaults.buttonElevation(
                         defaultElevation = 0.dp,
                         pressedElevation = 0.dp,
@@ -1749,6 +1861,117 @@ private fun GarmentGridTile(
                     Text(
                         text = "Clean Now",
                         style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DormantGemChallengeStrip(
+    challenge: DormantGemChallenge,
+    isPlanning: Boolean,
+    onPlanChallenge: () -> Unit,
+    onOpenGarmentDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Column(
+        modifier = modifier
+            .background(semantic.studioCard)
+            .testTag("wardrobe_dormant_challenge_strip"),
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "0-WEAR GEM CHALLENGE",
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                    )
+                    Text(
+                        text = "${challenge.days.size}-Day Unworn Rotation",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = InstrumentSerifFontFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 20.sp,
+                        ),
+                    )
+                    Text(
+                        text = "${challenge.totalDormantCleanCount} dormant · ${challenge.prioritized30DayCount} >= 30d unworn",
+                        style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onPlanChallenge,
+                    enabled = !isPlanning,
+                    shape = RoundedCornerShape(4.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("wardrobe_plan_3day_button"),
+                ) {
+                    Text(
+                        text = "Plan 3-Day",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+
+            challenge.days.forEachIndexed { idx, day ->
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenGarmentDetail(day.dormantGarment.id) }
+                        .padding(vertical = 6.dp)
+                        .testTag("wardrobe_challenge_day_${day.dayNumber}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Day ${day.dayNumber} · ${day.dormantGarment.name}",
+                            style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    Text(
+                        text = "${day.ageDays}d unworn · ${day.outfit.score.roundToInt()}",
+                        style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (idx == challenge.days.lastIndex) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
                     )
                 }
             }

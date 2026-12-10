@@ -1,5 +1,6 @@
 package com.fitfolio.feature.wardrobe.add
 
+import android.content.ContentResolver
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -361,6 +362,95 @@ class AddGarmentViewModel private constructor(
                     it.copy(
                         batchProgress = BatchIngestionProgress(status = BatchIngestionStatus.FAILED),
                         errorMessage = "Could not start batch photo import. Please try again.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun importSharedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val gateway = batchGateway ?: run {
+            _uiState.update {
+                it.copy(errorMessage = "Share import is unavailable in this configuration.")
+            }
+            return
+        }
+
+        val capped = uris.take(BatchIngestionWorker.MAX_BATCH_SIZE)
+        val contentUris = capped.filter { it.scheme.equals(ContentResolver.SCHEME_CONTENT, ignoreCase = true) }
+        val nonContentCount = (capped.size - contentUris.size).coerceAtLeast(0)
+        if (contentUris.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    batchProgress = BatchIngestionProgress(status = BatchIngestionStatus.FAILED),
+                    errorMessage = "Only content:// image shares up to 25 MiB can be imported.",
+                )
+            }
+            return
+        }
+
+        val initialNotice = when {
+            uris.size > BatchIngestionWorker.MAX_BATCH_SIZE ->
+                "Shared ${uris.size} items — importing first ${BatchIngestionWorker.MAX_BATCH_SIZE}."
+            nonContentCount > 0 ->
+                "Skipped $nonContentCount unsupported item${if (nonContentCount == 1) "" else "s"}; importing ${contentUris.size}."
+            else -> null
+        }
+
+        _uiState.update {
+            it.copy(
+                errorMessage = null,
+                batchNotice = initialNotice,
+                batchProgress = BatchIngestionProgress(
+                    status = BatchIngestionStatus.QUEUED,
+                    completedCount = 0,
+                    totalCount = contentUris.size,
+                    failedCount = 0,
+                    succeededCount = 0,
+                ),
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val result = gateway.enqueueSharedBatch(contentUris)
+                if (result.acceptedCount == 0 || result.workId == null) {
+                    _uiState.update {
+                        it.copy(
+                            batchProgress = BatchIngestionProgress(status = BatchIngestionStatus.FAILED),
+                            errorMessage = result.rejectionReason
+                                ?: "Shared files must be image/* content:// URIs up to 25 MiB.",
+                        )
+                    }
+                    return@launch
+                }
+                val totalRejected = nonContentCount + result.rejectedCount
+                val mergedNotice = when {
+                    totalRejected > 0 ->
+                        "Skipped $totalRejected invalid or >25 MiB photo${if (totalRejected == 1) "" else "s"}; queued ${result.acceptedCount}."
+                    else -> result.rejectionReason ?: initialNotice
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        batchNotice = mergedNotice,
+                        batchProgress = if (state.batchProgress.workId == null) {
+                            state.batchProgress.copy(
+                                workId = result.workId,
+                                totalCount = result.acceptedCount,
+                            )
+                        } else {
+                            state.batchProgress
+                        },
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        batchProgress = BatchIngestionProgress(status = BatchIngestionStatus.FAILED),
+                        errorMessage = "Could not import shared photos. Please verify they are images under 25 MiB.",
                     )
                 }
             }

@@ -3,6 +3,8 @@ package com.fitfolio.feature.packing
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.model.CapsuleAuditReport
+import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.Garment
@@ -18,6 +20,8 @@ import com.fitfolio.core.model.TripPackRequest
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
+import com.fitfolio.core.model.WildcardContextResult
+import com.fitfolio.core.scoring.AtelierCounterfactualEngine
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.SetCoverPackingSolver
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.EnumMap
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -44,6 +49,7 @@ data class PackingUiState(
     val edgeAiAvailable: Boolean = false,
     val isParsingWildcard: Boolean = false,
     val plan: TripPackPlan? = null,
+    val capsuleAudit: CapsuleAuditReport? = null,
     val checkedGarmentIds: Set<String> = emptySet(),
     val savedPacks: List<TripPack> = emptyList(),
     val loadedPackId: String? = null,
@@ -64,6 +70,7 @@ private data class PackingControlsState(
     val edgeAiAvailable: Boolean = false,
     val isParsingWildcard: Boolean = false,
     val plan: TripPackPlan? = null,
+    val capsuleAudit: CapsuleAuditReport? = null,
     val checkedGarmentIds: Set<String> = emptySet(),
     val loadedPackId: String? = null,
     val isSolving: Boolean = false,
@@ -112,6 +119,7 @@ class PackingViewModel internal constructor(
     private val scoringEngine: OutfitScoringEngine,
     private val edgeAiAdvisor: EdgeAiAdvisor?,
     private val clockMs: () -> Long,
+    private val counterfactualEngine: AtelierCounterfactualEngine = AtelierCounterfactualEngine(scoringEngine),
 ) : ViewModel() {
 
     @Inject
@@ -125,6 +133,7 @@ class PackingViewModel internal constructor(
         scoringEngine = OutfitScoringEngine(neuralScorer = neuralScorer),
         edgeAiAdvisor = edgeAiAdvisor,
         clockMs = System::currentTimeMillis,
+        counterfactualEngine = AtelierCounterfactualEngine(OutfitScoringEngine(neuralScorer = neuralScorer)),
     )
 
     private val controls = MutableStateFlow(PackingControlsState())
@@ -165,6 +174,7 @@ class PackingViewModel internal constructor(
             edgeAiAvailable = ctrl.edgeAiAvailable,
             isParsingWildcard = ctrl.isParsingWildcard,
             plan = ctrl.plan,
+            capsuleAudit = ctrl.capsuleAudit,
             checkedGarmentIds = ctrl.checkedGarmentIds,
             savedPacks = snapshot.savedPacks,
             loadedPackId = ctrl.loadedPackId,
@@ -197,7 +207,14 @@ class PackingViewModel internal constructor(
 
     fun updateDays(days: Int) {
         val clamped = days.coerceIn(MIN_DAYS, MAX_DAYS)
-        controls.update { it.copy(days = clamped, errorMessage = null) }
+        controls.update { state ->
+            val next = state.copy(days = clamped, errorMessage = null)
+            next.copy(
+                capsuleAudit = next.plan?.let { plan ->
+                    auditCapsulePlan(plan, buildRequest(next), latestSnapshot?.garments.orEmpty(), emptyList())
+                },
+            )
+        }
     }
 
     fun updateTargetTempC(tempC: Double) {
@@ -209,7 +226,14 @@ class PackingViewModel internal constructor(
     fun updatePrecipProb(precipProb: Double) {
         if (!precipProb.isFinite()) return
         val clamped = precipProb.coerceIn(0.0, 100.0).roundToInt().toDouble()
-        controls.update { it.copy(precipProb = clamped, errorMessage = null) }
+        controls.update { state ->
+            val next = state.copy(precipProb = clamped, errorMessage = null)
+            next.copy(
+                capsuleAudit = next.plan?.let { plan ->
+                    auditCapsulePlan(plan, buildRequest(next), latestSnapshot?.garments.orEmpty(), emptyList())
+                },
+            )
+        }
     }
 
     fun updateLaneCount(lane: OccasionLane, count: Int) {
@@ -228,8 +252,7 @@ class PackingViewModel internal constructor(
 
     fun parseWildcardOccasion() {
         val state = controls.value
-        val advisor = edgeAiAdvisor
-        if (!state.edgeAiAvailable || advisor == null || state.isParsingWildcard) return
+        if (state.isParsingWildcard) return
         val trimmed = state.wildcardPrompt.trim()
         if (trimmed.isEmpty()) {
             controls.update { it.copy(errorMessage = "Describe your trip or occasions to parse.") }
@@ -239,19 +262,33 @@ class PackingViewModel internal constructor(
         controls.update { it.copy(isParsingWildcard = true, errorMessage = null, statusMessage = null) }
         viewModelScope.launch {
             try {
-                val parsed = advisor.parseWildcardContext(
-                    WildcardContextRequest(
-                        prompt = trimmed,
-                        fallbackLane = OccasionLane.REGULAR,
-                        defaultTempC = state.targetTempC,
-                        defaultPrecipProb = state.precipProb,
-                        defaultDays = state.days,
-                    ),
-                )
+                val advisor = edgeAiAdvisor
+                val parsed = if (advisor != null) {
+                    try {
+                        advisor.parseWildcardContext(
+                            WildcardContextRequest(
+                                prompt = trimmed,
+                                fallbackLane = OccasionLane.REGULAR,
+                                defaultTempC = state.targetTempC,
+                                defaultPrecipProb = state.precipProb,
+                                defaultDays = state.days,
+                            ),
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        parseLocalWildcardContext(trimmed, state)
+                    }
+                } else {
+                    parseLocalWildcardContext(trimmed, state)
+                }
+
                 val nextDays = (parsed.requestedDays ?: parsed.laneCounts.values.sum().takeIf { it > 0 } ?: state.days)
                     .coerceIn(MIN_DAYS, MAX_DAYS)
                 val nextTemp = (parsed.targetTempC ?: state.targetTempC).coerceIn(-10.0, 45.0)
-                val nextPrecip = (parsed.precipProb ?: state.precipProb).coerceIn(0.0, 100.0)
+                val explicitPrecipPct = extractExplicitPrecipPct(trimmed)
+                val nextPrecip = (explicitPrecipPct ?: parsed.precipProb ?: state.precipProb)
+                    .coerceIn(0.0, 100.0)
                 val nextLaneCounts = linkedMapOf<OccasionLane, Int>().apply {
                     for (lane in PACKING_LANE_ORDER) {
                         val value = if (parsed.laneCounts.isNotEmpty()) {
@@ -264,14 +301,20 @@ class PackingViewModel internal constructor(
                         put(lane, value.coerceIn(0, MAX_DAYS))
                     }
                 }
+                val parsedTitle = if (state.title == DEFAULT_TITLE) {
+                    extractDestinationTitle(trimmed) ?: state.title
+                } else {
+                    state.title
+                }
                 controls.update {
                     it.copy(
+                        title = parsedTitle,
                         days = nextDays,
                         targetTempC = nextTemp,
                         precipProb = nextPrecip,
                         laneCounts = nextLaneCounts,
                         isParsingWildcard = false,
-                        statusMessage = parsed.summary.ifBlank { "Applied trip parameters from prompt." },
+                        statusMessage = parsed.summary.ifBlank { "Applied trip parameters offline." },
                     )
                 }
                 generatePlan()
@@ -281,7 +324,7 @@ class PackingViewModel internal constructor(
                 controls.update {
                     it.copy(
                         isParsingWildcard = false,
-                        errorMessage = "Could not parse trip description on-device.",
+                        errorMessage = "Could not parse trip description.",
                     )
                 }
             }
@@ -340,10 +383,18 @@ class PackingViewModel internal constructor(
                     contextTemplate = contextTemplate,
                     ignoreCooldowns = true,
                 )
+                val forecasts = runCatching { repository.getWeeklyForecastCache() }.getOrDefault(emptyList())
+                val audit = auditCapsulePlan(
+                    plan = solved,
+                    request = request,
+                    closet = snapshot.garments,
+                    dailyForecasts = forecasts,
+                )
                 controls.update {
                     it.copy(
                         isSolving = false,
                         plan = solved,
+                        capsuleAudit = audit,
                         checkedGarmentIds = emptySet(),
                         loadedPackId = null,
                         statusMessage = if (solved.garments.isEmpty()) {
@@ -469,15 +520,30 @@ class PackingViewModel internal constructor(
                 totalUniqueOutfits = uniqueKeys.size,
                 estimatedBagSlots = packedGarments.sumOf { SetCoverPackingSolver.bagSlotCost(it) },
             )
+            val forecasts = runCatching { repository.getWeeklyForecastCache() }.getOrDefault(emptyList())
+            val tripDays = pack.days.coerceIn(MIN_DAYS, MAX_DAYS)
+            val audit = auditCapsulePlan(
+                plan = loadedPlan,
+                request = TripPackRequest(
+                    days = tripDays,
+                    targetTempC = pack.targetTempC.coerceIn(-10.0, 45.0),
+                    precipProb = 0.0,
+                    laneCounts = controls.value.laneCounts.filterValues { it > 0 },
+                    title = sanitizeText(pack.title, MAX_TITLE_LENGTH).ifBlank { DEFAULT_TITLE },
+                ),
+                closet = snapshot.garments,
+                dailyForecasts = forecasts,
+            )
             val missingCount = (pack.garmentIds.size - packedGarments.size).coerceAtLeast(0)
             controls.update {
                 it.copy(
                     title = sanitizeText(pack.title, MAX_TITLE_LENGTH).ifBlank { DEFAULT_TITLE },
-                    days = pack.days.coerceIn(MIN_DAYS, MAX_DAYS),
+                    days = tripDays,
                     targetTempC = pack.targetTempC.coerceIn(-10.0, 45.0),
                     precipProb = 0.0,
                     loadedPackId = pack.id,
                     plan = loadedPlan,
+                    capsuleAudit = audit,
                     checkedGarmentIds = emptySet(),
                     errorMessage = null,
                     statusMessage = if (missingCount > 0) {
@@ -485,6 +551,92 @@ class PackingViewModel internal constructor(
                     } else {
                         "Loaded \"${pack.title}\" (${packedGarments.size} items)."
                     },
+                )
+            }
+        }
+    }
+
+    fun addBackupGarment(garmentId: String) {
+        val state = controls.value
+        val currentPlan = state.plan ?: return
+        if (currentPlan.garments.any { it.id == garmentId }) return
+
+        viewModelScope.launch {
+            val snapshot = latestSnapshot ?: loadFallbackSnapshot()
+            val backup = state.capsuleAudit?.suggestedBackupGarments?.firstOrNull { it.id == garmentId }
+                ?: snapshot.garments.firstOrNull { it.id == garmentId && !it.isDraft && it.isAvailable }
+                ?: return@launch
+
+            val updatedGarments = (currentPlan.garments + backup)
+                .distinctBy { it.id }
+                .sortedWith(compareBy<Garment> { it.slot.ordinal }.thenBy { it.name }.thenBy { it.id })
+
+            val packedBySlot = EnumMap<GarmentSlot, List<Garment>>(GarmentSlot::class.java)
+            for (slot in GarmentSlot.entries) {
+                val inSlot = updatedGarments.filter { it.slot == slot }
+                if (inSlot.isNotEmpty()) packedBySlot[slot] = inSlot
+            }
+
+            val coveredByLane = EnumMap<OccasionLane, List<OutfitCandidate>>(OccasionLane::class.java)
+            val uniqueKeys = HashSet<String>()
+            val cleanForSim = updatedGarments.map { it.copy(inLaundry = false, cooldownUntilEpochMs = 0L) }
+            val weather = WeatherContext(
+                tempC = state.targetTempC.coerceIn(-10.0, 45.0),
+                apparentTempC = state.targetTempC.coerceIn(-10.0, 45.0),
+                precipProb = state.precipProb.coerceIn(0.0, 100.0),
+            )
+            for (lane in PACKING_LANE_ORDER) {
+                if ((state.laneCounts[lane] ?: 0) <= 0 && currentPlan.coveredOutfitsByLane[lane].isNullOrEmpty()) {
+                    continue
+                }
+                if (cleanForSim.none { it.supportsLane(lane) }) continue
+                val ctx = ScoringContext.fromProfiles(
+                    lane = lane,
+                    weather = weather,
+                    nowEpochMs = clockMs(),
+                    profiles = snapshot.profiles,
+                    pairEdges = snapshot.edges,
+                    totalLoggedWears = snapshot.totalWears,
+                )
+                val result = scoringEngine.generateOutfits(
+                    garments = cleanForSim,
+                    context = ctx,
+                    topK = 25,
+                    diverse = false,
+                )
+                if (result.outfits.isNotEmpty()) {
+                    coveredByLane[lane] = result.outfits
+                    result.outfits.forEach { cand ->
+                        uniqueKeys.add(
+                            "${cand.top?.id.orEmpty()}|${cand.bottom?.id.orEmpty()}|" +
+                                "${cand.onePiece?.id.orEmpty()}|${cand.footwear.id}|" +
+                                "${cand.layer?.id.orEmpty()}|${cand.accessory?.id.orEmpty()}",
+                        )
+                    }
+                }
+            }
+
+            val updatedPlan = currentPlan.copy(
+                garments = updatedGarments,
+                packedBySlot = packedBySlot,
+                coveredOutfitsByLane = coveredByLane,
+                totalUniqueOutfits = uniqueKeys.size,
+                estimatedBagSlots = updatedGarments.sumOf { SetCoverPackingSolver.bagSlotCost(it) },
+            )
+            val forecasts = runCatching { repository.getWeeklyForecastCache() }.getOrDefault(emptyList())
+            val request = buildRequest(state)
+            val updatedAudit = auditCapsulePlan(
+                plan = updatedPlan,
+                request = request,
+                closet = snapshot.garments,
+                dailyForecasts = forecasts,
+            )
+            controls.update {
+                it.copy(
+                    plan = updatedPlan,
+                    capsuleAudit = updatedAudit,
+                    errorMessage = null,
+                    statusMessage = "Added ${backup.name} as backup.",
                 )
             }
         }
@@ -532,6 +684,109 @@ class PackingViewModel internal constructor(
         savedPacks = emptyList(),
     )
 
+    private fun auditCapsulePlan(
+        plan: TripPackPlan,
+        request: TripPackRequest,
+        closet: List<Garment>,
+        dailyForecasts: List<DailyWeatherForecast>,
+    ): CapsuleAuditReport? {
+        if (plan.garments.isEmpty()) return null
+        return counterfactualEngine.detectSinglePointRainFailure(
+            plan = plan,
+            request = request,
+            dailyForecasts = dailyForecasts,
+            closet = closet,
+        )
+    }
+
+    private fun extractExplicitPrecipPct(prompt: String): Double? {
+        val afterKeyword = EXPLICIT_RAIN_AFTER_REGEX.find(prompt)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val beforeKeyword = EXPLICIT_RAIN_BEFORE_REGEX.find(prompt)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        return (afterKeyword ?: beforeKeyword)?.takeIf { it in 0.0..100.0 }
+    }
+
+    private fun extractDestinationTitle(prompt: String): String? {
+        val cleaned = prompt
+            .replace(DAYS_PHRASE_REGEX, " ")
+            .replace(EXPLICIT_RAIN_AFTER_REGEX, " ")
+            .replace(EXPLICIT_RAIN_BEFORE_REGEX, " ")
+            .split(',', ';')
+            .firstOrNull { segment ->
+                val lower = segment.lowercase(Locale.US)
+                !lower.contains("dinner") &&
+                    !lower.contains("date") &&
+                    !lower.contains("gym") &&
+                    !lower.contains("rain") &&
+                    !lower.contains("college") &&
+                    !lower.contains("outing") &&
+                    segment.any { it.isLetter() }
+            }
+            ?.trim()
+            ?.replace(Regex("""^\s*(?:in|to|for)\s+""", RegexOption.IGNORE_CASE), "")
+            ?.trim()
+            ?.takeIf { it.length in 2..MAX_TITLE_LENGTH }
+        return cleaned?.let { sanitizeText(it, MAX_TITLE_LENGTH) }
+    }
+
+    private fun parseLocalWildcardContext(
+        prompt: String,
+        state: PackingControlsState,
+    ): WildcardContextResult {
+        val normalized = prompt.lowercase(Locale.US)
+        val parsedDays = DAYS_PHRASE_REGEX.find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.coerceIn(MIN_DAYS, MAX_DAYS)
+            ?: state.days
+        val parsedTempC = TEMP_C_REGEX.find(normalized)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            ?: when {
+                normalized.contains("freezing") || normalized.contains("snow") -> 2.0
+                normalized.contains("cold") || normalized.contains("chilly") || normalized.contains("winter") -> 11.0
+                normalized.contains("hot") || normalized.contains("summer") -> 29.0
+                else -> state.targetTempC
+            }
+        val parsedPrecip = extractExplicitPrecipPct(prompt)
+            ?: when {
+                normalized.contains("rain") || normalized.contains("shower") || normalized.contains("storm") -> 75.0
+                normalized.contains("dry") || normalized.contains("sunny") -> 5.0
+                else -> state.precipProb
+            }
+
+        val counts = linkedMapOf<OccasionLane, Int>()
+        val lanePatterns = listOf(
+            OccasionLane.DATE to Regex("""(\d{1,2})\s*(?:client\s*)?(?:dinners?|dates?|evening|formal)"""),
+            OccasionLane.GYM to Regex("""(\d{1,2})\s*(?:gym|workouts?|runs?)"""),
+            OccasionLane.COLLEGE to Regex("""(\d{1,2})\s*(?:college|campus|class|office|work|meetings?)"""),
+            OccasionLane.OUTING to Regex("""(\d{1,2})\s*(?:outings?|brunch|sightseeing)"""),
+            OccasionLane.REGULAR to Regex("""(\d{1,2})\s*(?:regular|casual|everyday)"""),
+        )
+        for ((lane, pattern) in lanePatterns) {
+            val count = pattern.find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (count != null && count > 0) {
+                counts[lane] = count.coerceIn(0, MAX_DAYS)
+            }
+        }
+        val assigned = counts.values.sum()
+        if (assigned < parsedDays) {
+            counts[OccasionLane.REGULAR] = ((counts[OccasionLane.REGULAR] ?: 0) + (parsedDays - assigned))
+                .coerceIn(0, MAX_DAYS)
+        }
+        val dominantLane = counts.maxByOrNull { it.value }?.key ?: OccasionLane.REGULAR
+        return WildcardContextResult(
+            lane = dominantLane,
+            targetTempC = parsedTempC,
+            precipProb = parsedPrecip,
+            requestedDays = parsedDays,
+            laneCounts = counts,
+            summary = "Parsed $parsedDays-day itinerary (${parsedTempC.roundToInt()}°C, ${parsedPrecip.roundToInt()}% rain).",
+        )
+    }
+
     private fun sanitizeText(raw: String, maxLen: Int): String =
         raw.filterNot { it.isISOControl() }.take(maxLen)
+
+    private companion object {
+        val DAYS_PHRASE_REGEX = Regex("""(\d{1,2})\s*(?:-|\s)?\s*days?\b""", RegexOption.IGNORE_CASE)
+        val TEMP_C_REGEX = Regex("""(-?\d{1,2})\s*°?\s*c\b""", RegexOption.IGNORE_CASE)
+        val EXPLICIT_RAIN_AFTER_REGEX = Regex("""\b(?:rain|precip(?:itation)?)\D{0,10}(\d{1,3})\s*%""", RegexOption.IGNORE_CASE)
+        val EXPLICIT_RAIN_BEFORE_REGEX = Regex("""(\d{1,3})\s*%\s*(?:chance\s+of\s+)?(?:rain|precip(?:itation)?)\b""", RegexOption.IGNORE_CASE)
+    }
 }

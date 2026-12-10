@@ -32,6 +32,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,14 +74,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -479,60 +484,66 @@ fun AddGarmentScreen(
             if (uiState.stage == AddGarmentStage.REVIEW && uiState.currentDraft != null) {
                 Surface(
                     color = semantic.studioCard,
-                    shadowElevation = 8.dp,
+                    shadowElevation = 0.dp,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onDiscardDraft()
-                            },
-                            enabled = !uiState.isSaving,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .pressableScale(enabled = !uiState.isSaving),
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text("Discard")
-                        }
-                        val hasNext = uiState.currentReviewIndex + 1 < uiState.reviewQueue.size
-                        Button(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onSaveDraft()
-                            },
-                            enabled = !uiState.isSaving,
-                            shape = RoundedCornerShape(14.dp),
-                            elevation = ButtonDefaults.buttonElevation(
-                                defaultElevation = 1.dp,
-                                pressedElevation = 0.dp,
-                            ),
-                            modifier = Modifier
-                                .weight(1.6f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .pressableScale(enabled = !uiState.isSaving),
-                        ) {
-                            if (uiState.isSaving) {
-                                AtelierLoadingIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (hasNext) "Save & Next" else "Save Garment")
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onDiscardDraft()
+                                },
+                                enabled = !uiState.isSaving,
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .pressableScale(enabled = !uiState.isSaving),
+                            ) {
+                                Text("Discard")
+                            }
+                            val hasNext = uiState.currentReviewIndex + 1 < uiState.reviewQueue.size
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSaveDraft()
+                                },
+                                enabled = !uiState.isSaving,
+                                shape = RoundedCornerShape(4.dp),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                ),
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .pressableScale(enabled = !uiState.isSaving),
+                            ) {
+                                if (uiState.isSaving) {
+                                    AtelierLoadingIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (hasNext) "Save & Next" else "Save Garment")
+                                }
                             }
                         }
                     }
@@ -653,6 +664,9 @@ fun AddGarmentScreen(
                         if (draft != null) {
                             ReviewGarmentStage(
                                 draft = draft,
+                                currentIndex = uiState.currentReviewIndex,
+                                totalCount = uiState.reviewQueue.size,
+                                isSaving = uiState.isSaving,
                                 modelsStatus = uiState.modelsStatus,
                                 edgeAiAvailable = uiState.edgeAiAvailable,
                                 isRunningEdgeAiTagFallback = uiState.isRunningEdgeAiTagFallback,
@@ -686,6 +700,8 @@ fun AddGarmentScreen(
                                 onToggleVersatileBridge = onToggleVersatileBridge,
                                 onToggleRainSensitive = onToggleRainSensitive,
                                 onToggleMoreAttributes = onToggleMoreAttributes,
+                                onSwipeSaveDraft = onSaveDraft,
+                                onSwipeDiscardDraft = onDiscardDraft,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -767,6 +783,11 @@ private fun BatchImportStatusCard(
         BatchIngestionStatus.SUCCEEDED -> buildString {
             append("Imported ${batchProgress.succeededCount} draft")
             if (batchProgress.succeededCount != 1) append("s")
+            if (batchProgress.deduplicatedCount > 0) {
+                append(" · ${batchProgress.deduplicatedCount} duplicate")
+                if (batchProgress.deduplicatedCount != 1) append("s")
+                append(" merged")
+            }
             if (batchProgress.failedCount > 0) {
                 append(" · ${batchProgress.failedCount} failed")
             }
@@ -836,7 +857,7 @@ private fun BatchImportStatusCard(
                         batchProgress.isActive -> {
                             OutlinedButton(
                                 onClick = onCancelBatchImport,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(4.dp),
                             ) {
                                 Text("Cancel", maxLines = 1)
                             }
@@ -844,7 +865,7 @@ private fun BatchImportStatusCard(
                         batchProgress.status == BatchIngestionStatus.SUCCEEDED && batchProgress.succeededCount > 0 -> {
                             FilledTonalButton(
                                 onClick = onOpenDraftReview,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(4.dp),
                                 elevation = ButtonDefaults.buttonElevation(
                                     defaultElevation = 0.dp,
                                     pressedElevation = 0.dp,
@@ -856,7 +877,7 @@ private fun BatchImportStatusCard(
                         else -> {
                             FilledTonalButton(
                                 onClick = onBatchImport,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(4.dp),
                                 elevation = ButtonDefaults.buttonElevation(
                                     defaultElevation = 0.dp,
                                     pressedElevation = 0.dp,
@@ -1334,6 +1355,9 @@ private fun ProcessingStage(
 @Composable
 private fun ReviewGarmentStage(
     draft: DraftGarmentReview,
+    currentIndex: Int,
+    totalCount: Int,
+    isSaving: Boolean,
     modelsStatus: MlModelsStatus,
     edgeAiAvailable: Boolean,
     isRunningEdgeAiTagFallback: Boolean,
@@ -1367,6 +1391,8 @@ private fun ReviewGarmentStage(
     onToggleVersatileBridge: () -> Unit,
     onToggleRainSensitive: () -> Unit,
     onToggleMoreAttributes: () -> Unit,
+    onSwipeSaveDraft: () -> Unit,
+    onSwipeDiscardDraft: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val slotPresets = remember(draft.availablePresets, draft.selectedSlot) {
@@ -1374,6 +1400,10 @@ private fun ReviewGarmentStage(
             .ifEmpty { CategoryDefaults.forSlot(draft.selectedSlot) }
     }
     val semantic = FitFolioThemeTokens.semantic
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 84.dp.toPx() }
+    var dragOffsetX by remember(draft.garmentId) { mutableFloatStateOf(0f) }
     val prefersReducedMotion = rememberPrefersReducedMotion()
 
     Column(
@@ -1395,34 +1425,94 @@ private fun ReviewGarmentStage(
             },
             label = "reviewDraftCutoutTransition",
         ) { shownDraft ->
-            AtelierStudioCard(
+            Column(
                 modifier = Modifier.padding(horizontal = 16.dp),
-                containerColor = semantic.studioCard,
-                cornerRadius = 24.dp,
-                shadowElevation = 2.dp,
-                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(236.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(semantic.cutoutStage)
-                        .border(
-                            1.dp,
-                            semantic.cutoutBorder.copy(alpha = 0.65f),
-                            RoundedCornerShape(18.dp),
-                        ),
+                        .testTag("add_review_swipe_card")
+                        .pointerInput(shownDraft.garmentId, isSaving) {
+                            if (isSaving) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    when {
+                                        dragOffsetX >= swipeThresholdPx -> {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            dragOffsetX = 0f
+                                            onSwipeSaveDraft()
+                                        }
+                                        dragOffsetX <= -swipeThresholdPx -> {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dragOffsetX = 0f
+                                            onSwipeDiscardDraft()
+                                        }
+                                        else -> dragOffsetX = 0f
+                                    }
+                                },
+                                onDragCancel = { dragOffsetX = 0f },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                dragOffsetX += dragAmount
+                            }
+                        },
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = dragOffsetX
+                                rotationZ = (dragOffsetX / 36f).coerceIn(-6f, 6f)
+                            }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(semantic.cutoutStage)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp)),
+                    ) {
                     CutoutImage(
                         imageCutoutPath = shownDraft.imageCutoutPath,
                         contentDescription = shownDraft.name,
                         slotFallback = shownDraft.selectedSlot,
-                        cornerRadius = 18.dp,
+                        cornerRadius = 6.dp,
                         showFrame = false,
                         innerPadding = 10.dp,
-                        castShadow = true,
+                        castShadow = false,
                         modifier = Modifier.fillMaxSize(),
+                    )
+                    if (kotlin.math.abs(dragOffsetX) > 24f) {
+                        val isApprove = dragOffsetX > 0f
+                        Text(
+                            text = if (isApprove) "KEEP" else "DISCARD",
+                            style = FitFolioEditorialText.eyebrow,
+                            color = if (isApprove) semantic.scorePositiveContent else MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .align(if (isApprove) Alignment.TopStart else Alignment.TopEnd)
+                                .padding(12.dp),
+                        )
+                    }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Swipe left: Discard",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (totalCount > 1) {
+                        Text(
+                            text = "Draft ${currentIndex + 1} of $totalCount",
+                            style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                            color = semantic.bronzeAccent,
+                        )
+                    }
+                    Text(
+                        text = "Swipe right: Save",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

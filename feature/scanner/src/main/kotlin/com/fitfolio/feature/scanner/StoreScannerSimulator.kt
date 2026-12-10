@@ -1,18 +1,22 @@
 package com.fitfolio.feature.scanner
 
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.FittingRoomVerdict
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.GenerationStats
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.LockItemRequest
+import com.fitfolio.core.model.NearDuplicateMatch
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StoreWishlistItem
 import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.scoring.AtelierCounterfactualEngine
 import com.fitfolio.core.scoring.DiversityReranker
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.components.OutfitActionHelper
@@ -63,6 +67,8 @@ data class StoreScanSimulationReport(
     val isGapFill: Boolean = false,
     val closestOwnedMatch: RedundantClosetMatch? = null,
     val closestSameSlotGarment: Garment? = null,
+    val nearDuplicates: List<NearDuplicateMatch> = emptyList(),
+    val fittingRoomVerdict: FittingRoomVerdict? = null,
 ) {
     val laundryIncludedCount: Int
         get() = laundryGarmentIds.size
@@ -151,6 +157,7 @@ data class WishlistComparisonResult(
  */
 class StoreScannerSimulator(
     private val scoringEngine: OutfitScoringEngine = OutfitScoringEngine.Default,
+    private val counterfactualEngine: AtelierCounterfactualEngine = AtelierCounterfactualEngine(scoringEngine),
 ) {
     fun simulate(
         candidate: Garment,
@@ -158,6 +165,8 @@ class StoreScannerSimulator(
         closet: List<Garment>,
         closetEmbeddings: List<GarmentEmbedding>,
         scoringContext: ScoringContext,
+        retailPriceAmount: Double? = null,
+        careTagInfo: CareTagInfo? = null,
     ): StoreScanSimulationReport {
         val startNs = System.nanoTime()
         val availableCloset = closet.filter { !it.isDraft && it.isAvailable && it.id != candidate.id }
@@ -212,7 +221,10 @@ class StoreScannerSimulator(
         )
         val hasCandidateEmbedding = similarityAnalysis.hasCandidateEmbedding
         val redundantMatches = similarityAnalysis.redundantMatches
-        val closestOwnedMatch = redundantMatches.firstOrNull() ?: similarityAnalysis.closestSameSlotMatch
+        val nearDuplicates = similarityAnalysis.nearDuplicates
+        val closestOwnedMatch = redundantMatches.firstOrNull()
+            ?: nearDuplicates.firstOrNull()?.let { RedundantClosetMatch(it.garment, it.cosineSimilarity) }
+            ?: similarityAnalysis.closestSameSlotMatch
         val closestSameSlotGarment = closestOwnedMatch?.garment
             ?: findFallbackSameSlotGarment(candidate, availableCloset)
 
@@ -241,6 +253,17 @@ class StoreScannerSimulator(
             candidate = candidate,
             availableCloset = availableCloset,
         )
+        val resolvedPriceAmount = retailPriceAmount?.takeIf { it.isFinite() && it > 0.0 }
+            ?: careTagInfo?.retailPriceAmount?.takeIf { it.isFinite() && it > 0.0 }
+        val fittingRoomVerdict = counterfactualEngine.evaluateFittingRoomVerdict(
+            candidate = candidate,
+            closet = availableCloset,
+            context = effectiveContext,
+            nearDuplicates = nearDuplicates,
+            retailPriceAmount = resolvedPriceAmount,
+            careTagInfo = careTagInfo,
+            highScoreThreshold = HIGH_SCORE_THRESHOLD,
+        )
 
         val elapsedNanos = System.nanoTime() - startNs
         return StoreScanSimulationReport(
@@ -265,6 +288,8 @@ class StoreScannerSimulator(
             isGapFill = isGapFill,
             closestOwnedMatch = closestOwnedMatch,
             closestSameSlotGarment = closestSameSlotGarment,
+            nearDuplicates = nearDuplicates,
+            fittingRoomVerdict = fittingRoomVerdict,
         )
     }
 
@@ -287,6 +312,7 @@ class StoreScannerSimulator(
             closet = closet,
             closetEmbeddings = closetEmbeddings,
             scoringContext = scoringContext,
+            retailPriceAmount = parseRetailPriceAmount(item.priceNote),
         )
 
         val laneBreakdown = LinkedHashMap<OccasionLane, Int>(OccasionLane.entries.size)
@@ -624,6 +650,7 @@ class StoreScannerSimulator(
     private data class ClosetSimilarityAnalysis(
         val hasCandidateEmbedding: Boolean,
         val redundantMatches: List<RedundantClosetMatch>,
+        val nearDuplicates: List<NearDuplicateMatch>,
         val closestSameSlotMatch: RedundantClosetMatch?,
     )
 
@@ -640,6 +667,7 @@ class StoreScannerSimulator(
             return ClosetSimilarityAnalysis(
                 hasCandidateEmbedding = false,
                 redundantMatches = emptyList(),
+                nearDuplicates = emptyList(),
                 closestSameSlotMatch = null,
             )
         }
@@ -649,12 +677,14 @@ class StoreScannerSimulator(
             return ClosetSimilarityAnalysis(
                 hasCandidateEmbedding = false,
                 redundantMatches = emptyList(),
+                nearDuplicates = emptyList(),
                 closestSameSlotMatch = null,
             )
         }
 
         val closetById = availableCloset.associateBy { it.id }
         val matches = ArrayList<RedundantClosetMatch>()
+        val nearDuplicates = ArrayList<NearDuplicateMatch>()
         var bestSameSlotMatch: RedundantClosetMatch? = null
 
         for (entry in closetEmbeddings) {
@@ -681,6 +711,16 @@ class StoreScannerSimulator(
                 bestSameSlotMatch = candidateMatch
             }
 
+            if (similarity > NearDuplicateMatch.DEFAULT_NEAR_DUPLICATE_THRESHOLD) {
+                nearDuplicates.add(
+                    NearDuplicateMatch(
+                        garment = garment,
+                        cosineSimilarity = similarity,
+                        totalWears = garment.totalWears,
+                    ),
+                )
+            }
+
             if (garment.primaryColor == candidate.primaryColor && similarity > REDUNDANCY_COSINE_THRESHOLD) {
                 matches.add(candidateMatch)
             }
@@ -691,9 +731,16 @@ class StoreScannerSimulator(
                 .thenBy { it.garment.name }
                 .thenBy { it.garment.id },
         )
+        nearDuplicates.sortWith(
+            compareByDescending<NearDuplicateMatch> { it.cosineSimilarity }
+                .thenByDescending { it.totalWears }
+                .thenBy { it.garment.name }
+                .thenBy { it.garment.id },
+        )
         return ClosetSimilarityAnalysis(
             hasCandidateEmbedding = true,
             redundantMatches = matches,
+            nearDuplicates = nearDuplicates,
             closestSameSlotMatch = bestSameSlotMatch,
         )
     }
@@ -786,10 +833,22 @@ class StoreScannerSimulator(
         const val HIGH_SCORE_THRESHOLD = 82.0
         const val TOP_COMBO_PREVIEW_LIMIT = 8
         const val REDUNDANCY_COSINE_THRESHOLD = 0.90f
+        const val NEAR_DUPLICATE_COSINE_THRESHOLD = NearDuplicateMatch.DEFAULT_NEAR_DUPLICATE_THRESHOLD
         const val STRONG_SKIP_MATCH_COUNT = 2
         const val NEUTRAL_PERSONAL_FIT_SCORE = 50.0
         private const val PERSONAL_FIT_TOP_WINDOW = 5
         private const val COMPARISON_TIE_EPSILON = 0.5
+        private val PRICE_TOKEN_REGEX = Regex("""(\d[\d,]*\.?\d*|\.\d+)""")
+
+        /**
+         * Extracts a positive retail price from user note input (e.g. "$68", "EUR 120.50") or null.
+         */
+        fun parseRetailPriceAmount(rawNote: String?): Double? {
+            if (rawNote.isNullOrBlank()) return null
+            val match = PRICE_TOKEN_REGEX.find(rawNote) ?: return null
+            val numeric = match.value.replace(",", "").toDoubleOrNull() ?: return null
+            return numeric.takeIf { it.isFinite() && it > 0.0 }
+        }
     }
 }
 

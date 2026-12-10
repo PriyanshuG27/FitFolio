@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.GarmentSlot
@@ -25,6 +26,7 @@ import com.fitfolio.core.scoring.SetCoverPackingSolver
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
 import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,7 +44,7 @@ class PackingScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun packingScreenRendersChecklistAndHidesEdgeAiWhenUnavailable() {
+    fun packingScreenRendersChecklistAndShowsOfflineItineraryWhenEdgeAiUnavailable() {
         val repo = FakePackingRepository(seedPackingCloset())
         val vm = PackingViewModel(
             repository = repo,
@@ -77,7 +79,8 @@ class PackingScreenTest {
         }
 
         composeRule.onNodeWithText("Trip Packing").assertIsDisplayed()
-        assertTrue(composeRule.onAllNodesWithText("Edge-AI Trip Parser").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Trip Itinerary").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline parser").assertIsDisplayed()
 
         composeRule.onNodeWithText("Solve Packing List").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -266,5 +269,68 @@ class PackingScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("26°C").assertIsDisplayed()
         assertTrue(kotlin.math.abs(vm.uiState.value.targetTempC - 26.0) < 0.1)
+    }
+
+    @Test
+    fun packingScreenOfflineItineraryParsesAndCapsuleAuditAddsRainBackup() {
+        val closet = seedPackingCloset() + packingGarment(
+            id = "s_rain_boot",
+            name = "Rain Leather Boot",
+            slot = GarmentSlot.FOOTWEAR,
+            color = ColorBucket.BLACK,
+            formality = 2,
+            rainSensitive = false,
+            isBridge = false,
+        )
+        val repo = FakePackingRepository(closet)
+        val vm = PackingViewModel(
+            repository = repo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = FakeEdgeAiAdvisor(EdgeAiCapability.UNAVAILABLE),
+            clockMs = { 5_000_000L },
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                PackingScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onTitleChange = vm::updateTitle,
+                    onDaysChange = vm::updateDays,
+                    onTargetTempChange = vm::updateTargetTempC,
+                    onPrecipProbChange = vm::updatePrecipProb,
+                    onLaneCountChange = vm::updateLaneCount,
+                    onWildcardPromptChange = vm::updateWildcardPrompt,
+                    onParseWildcard = vm::parseWildcardOccasion,
+                    onSolvePlan = vm::generatePlan,
+                    onToggleGarmentChecked = vm::toggleGarmentChecked,
+                    onSavePlan = vm::saveCurrentPlan,
+                    onLoadPack = vm::loadSavedPack,
+                    onDeletePack = vm::deleteSavedPack,
+                    onOpenGarmentDetail = {},
+                    onDismissBanner = vm::dismissBanner,
+                    onAddBackup = vm::addBackupGarment,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("packing_itinerary_input")
+            .performTextReplacement("5 days Tokyo + Kyoto, rain 60%, 2 client dinners")
+        composeRule.onNodeWithTag("packing_itinerary_apply_button").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("CAPSULE AUDIT").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("packing_audit_warning_0").performScrollTo().assertIsDisplayed()
+
+        val backupId = vm.uiState.value.capsuleAudit!!.suggestedBackupGarments.first().id
+        composeRule.onNodeWithTag("packing_add_backup_$backupId").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.capsuleAudit?.hasSinglePointFootwearReliance == false
+        }
+        assertFalse(vm.uiState.value.capsuleAudit!!.hasSinglePointFootwearReliance)
     }
 }
