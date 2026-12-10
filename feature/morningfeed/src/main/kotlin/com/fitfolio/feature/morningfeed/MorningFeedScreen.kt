@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingType
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
@@ -88,6 +91,8 @@ import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.editorialScrollEdgeBlur
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import com.fitfolio.feature.morningfeed.agent.ConstraintRepairPanel
+import com.fitfolio.feature.morningfeed.agent.MorningFeedBriefingStrip
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
@@ -149,6 +154,16 @@ fun MorningFeedRoute(
         onOpenStudio = onOpenMannequinStudio,
         onToggleFavorite = viewModel::toggleFavorite,
         onOpenCalendar = onOpenCalendar,
+        onConstraintRepairQueryChange = viewModel::updateConstraintRepairQuery,
+        onSubmitConstraintRepair = viewModel::submitConstraintRepair,
+        onAnchorConstraintRepair = viewModel::anchorConstraintRepairToOutfit,
+        onDismissConstraintRepair = viewModel::dismissConstraintRepair,
+        onSaveRepairRule = viewModel::saveRepairTasteRule,
+        onRunLaundryUnblockCheck = viewModel::runLaundryUnblockCheck,
+        onMarkBriefingClean = viewModel::markBriefingGarmentsClean,
+        onResolveWeatherBriefingOutfit = viewModel::resolveWeatherBriefingOutfit,
+        onUpdateWeatherBriefingPlan = viewModel::applyWeatherBriefingToPlan,
+        onDismissBriefing = viewModel::dismissAgentBriefing,
     )
 }
 
@@ -189,9 +204,20 @@ fun MorningFeedScreen(
     onOpenStudio: ((OutfitCandidate) -> Unit)? = null,
     onToggleFavorite: ((OutfitCandidate) -> Unit)? = null,
     onOpenCalendar: (() -> Unit)? = null,
+    onConstraintRepairQueryChange: ((String) -> Unit)? = null,
+    onSubmitConstraintRepair: ((OutfitCandidate?) -> Unit)? = null,
+    onAnchorConstraintRepair: ((OutfitCandidate?) -> Unit)? = null,
+    onDismissConstraintRepair: (() -> Unit)? = null,
+    onSaveRepairRule: (() -> Unit)? = null,
+    onRunLaundryUnblockCheck: (() -> Unit)? = null,
+    onMarkBriefingClean: ((AgentBriefing) -> Unit)? = null,
+    onResolveWeatherBriefingOutfit: ((AgentBriefing) -> OutfitCandidate?)? = null,
+    onUpdateWeatherBriefingPlan: ((AgentBriefing) -> Unit)? = null,
+    onDismissBriefing: ((AgentBriefing) -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val maxHeadlineScrollPx = remember(density) { with(density) { 72.dp.toPx() }.coerceAtLeast(1f) }
     val feedListState = rememberLazyListState()
@@ -396,21 +422,50 @@ fun MorningFeedScreen(
                 }
 
                 uiState.outfits.isEmpty() -> {
-                    Box(
+                    Column(
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
                     ) {
-                        AtelierEmptyState(
-                            eyebrow = uiState.selectedLane.displayName,
-                            title = "No outfits ready for ${uiState.selectedLane.displayName}",
-                            body = uiState.emptyReason
-                                ?: "Add items to this lane or check laundry status in Closet.",
-                            primaryLabel = "Add Garment",
-                            onPrimaryClick = onAddGarment,
-                            secondaryLabel = "Open Closet",
-                            onSecondaryClick = onOpenWardrobe,
-                            iconRes = CoreUiR.drawable.ic_fitfolio_layers,
-                        )
+                        uiState.pendingBriefings.forEach { briefing ->
+                            FeedBriefingItem(
+                                briefing = briefing,
+                                isBusy = uiState.isSubmittingFeedback,
+                                onOpenStudio = onOpenStudio,
+                                onResolveWeatherBriefingOutfit = onResolveWeatherBriefingOutfit,
+                                onUpdateWeatherBriefingPlan = onUpdateWeatherBriefingPlan,
+                                onMarkBriefingClean = onMarkBriefingClean,
+                                onDismissBriefing = onDismissBriefing,
+                            )
+                        }
+                        if (onSubmitConstraintRepair != null || onRunLaundryUnblockCheck != null || uiState.activeRepairPlan != null) {
+                            FeedConstraintRepairItem(
+                                uiState = uiState,
+                                anchorOutfit = null,
+                                onOpenStudio = onOpenStudio,
+                                onConstraintRepairQueryChange = onConstraintRepairQueryChange,
+                                onSubmitConstraintRepair = onSubmitConstraintRepair,
+                                onDismissConstraintRepair = onDismissConstraintRepair,
+                                onSaveRepairRule = onSaveRepairRule,
+                                onRunLaundryUnblockCheck = onRunLaundryUnblockCheck,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AtelierEmptyState(
+                                eyebrow = uiState.selectedLane.displayName,
+                                title = "No outfits ready for ${uiState.selectedLane.displayName}",
+                                body = uiState.emptyReason
+                                    ?: "Add items to this lane or check laundry status in Closet.",
+                                primaryLabel = "Add Garment",
+                                onPrimaryClick = onAddGarment,
+                                secondaryLabel = "Open Closet",
+                                onSecondaryClick = onOpenWardrobe,
+                                iconRes = CoreUiR.drawable.ic_fitfolio_layers,
+                            )
+                        }
                     }
                 }
 
@@ -442,6 +497,19 @@ fun MorningFeedScreen(
                         onRateSwap = onRateSwap,
                         onRateOutfit = onRateOutfit,
                         onToggleFavorite = onToggleFavorite,
+                        onConstraintRepairQueryChange = onConstraintRepairQueryChange,
+                        onSubmitConstraintRepair = onSubmitConstraintRepair,
+                        onAnchorConstraintRepair = { outfit ->
+                            onAnchorConstraintRepair?.invoke(outfit)
+                            scope.launch { feedListState.animateScrollToItem(0) }
+                        },
+                        onDismissConstraintRepair = onDismissConstraintRepair,
+                        onSaveRepairRule = onSaveRepairRule,
+                        onRunLaundryUnblockCheck = onRunLaundryUnblockCheck,
+                        onMarkBriefingClean = onMarkBriefingClean,
+                        onResolveWeatherBriefingOutfit = onResolveWeatherBriefingOutfit,
+                        onUpdateWeatherBriefingPlan = onUpdateWeatherBriefingPlan,
+                        onDismissBriefing = onDismissBriefing,
                     )
                 }
             }
@@ -509,6 +577,16 @@ private fun LookbookFeedContent(
     onRateSwap: ((OutfitCandidate, Boolean) -> Unit)?,
     onRateOutfit: ((OutfitCandidate, OutfitRatingLevel) -> Unit)?,
     onToggleFavorite: ((OutfitCandidate) -> Unit)?,
+    onConstraintRepairQueryChange: ((String) -> Unit)? = null,
+    onSubmitConstraintRepair: ((OutfitCandidate?) -> Unit)? = null,
+    onAnchorConstraintRepair: ((OutfitCandidate) -> Unit)? = null,
+    onDismissConstraintRepair: (() -> Unit)? = null,
+    onSaveRepairRule: (() -> Unit)? = null,
+    onRunLaundryUnblockCheck: (() -> Unit)? = null,
+    onMarkBriefingClean: ((AgentBriefing) -> Unit)? = null,
+    onResolveWeatherBriefingOutfit: ((AgentBriefing) -> OutfitCandidate?)? = null,
+    onUpdateWeatherBriefingPlan: ((AgentBriefing) -> Unit)? = null,
+    onDismissBriefing: ((AgentBriefing) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val semantic = FitFolioThemeTokens.semantic
@@ -530,6 +608,38 @@ private fun LookbookFeedContent(
                 edgeFraction = 0.08f,
             ),
     ) {
+        if (uiState.pendingBriefings.isNotEmpty()) {
+            items(
+                items = uiState.pendingBriefings,
+                key = { briefing -> "briefing_${briefing.id}" },
+            ) { briefing ->
+                FeedBriefingItem(
+                    briefing = briefing,
+                    isBusy = uiState.isSubmittingFeedback,
+                    onOpenStudio = onOpenStudio,
+                    onResolveWeatherBriefingOutfit = onResolveWeatherBriefingOutfit,
+                    onUpdateWeatherBriefingPlan = onUpdateWeatherBriefingPlan,
+                    onMarkBriefingClean = onMarkBriefingClean,
+                    onDismissBriefing = onDismissBriefing,
+                )
+            }
+        }
+
+        if (onSubmitConstraintRepair != null || onRunLaundryUnblockCheck != null || uiState.activeRepairPlan != null) {
+            item(key = "constraint_repair_panel") {
+                FeedConstraintRepairItem(
+                    uiState = uiState,
+                    anchorOutfit = outfits.getOrNull(pagerState.currentPage),
+                    onOpenStudio = onOpenStudio,
+                    onConstraintRepairQueryChange = onConstraintRepairQueryChange,
+                    onSubmitConstraintRepair = onSubmitConstraintRepair,
+                    onDismissConstraintRepair = onDismissConstraintRepair,
+                    onSaveRepairRule = onSaveRepairRule,
+                    onRunLaundryUnblockCheck = onRunLaundryUnblockCheck,
+                )
+            }
+        }
+
         // Editorial Lookbook Carousel Controls Row (Stage toggle + look pagination)
         item(key = "lookbook_header") {
             Row(
@@ -647,6 +757,7 @@ private fun LookbookFeedContent(
                         isPlannedForToday = key == uiState.plannedForTodayKey,
                         enableSharedGarments = true,
                         sharedKeyPrefix = "garment_hero",
+                        onFixWithAgent = onAnchorConstraintRepair?.let { anchor -> { anchor(outfit) } },
                         modifier = Modifier.graphicsLayer {
                             if (!prefersReducedMotion) {
                                 val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
@@ -937,4 +1048,77 @@ private fun EdgeAiWildcardFilterBar(
             }
         }
     }
+}
+
+@Composable
+private fun FeedBriefingItem(
+    briefing: AgentBriefing,
+    isBusy: Boolean,
+    onOpenStudio: ((OutfitCandidate) -> Unit)?,
+    onResolveWeatherBriefingOutfit: ((AgentBriefing) -> OutfitCandidate?)?,
+    onUpdateWeatherBriefingPlan: ((AgentBriefing) -> Unit)?,
+    onMarkBriefingClean: ((AgentBriefing) -> Unit)?,
+    onDismissBriefing: ((AgentBriefing) -> Unit)?,
+) {
+    MorningFeedBriefingStrip(
+        briefing = briefing,
+        isBusy = isBusy,
+        onDismiss = { onDismissBriefing?.invoke(briefing) },
+        onApplyWeatherInStudio = if (briefing.type == AgentBriefingType.WEATHER_SHIFT_ALERT &&
+            onOpenStudio != null &&
+            onResolveWeatherBriefingOutfit != null
+        ) {
+            {
+                onResolveWeatherBriefingOutfit(briefing)?.let(onOpenStudio)
+            }
+        } else {
+            null
+        },
+        onUpdateWeatherPlan = if (briefing.type == AgentBriefingType.WEATHER_SHIFT_ALERT &&
+            onUpdateWeatherBriefingPlan != null
+        ) {
+            { onUpdateWeatherBriefingPlan(briefing) }
+        } else {
+            null
+        },
+        onMarkLaundryClean = if (briefing.type == AgentBriefingType.LAUNDRY_UNBLOCK &&
+            onMarkBriefingClean != null
+        ) {
+            { onMarkBriefingClean(briefing) }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun FeedConstraintRepairItem(
+    uiState: MorningFeedUiState,
+    anchorOutfit: OutfitCandidate?,
+    onOpenStudio: ((OutfitCandidate) -> Unit)?,
+    onConstraintRepairQueryChange: ((String) -> Unit)?,
+    onSubmitConstraintRepair: ((OutfitCandidate?) -> Unit)?,
+    onDismissConstraintRepair: (() -> Unit)?,
+    onSaveRepairRule: (() -> Unit)?,
+    onRunLaundryUnblockCheck: (() -> Unit)?,
+) {
+    ConstraintRepairPanel(
+        query = uiState.constraintRepairQuery,
+        isRepairing = uiState.isRepairingConstraints,
+        activePlan = uiState.activeRepairPlan,
+        isRuleSaved = uiState.isRepairRuleSaved,
+        anchorLabel = uiState.repairAnchorLabel,
+        onQueryChange = { onConstraintRepairQueryChange?.invoke(it) },
+        onSubmitRepair = { onSubmitConstraintRepair?.invoke(anchorOutfit) },
+        onApplyInStudio = {
+            uiState.activeRepairPlan?.proposal?.candidateOutfit?.let { repaired ->
+                onOpenStudio?.invoke(repaired)
+            }
+        },
+        onDismissPlan = { onDismissConstraintRepair?.invoke() },
+        onSaveRule = onSaveRepairRule,
+        showLaundryCheckAction = onRunLaundryUnblockCheck != null,
+        isCheckingLaundry = uiState.isCheckingLaundryUnblock,
+        onRunLaundryCheck = onRunLaundryUnblockCheck,
+    )
 }

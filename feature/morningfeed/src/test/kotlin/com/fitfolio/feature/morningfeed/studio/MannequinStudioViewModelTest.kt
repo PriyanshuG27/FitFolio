@@ -552,4 +552,59 @@ class MannequinStudioViewModelTest {
         assertEquals(1, repo.woreCalls)
         assertEquals(1, repo.getTotalWoreCount())
     }
+
+    @Test
+    fun inlineCompoundRepairAppliesSlotsOnTapWithoutSilentDbWrites() = runTest {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_nvy", "Navy Oxford", GarmentSlot.TOP, subCategory = "Oxford Button-Down", primaryColor = ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("b_bge", "Beige Korean Trousers", GarmentSlot.BOTTOM, subCategory = "Tailored Trousers", primaryColor = ColorBucket.BEIGE_KHAKI, formality = 4, fabric = FabricClass.WOOL, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_snk", "White Court Sneakers", GarmentSlot.FOOTWEAR, subCategory = "Minimalist Sneaker", primaryColor = ColorBucket.WHITE, formality = 3, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_oxf", "Espresso Leather Oxford", GarmentSlot.FOOTWEAR, subCategory = "Dress Oxford", primaryColor = ColorBucket.BROWN_TAN, formality = 4, fabric = FabricClass.LEATHER_DRESS, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("l_crm", "Cream Linen Overshirt", GarmentSlot.LAYER, subCategory = "Overshirt / Shacket", primaryColor = ColorBucket.OFF_WHITE_CREAM, formality = 3, fabric = FabricClass.OXFORD_POPLIN, warmth = WarmthTier.MID, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialWeather = WeatherContext(tempC = 22.0, apparentTempC = 22.0, precipProb = 5.0),
+        )
+        val vm = MannequinStudioViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.REGULAR,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        vm.initialize(
+            seedTopId = "t_nvy",
+            seedBottomId = "b_bge",
+            seedFootwearId = "s_snk",
+            seedLayerId = "l_crm",
+        )
+        advanceUntilIdle()
+
+        assertEquals("s_snk", vm.uiState.value.selectedFootwear?.id)
+        vm.updateConstraintRepairQuery("Client pitch at 10 AM, humid outside, then AC train, NO sneakers, keep cream overshirt")
+        vm.submitConstraintRepair()
+        advanceUntilIdle()
+
+        val plan = requireNotNull(vm.uiState.value.activeRepairPlan)
+        assertEquals("s_oxf", plan.proposal.candidateOutfit?.footwear?.id)
+        assertEquals("l_crm", plan.proposal.candidateOutfit?.layer?.id)
+        // Slots and DB remain untouched before explicit tap
+        assertEquals("s_snk", vm.uiState.value.selectedFootwear?.id)
+        assertEquals(0, repo.upsertTasteRuleCalls)
+        assertEquals(0, repo.woreCalls)
+
+        vm.saveRepairTasteRule()
+        advanceUntilIdle()
+        assertEquals(1, repo.upsertTasteRuleCalls)
+        assertTrue(repo.tasteRulesFlow.value.single().isExclusion)
+        assertTrue(vm.uiState.value.isRepairRuleSaved)
+
+        vm.applyRepairInStudio()
+        advanceUntilIdle()
+        assertEquals(OccasionLane.COLLEGE, vm.uiState.value.selectedLane)
+        assertEquals("s_oxf", vm.uiState.value.selectedFootwear?.id)
+        assertEquals("l_crm", vm.uiState.value.selectedLayer?.id)
+        assertNull(vm.uiState.value.activeRepairPlan)
+    }
 }
