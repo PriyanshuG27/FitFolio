@@ -6,16 +6,22 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
+import com.fitfolio.core.ml.agent.ClosetToolBackend
+import com.fitfolio.core.ml.agent.ClosetToolSet
 import com.fitfolio.core.ml.models.ModelCatalog
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.models.ModelManager
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ToolSet
+import com.google.ai.edge.litertlm.tool
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,10 +41,69 @@ import javax.inject.Singleton
  * fallback (`GOOGLE_TENSOR` / `NPU` -> `GPU` -> `CPU`) and `ComponentCallbacks2` memory trimming.
  */
 @Singleton
-class LiteRtLmGenAiClient @Inject constructor(
-    @param:ApplicationContext context: Context,
+class LiteRtLmGenAiClient private constructor(
+    context: Context,
     private val modelManager: ModelManager,
+    private val toolTransportOverride: ToolConversationTransport?,
+    private val closetTransportOverride: ClosetToolAgentTransport?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Boolean,
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        modelManager: ModelManager,
+    ) : this(
+        context = context,
+        modelManager = modelManager,
+        toolTransportOverride = null,
+        closetTransportOverride = null,
+        internalMarker = true,
+    )
+
+    internal constructor(
+        context: Context,
+        modelManager: ModelManager,
+        toolTransportOverride: ToolConversationTransport,
+    ) : this(
+        context = context,
+        modelManager = modelManager,
+        toolTransportOverride = toolTransportOverride,
+        closetTransportOverride = null,
+        internalMarker = true,
+    )
+
+    internal constructor(
+        context: Context,
+        modelManager: ModelManager,
+        closetTransportOverride: ClosetToolAgentTransport,
+    ) : this(
+        context = context,
+        modelManager = modelManager,
+        toolTransportOverride = null,
+        closetTransportOverride = closetTransportOverride,
+        internalMarker = true,
+    )
+
+    internal interface ToolConversationTransport {
+        suspend fun runToolConversation(
+            systemPrompt: String,
+            userPrompt: String,
+            toolSet: ToolSet,
+            conversationConfig: ConversationConfig,
+            maxTurns: Int,
+            preferredKind: ModelKind?,
+        ): String?
+    }
+
+    internal interface ClosetToolAgentTransport {
+        suspend fun runClosetToolConversation(
+            systemPrompt: String,
+            userPrompt: String,
+            toolBackend: ClosetToolBackend,
+            maxTurns: Int,
+            preferredKind: ModelKind?,
+        ): String?
+    }
     private val appContext: Context = context.applicationContext
     private val engineMutex = Mutex()
 
@@ -79,6 +144,9 @@ class LiteRtLmGenAiClient @Inject constructor(
     }
 
     fun isModelAvailable(): Boolean = resolveActiveModelFile() != null
+
+    fun isToolModelAvailable(): Boolean =
+        closetTransportOverride != null || toolTransportOverride != null || resolveActiveToolModelFile() != null
 
     suspend fun generateStructuredJson(prompt: String): String? =
         runPrompt(
@@ -129,6 +197,127 @@ class LiteRtLmGenAiClient @Inject constructor(
         )
     }
 
+    /**
+     * Executes a bounded multi-turn tool-calling conversation on `litertlm-android:0.20.0`.
+     * Keeps [Engine] long-lived without `tools` and registers [toolSet] + `automaticToolCalling = true`
+     * on per-conversation [ConversationConfig].
+     */
+    suspend fun runToolConversation(
+        systemPrompt: String,
+        userPrompt: String,
+        toolSet: ToolSet,
+        maxTurns: Int = DEFAULT_MAX_TOOL_TURNS,
+        preferredKind: ModelKind? = null,
+    ): String? {
+        if (userPrompt.isBlank()) return null
+        require(maxTurns >= 1) { "maxTurns must be >= 1, got $maxTurns" }
+        val boundedTurns = maxTurns.coerceIn(1, MAX_TOOL_TURNS_CAP)
+        val convConfig = buildToolConversationConfig(
+            systemPrompt = systemPrompt,
+            toolSet = toolSet,
+            temperature = DEFAULT_TOOL_TEMPERATURE,
+        )
+
+        val override = toolTransportOverride
+        if (override != null) {
+            return withContext(Dispatchers.Default) {
+                try {
+                    override.runToolConversation(
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        toolSet = toolSet,
+                        conversationConfig = convConfig,
+                        maxTurns = boundedTurns,
+                        preferredKind = preferredKind,
+                    )?.trim()?.takeIf { it.isNotBlank() }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "LiteRT-LM tool transport failed (${t.message})")
+                    null
+                }
+            }
+        }
+
+        return withContext(Dispatchers.Default) {
+            engineMutex.withLock {
+                val resolved = resolveActiveToolModelFile(preferredKind) ?: return@withLock null
+                val engine = getOrInitializeEngineLocked(resolved) ?: return@withLock null
+                var conversation: Conversation? = null
+                try {
+                    conversation = engine.createConversation(convConfig)
+                    val reply = conversation.sendMessage(Contents.of(Content.Text(userPrompt)))
+                    extractReplyText(reply)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "LiteRT-LM tool conversation failed (${t.message}), resetting engine handle")
+                    closeEngine()
+                    null
+                } finally {
+                    runCatching { conversation?.close() }
+                }
+            }
+        }
+    }
+
+    internal suspend fun runBoundedClosetAgentTurn(
+        systemPrompt: String,
+        userPrompt: String,
+        toolBackend: ClosetToolBackend,
+        maxTurns: Int = MAX_TOOL_TURNS_CAP,
+        preferredKind: ModelKind? = null,
+    ): String? {
+        if (userPrompt.isBlank()) return null
+        require(maxTurns >= 1) { "maxTurns must be >= 1, got $maxTurns" }
+        val boundedTurns = maxTurns.coerceIn(1, MAX_TOOL_TURNS_CAP)
+        val closetOverride = closetTransportOverride
+        if (closetOverride != null) {
+            return withContext(Dispatchers.Default) {
+                try {
+                    closetOverride.runClosetToolConversation(
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        toolBackend = toolBackend,
+                        maxTurns = boundedTurns,
+                        preferredKind = preferredKind,
+                    )?.trim()?.takeIf { it.isNotBlank() }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "LiteRT-LM closet tool transport failed (${t.message})")
+                    null
+                }
+            }
+        }
+        if (toolTransportOverride == null && resolveActiveToolModelFile(preferredKind) == null) {
+            return null
+        }
+        return runToolConversation(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            toolSet = ClosetToolSet(backend = toolBackend),
+            maxTurns = boundedTurns,
+            preferredKind = preferredKind,
+        )
+    }
+
+    internal fun buildToolConversationConfig(
+        systemPrompt: String,
+        toolSet: ToolSet,
+        temperature: Double = DEFAULT_TOOL_TEMPERATURE,
+    ): ConversationConfig = ConversationConfig(
+        systemInstruction = Contents.of(Content.Text(systemPrompt)),
+        tools = listOf(tool(toolSet)),
+        samplerConfig = SamplerConfig(
+            topK = 32,
+            topP = 0.90,
+            temperature = temperature,
+            seed = 42,
+        ),
+        automaticToolCalling = true,
+    )
+
     internal fun handleTrimMemory(level: Int) {
         if (level >= TRIM_MEMORY_THRESHOLD_LEVEL) {
             Log.i(TAG, "onTrimMemory($level) received, closing active LiteRT-LM engine")
@@ -155,6 +344,19 @@ class LiteRtLmGenAiClient @Inject constructor(
         } else {
             listOf(ModelKind.GEMMA_4_E2B, ModelKind.SMOLVLM2_500M, ModelKind.FUNCTION_GEMMA_270M)
         }
+        return resolveFirstAvailableModel(candidates)
+    }
+
+    private fun resolveActiveToolModelFile(preferredKind: ModelKind? = null): Pair<ModelKind, File>? {
+        val candidates = if (preferredKind != null) {
+            listOf(preferredKind)
+        } else {
+            listOf(ModelKind.GEMMA_4_E2B, ModelKind.FUNCTION_GEMMA_270M)
+        }
+        return resolveFirstAvailableModel(candidates)
+    }
+
+    private fun resolveFirstAvailableModel(candidates: List<ModelKind>): Pair<ModelKind, File>? {
         for (kind in candidates) {
             val spec = ModelCatalog.specFor(kind)
             val file = modelManager.resolveVerifiedModelFile(
@@ -175,7 +377,8 @@ class LiteRtLmGenAiClient @Inject constructor(
         preferredKind: ModelKind? = null,
     ): String? = withContext(Dispatchers.Default) {
         engineMutex.withLock {
-            val engine = getOrInitializeEngineLocked(preferredKind) ?: return@withLock null
+            val resolved = resolveActiveModelFile(preferredKind) ?: return@withLock null
+            val engine = getOrInitializeEngineLocked(resolved) ?: return@withLock null
             val convConfig = ConversationConfig(
                 systemInstruction = Contents.of(Content.Text(systemPrompt)),
                 samplerConfig = SamplerConfig(
@@ -185,16 +388,11 @@ class LiteRtLmGenAiClient @Inject constructor(
                     seed = 42,
                 ),
             )
-            var conversation: com.google.ai.edge.litertlm.Conversation? = null
+            var conversation: Conversation? = null
             try {
                 conversation = engine.createConversation(convConfig)
                 val reply = conversation.sendMessage(userContents)
-                val text = reply.contents.contents
-                    .filterIsInstance<Content.Text>()
-                    .joinToString(separator = "") { it.text }
-                    .ifBlank { reply.contents.toString() }
-                    .trim()
-                text.takeIf { it.isNotBlank() }
+                extractReplyText(reply)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -207,8 +405,16 @@ class LiteRtLmGenAiClient @Inject constructor(
         }
     }
 
-    private fun getOrInitializeEngineLocked(preferredKind: ModelKind? = null): Engine? {
-        val resolved = resolveActiveModelFile(preferredKind) ?: return null
+    private fun extractReplyText(reply: Message): String? {
+        val text = reply.contents.contents
+            .filterIsInstance<Content.Text>()
+            .joinToString(separator = "") { it.text }
+            .ifBlank { reply.contents.toString() }
+            .trim()
+        return text.takeIf { it.isNotBlank() }
+    }
+
+    private fun getOrInitializeEngineLocked(resolved: Pair<ModelKind, File>): Engine? {
         val (kind, modelFile) = resolved
         val path = modelFile.absolutePath
         val current = cachedEngine
@@ -226,6 +432,7 @@ class LiteRtLmGenAiClient @Inject constructor(
         )
         val audioBackend = if (kind == ModelKind.GEMMA_4_E2B) instantiateBackend(LiteRtBackendKind.CPU) else null
         val visionBackend = if (kind == ModelKind.FUNCTION_GEMMA_270M) null else instantiateBackend(LiteRtBackendKind.CPU)
+        val maxNumTokens = if (kind == ModelKind.SMOLVLM2_500M) MAX_NUM_TOKENS else MAX_TOOL_NUM_TOKENS
 
         for (backendKind in candidateKinds) {
             val backend = instantiateBackend(backendKind) ?: continue
@@ -236,7 +443,7 @@ class LiteRtLmGenAiClient @Inject constructor(
                     backend = backend,
                     visionBackend = visionBackend,
                     audioBackend = audioBackend,
-                    maxNumTokens = MAX_NUM_TOKENS,
+                    maxNumTokens = maxNumTokens,
                     maxNumImages = if (visionBackend != null) 1 else 0,
                     cacheDir = cacheDir,
                 )
@@ -287,6 +494,10 @@ class LiteRtLmGenAiClient @Inject constructor(
     companion object {
         private const val TAG = "FitFolioLiteRtLM"
         private const val MAX_NUM_TOKENS = 512
+        private const val MAX_TOOL_NUM_TOKENS = 1024
+        const val DEFAULT_MAX_TOOL_TURNS = 4
+        const val MAX_TOOL_TURNS_CAP = 4
+        private const val DEFAULT_TOOL_TEMPERATURE = 0.15
         @Suppress("DEPRECATION")
         internal const val TRIM_MEMORY_THRESHOLD_LEVEL = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 

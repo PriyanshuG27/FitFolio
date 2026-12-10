@@ -37,6 +37,7 @@ mlkitGenai = "1.0.0-beta5"
 mlkitTextRecognition = "16.0.1"
 mlkitGenaiSpeech = "1.0.0-beta1"
 okhttp = "4.12.0"
+appfunctions = "1.0.0"
 
 [libraries]
 # AndroidX Core & Lifecycle
@@ -128,6 +129,11 @@ mlkit-subject-seg = { group = "com.google.android.gms", name = "play-services-ml
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenai" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 mlkit-genai-speech = { group = "com.google.mlkit", name = "genai-speech-recognition", version.ref = "mlkitGenaiSpeech" }
+
+# Jetpack AppFunctions (used by :app in Wave 3)
+androidx-appfunctions = { group = "androidx.appfunctions", name = "appfunctions", version.ref = "appfunctions" }
+androidx-appfunctions-compiler = { group = "androidx.appfunctions", name = "appfunctions-compiler", version.ref = "appfunctions" }
+androidx-appfunctions-testing = { group = "androidx.appfunctions", name = "appfunctions-testing", version.ref = "appfunctions" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
