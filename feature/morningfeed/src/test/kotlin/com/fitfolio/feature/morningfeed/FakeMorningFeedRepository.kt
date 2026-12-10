@@ -1,6 +1,8 @@
 package com.fitfolio.feature.morningfeed
 
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.DailyWeatherForecast
 import com.fitfolio.core.model.FabricClass
@@ -16,6 +18,7 @@ import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.UserColorProfile
@@ -50,6 +53,8 @@ internal class FakeMorningFeedRepository(
     initialPlannedOutfits: List<PlannedOutfit> = emptyList(),
     initialFavoriteOutfits: List<FavoriteOutfit> = emptyList(),
     initialWeeklyForecasts: List<DailyWeatherForecast> = emptyList(),
+    initialTasteRules: List<TasteRule> = emptyList(),
+    initialAgentBriefings: List<AgentBriefing> = emptyList(),
 ) : WardrobeRepository {
 
     val garmentsFlow = MutableStateFlow(initialGarments)
@@ -64,12 +69,18 @@ internal class FakeMorningFeedRepository(
     val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
     val tasteModelFlow = MutableStateFlow<UserTasteModelState?>(initialTasteModel)
     val embeddingsFlow = MutableStateFlow<List<GarmentEmbedding>>(initialEmbeddings)
+    val tasteRulesFlow = MutableStateFlow<List<TasteRule>>(initialTasteRules)
+    val agentBriefingsFlow = MutableStateFlow<List<AgentBriefing>>(initialAgentBriefings)
 
     var woreCalls = 0
     var swapCalls = 0
     var neverPairCalls = 0
     var ratingCalls = 0
     var failNextRating = false
+    val markCleanCalls = mutableListOf<String>()
+    var upsertTasteRuleCalls = 0
+    var upsertAgentBriefingCalls = 0
+    val updateAgentBriefingStatusCalls = mutableListOf<Pair<String, AgentBriefingStatus>>()
 
     override fun observeGarments(): Flow<List<Garment>> = garmentsFlow
 
@@ -140,6 +151,7 @@ internal class FakeMorningFeedRepository(
     }
 
     override suspend fun markCleanNow(garmentId: String) {
+        markCleanCalls.add(garmentId)
         garmentsFlow.value = garmentsFlow.value.map {
             if (it.id == garmentId) TasteGraphEngine.markCleanNow(it) else it
         }
@@ -566,6 +578,63 @@ internal class FakeMorningFeedRepository(
         recentLogsFlow.value = listOf(log) + recentLogsFlow.value
         if (updatedTasteModel != null) {
             tasteModelFlow.value = updatedTasteModel
+        }
+    }
+
+    override fun observeTasteRules(): Flow<List<TasteRule>> = tasteRulesFlow
+    override fun observeActiveTasteRules(): Flow<List<TasteRule>> =
+        tasteRulesFlow.map { rules -> rules.filter { it.isActive } }
+    override suspend fun getTasteRules(): List<TasteRule> = tasteRulesFlow.value
+    override suspend fun getActiveTasteRules(): List<TasteRule> = tasteRulesFlow.value.filter { it.isActive }
+    override suspend fun getTasteRule(id: String): TasteRule? = tasteRulesFlow.value.firstOrNull { it.id == id }
+    override suspend fun upsertTasteRule(rule: TasteRule) {
+        upsertTasteRuleCalls += 1
+        tasteRulesFlow.value = (tasteRulesFlow.value.filterNot { it.id == rule.id } + rule)
+            .sortedByDescending { it.updatedAtEpochMs }
+    }
+    override suspend fun setTasteRuleActive(id: String, isActive: Boolean, nowEpochMs: Long) {
+        tasteRulesFlow.value = tasteRulesFlow.value.map {
+            if (it.id == id) it.copy(isActive = isActive, updatedAtEpochMs = nowEpochMs) else it
+        }
+    }
+    override suspend fun deleteTasteRule(id: String) {
+        tasteRulesFlow.value = tasteRulesFlow.value.filterNot { it.id == id }
+    }
+
+    override fun observeAgentBriefings(): Flow<List<AgentBriefing>> = agentBriefingsFlow
+    override fun observePendingAgentBriefings(): Flow<List<AgentBriefing>> =
+        agentBriefingsFlow.map { list -> list.filter { it.status == AgentBriefingStatus.PENDING } }
+    override suspend fun getAgentBriefings(): List<AgentBriefing> = agentBriefingsFlow.value
+    override suspend fun getPendingAgentBriefings(): List<AgentBriefing> =
+        agentBriefingsFlow.value.filter { it.status == AgentBriefingStatus.PENDING }
+    override suspend fun getAgentBriefing(id: String): AgentBriefing? =
+        agentBriefingsFlow.value.firstOrNull { it.id == id }
+    override suspend fun upsertAgentBriefing(briefing: AgentBriefing) {
+        upsertAgentBriefingCalls += 1
+        agentBriefingsFlow.value = (agentBriefingsFlow.value.filterNot { it.id == briefing.id } + briefing)
+            .sortedByDescending { it.createdAtEpochMs }
+    }
+    override suspend fun upsertAgentBriefings(briefings: List<AgentBriefing>) {
+        for (b in briefings) upsertAgentBriefing(b)
+    }
+    override suspend fun updateAgentBriefingStatus(
+        id: String,
+        status: AgentBriefingStatus,
+        nowEpochMs: Long,
+    ) {
+        updateAgentBriefingStatusCalls.add(id to status)
+        agentBriefingsFlow.value = agentBriefingsFlow.value.map {
+            if (it.id == id) it.copy(status = status, updatedAtEpochMs = nowEpochMs) else it
+        }
+    }
+    override suspend fun deleteAgentBriefing(id: String) {
+        agentBriefingsFlow.value = agentBriefingsFlow.value.filterNot { it.id == id }
+    }
+    override suspend fun pruneExpiredAgentBriefings(nowEpochMs: Long) {
+        agentBriefingsFlow.value = agentBriefingsFlow.value.filterNot {
+            it.expiresAtEpochMs != null &&
+                it.expiresAtEpochMs!! <= nowEpochMs &&
+                it.status == AgentBriefingStatus.PENDING
         }
     }
 }

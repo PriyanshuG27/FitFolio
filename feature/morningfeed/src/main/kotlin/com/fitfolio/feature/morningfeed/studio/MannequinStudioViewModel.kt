@@ -3,6 +3,7 @@ package com.fitfolio.feature.morningfeed.studio
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
@@ -15,10 +16,12 @@ import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.VetoReason
 import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.AtelierCounterfactualEngine
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.PersonalTasteBandit
 import com.fitfolio.core.scoring.TasteGraphEngine
@@ -29,6 +32,10 @@ import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.core.weather.WeatherSyncResult
 import com.fitfolio.core.weather.WeatherSyncSource
 import com.fitfolio.feature.morningfeed.MorningFeedViewModel
+import com.fitfolio.feature.morningfeed.agent.ConstraintRepairPlan
+import com.fitfolio.feature.morningfeed.agent.ConstraintRepairRequest
+import com.fitfolio.feature.morningfeed.agent.MorningFeedConstraintRepairCoordinator
+import com.fitfolio.feature.morningfeed.agent.MorningFeedConstraintRepairProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -89,6 +96,11 @@ data class MannequinStudioUiState(
     val isRefreshingWeather: Boolean = false,
     val isSearchingCity: Boolean = false,
     val weatherStatusMessage: String? = null,
+    val constraintRepairQuery: String = "",
+    val isRepairingConstraints: Boolean = false,
+    val activeRepairPlan: ConstraintRepairPlan? = null,
+    val isRepairRuleSaved: Boolean = false,
+    val activeTasteRules: List<TasteRule> = emptyList(),
 )
 
 private data class StudioSeedRequest(
@@ -123,6 +135,10 @@ private data class StudioControlsState(
     val isSearchingCity: Boolean = false,
     val weatherStatusMessage: String? = null,
     val optimisticRatingsByKey: Map<String, OutfitRatingLevel?> = emptyMap(),
+    val constraintRepairQuery: String = "",
+    val isRepairingConstraints: Boolean = false,
+    val activeRepairPlan: ConstraintRepairPlan? = null,
+    val isRepairRuleSaved: Boolean = false,
 )
 
 private data class StudioTasteSnapshot(
@@ -130,6 +146,7 @@ private data class StudioTasteSnapshot(
     val profiles: List<UserColorProfile>,
     val tasteModel: UserTasteModelState?,
     val recentLogs: List<OutfitLog>,
+    val activeTasteRules: List<TasteRule>,
 )
 
 private data class StudioClosetSnapshot(
@@ -141,6 +158,7 @@ private data class StudioClosetSnapshot(
     val embeddingsByGarmentId: Map<String, GarmentEmbedding> = emptyMap(),
     val tasteModel: UserTasteModelState? = null,
     val persistedRatingsByKey: Map<String, OutfitRatingLevel> = emptyMap(),
+    val activeTasteRules: List<TasteRule> = emptyList(),
 )
 
 @HiltViewModel
@@ -152,6 +170,9 @@ class MannequinStudioViewModel internal constructor(
     private val weatherRepository: WeatherRepository? = null,
     private val neuralScorer: NeuralCompatibilityScorer? = null,
     private val random: Random = Random.Default,
+    edgeAiAdvisor: EdgeAiAdvisor? = null,
+    constraintRepairProviders: Set<MorningFeedConstraintRepairProvider> = emptySet(),
+    counterfactualEngine: AtelierCounterfactualEngine = AtelierCounterfactualEngine.Default,
 ) : ViewModel() {
 
     @Inject
@@ -159,6 +180,8 @@ class MannequinStudioViewModel internal constructor(
         repository: WardrobeRepository,
         weatherRepository: WeatherRepository,
         neuralScorer: NeuralCompatibilityScorer,
+        edgeAiAdvisor: EdgeAiAdvisor,
+        constraintRepairProviders: Set<@JvmSuppressWildcards MorningFeedConstraintRepairProvider>,
     ) : this(
         repository = repository,
         scoringEngine = OutfitScoringEngine.Default,
@@ -167,6 +190,16 @@ class MannequinStudioViewModel internal constructor(
         weatherRepository = weatherRepository,
         neuralScorer = neuralScorer,
         random = Random.Default,
+        edgeAiAdvisor = edgeAiAdvisor,
+        constraintRepairProviders = constraintRepairProviders,
+        counterfactualEngine = AtelierCounterfactualEngine.Default,
+    )
+
+    private val repairCoordinator = MorningFeedConstraintRepairCoordinator(
+        providers = constraintRepairProviders,
+        edgeAiAdvisor = edgeAiAdvisor,
+        scoringEngine = scoringEngine,
+        counterfactualEngine = counterfactualEngine,
     )
 
     private val controls = MutableStateFlow(StudioControlsState(selectedLane = initialLane))
@@ -188,12 +221,14 @@ class MannequinStudioViewModel internal constructor(
         repository.observeColorProfiles(),
         repository.observeUserTasteModel(),
         repository.observeRecentLogs(RECENT_LOGS_LIMIT),
-    ) { edges, profiles, tasteModel, recentLogs ->
+        repository.observeActiveTasteRules(),
+    ) { edges, profiles, tasteModel, recentLogs, activeTasteRules ->
         StudioTasteSnapshot(
             edges = edges,
             profiles = profiles,
             tasteModel = tasteModel,
             recentLogs = recentLogs,
+            activeTasteRules = activeTasteRules,
         )
     }
 
@@ -223,6 +258,7 @@ class MannequinStudioViewModel internal constructor(
             embeddingsByGarmentId = embeddings,
             tasteModel = taste.tasteModel,
             persistedRatingsByKey = reconstructPersistedRatings(taste.recentLogs),
+            activeTasteRules = taste.activeTasteRules,
         )
     }
 
@@ -407,6 +443,11 @@ class MannequinStudioViewModel internal constructor(
             isRefreshingWeather = ctrl.isRefreshingWeather,
             isSearchingCity = ctrl.isSearchingCity,
             weatherStatusMessage = ctrl.weatherStatusMessage,
+            constraintRepairQuery = ctrl.constraintRepairQuery,
+            isRepairingConstraints = ctrl.isRepairingConstraints,
+            activeRepairPlan = ctrl.activeRepairPlan,
+            isRepairRuleSaved = ctrl.isRepairRuleSaved,
+            activeTasteRules = snapshot.activeTasteRules,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1085,6 +1126,144 @@ class MannequinStudioViewModel internal constructor(
         controls.update { it.copy(feedbackBanner = null) }
     }
 
+    fun updateConstraintRepairQuery(query: String) {
+        val sanitized = query.filterNot { it.isISOControl() }.take(MAX_REPAIR_QUERY_LENGTH)
+        controls.update { it.copy(constraintRepairQuery = sanitized) }
+    }
+
+    fun submitConstraintRepair() {
+        val ctrl = controls.value
+        if (ctrl.isRepairingConstraints) return
+        val prompt = ctrl.constraintRepairQuery.trim()
+        if (prompt.isEmpty()) {
+            controls.update { it.copy(activeRepairPlan = null, isRepairRuleSaved = false) }
+            return
+        }
+        val snapshot = latestSnapshot ?: return
+        val now = clockMs()
+        val baseOutfit = uiState.value.activeOutfit
+        controls.update {
+            it.copy(
+                isRepairingConstraints = true,
+                feedbackBanner = null,
+                isRepairRuleSaved = false,
+            )
+        }
+        viewModelScope.launch {
+            val ctx = latestContext ?: buildScoringContext(
+                snapshot = snapshot,
+                lane = ctrl.selectedLane,
+                weather = snapshot.weather,
+                tasteState = snapshot.tasteModel,
+                nowEpochMs = now,
+            )
+            val plan = try {
+                repairCoordinator.repair(
+                    ConstraintRepairRequest(
+                        prompt = prompt,
+                        baseOutfit = baseOutfit,
+                        closet = snapshot.garments,
+                        context = ctx,
+                        activeTasteRules = snapshot.activeTasteRules,
+                    ),
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            controls.update { current ->
+                if (plan == null) {
+                    current.copy(
+                        isRepairingConstraints = false,
+                        activeRepairPlan = null,
+                        feedbackBanner = "No clean outfit matched \"$prompt\".",
+                    )
+                } else {
+                    current.copy(
+                        isRepairingConstraints = false,
+                        activeRepairPlan = plan,
+                        isRepairRuleSaved = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyRepairInStudio() {
+        val plan = controls.value.activeRepairPlan ?: return
+        val repaired = plan.proposal.candidateOutfit ?: return
+        val activeState = uiState.value
+        controls.update { current ->
+            val adjustedLocks = buildSet {
+                addAll(current.lockedSlots)
+                if (activeState.selectedTop?.id != repaired.top?.id) remove(GarmentSlot.TOP)
+                if (activeState.selectedBottom?.id != repaired.bottom?.id) remove(GarmentSlot.BOTTOM)
+                if (activeState.selectedOnePiece?.id != repaired.onePiece?.id) remove(GarmentSlot.ONE_PIECE)
+                if (activeState.selectedFootwear?.id != repaired.footwear.id) remove(GarmentSlot.FOOTWEAR)
+                if (activeState.selectedLayer?.id != repaired.layer?.id) remove(GarmentSlot.LAYER)
+                if (activeState.selectedAccessory?.id != repaired.accessory?.id) remove(GarmentSlot.ACCESSORY)
+            }
+            current.copy(
+                selectedLane = plan.parsedLane,
+                isOnePieceMode = repaired.isOnePiece,
+                selectedTopId = repaired.top?.id,
+                selectedBottomId = repaired.bottom?.id,
+                selectedOnePieceId = repaired.onePiece?.id,
+                selectedFootwearId = repaired.footwear.id,
+                selectedLayerId = repaired.layer?.id,
+                selectedAccessoryId = repaired.accessory?.id,
+                lockedSlots = adjustedLocks,
+                activeRepairPlan = null,
+                isRepairRuleSaved = false,
+                neverPairTarget = null,
+                feedbackBanner = "Applied repaired outfit in Studio.",
+            )
+        }
+    }
+
+    fun saveRepairTasteRule() {
+        val rule = controls.value.activeRepairPlan?.suggestedRule ?: return
+        if (controls.value.isSubmittingFeedback) return
+        val now = clockMs()
+        controls.update { it.copy(isSubmittingFeedback = true, feedbackBanner = null) }
+        viewModelScope.launch {
+            try {
+                repository.upsertTasteRule(
+                    rule.copy(
+                        createdAtEpochMs = now,
+                        updatedAtEpochMs = now,
+                    ),
+                )
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        isRepairRuleSaved = true,
+                        feedbackBanner = "Saved rule: ${rule.description}.",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        feedbackBanner = "Could not save styling rule.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissConstraintRepair() {
+        controls.update {
+            it.copy(
+                activeRepairPlan = null,
+                isRepairRuleSaved = false,
+            )
+        }
+    }
+
     private suspend fun executeWeatherSync(block: suspend () -> WeatherSyncResult) {
         controls.update { it.copy(isRefreshingWeather = true) }
         try {
@@ -1173,6 +1352,7 @@ class MannequinStudioViewModel internal constructor(
 
     internal companion object {
         private const val RECENT_LOGS_LIMIT = 200
+        private const val MAX_REPAIR_QUERY_LENGTH = 160
         internal const val MIN_RANDOMIZE_RULE_SCORE = 75.0
         internal const val RANDOMIZE_POOL_LIMIT = 20
         private const val RANDOMIZE_EVAL_FETCH_LIMIT = 100

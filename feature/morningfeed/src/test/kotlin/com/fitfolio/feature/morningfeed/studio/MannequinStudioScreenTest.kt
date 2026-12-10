@@ -6,17 +6,22 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import com.fitfolio.feature.morningfeed.FakeMorningFeedRepository
@@ -309,5 +314,88 @@ class MannequinStudioScreenTest {
         composeRule.onNodeWithTag("studio_lock_ACCESSORY").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Unlock Accessory").assertIsDisplayed()
+    }
+
+    @Test
+    fun studioInlineConstraintRepairRendersDiffRowsAndAppliesOnExplicitTap() {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_nvy", "Navy Oxford", GarmentSlot.TOP, subCategory = "Oxford Button-Down", primaryColor = ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("b_bge", "Beige Korean Trousers", GarmentSlot.BOTTOM, subCategory = "Tailored Trousers", primaryColor = ColorBucket.BEIGE_KHAKI, formality = 4, fabric = FabricClass.WOOL, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_snk", "White Court Sneakers", GarmentSlot.FOOTWEAR, subCategory = "Minimalist Sneaker", primaryColor = ColorBucket.WHITE, formality = 3, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_oxf", "Espresso Leather Oxford", GarmentSlot.FOOTWEAR, subCategory = "Dress Oxford", primaryColor = ColorBucket.BROWN_TAN, formality = 4, fabric = FabricClass.LEATHER_DRESS, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("l_crm", "Cream Linen Overshirt", GarmentSlot.LAYER, subCategory = "Overshirt / Shacket", primaryColor = ColorBucket.OFF_WHITE_CREAM, formality = 3, fabric = FabricClass.OXFORD_POPLIN, warmth = WarmthTier.MID, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialWeather = WeatherContext(tempC = 22.0, apparentTempC = 22.0, precipProb = 5.0),
+        )
+        val vm = MannequinStudioViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.REGULAR,
+        )
+        vm.initialize(
+            seedTopId = "t_nvy",
+            seedBottomId = "b_bge",
+            seedFootwearId = "s_snk",
+            seedLayerId = "l_crm",
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MannequinStudioScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onToggleOpenLayerOverlay = vm::toggleOpenLayerOverlay,
+                    onSlotPageSettled = vm::onSlotPageSettled,
+                    onToggleSlotLock = vm::toggleSlotLock,
+                    onRandomizeClean = vm::randomizeClean,
+                    onRateOutfit = vm::onRateOutfit,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onDismissBanner = vm::dismissBanner,
+                    onConstraintRepairQueryChange = vm::updateConstraintRepairQuery,
+                    onSubmitConstraintRepair = vm::submitConstraintRepair,
+                    onApplyRepairInStudio = vm::applyRepairInStudio,
+                    onSaveRepairRule = vm::saveRepairTasteRule,
+                    onDismissConstraintRepair = vm::dismissConstraintRepair,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Active: ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("studio_constraint_repair_input").performScrollTo().performTextInput(
+            "Client pitch at 10 AM, humid outside, then AC train, NO sneakers, keep cream overshirt",
+        )
+        composeRule.onNodeWithTag("studio_constraint_repair_submit").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("constraint_repair_apply_button").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("constraint_repair_diff_list").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("curated", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("magic", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("$0", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("constraint_repair_apply_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            vm.uiState.value.selectedFootwear?.id == "s_oxf" &&
+                vm.uiState.value.selectedLayer?.id == "l_crm"
+        }
+        assertEquals(OccasionLane.COLLEGE, vm.uiState.value.selectedLane)
+        assertEquals(0, repo.woreCalls)
     }
 }

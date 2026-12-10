@@ -3,6 +3,8 @@ package com.fitfolio.feature.morningfeed
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitfolio.core.database.repository.WardrobeRepository
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
 import com.fitfolio.core.model.FavoriteOutfit
@@ -19,11 +21,13 @@ import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.ScoringContext
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.UserTasteModelState
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
 import com.fitfolio.core.model.WildcardContextResult
+import com.fitfolio.core.scoring.AtelierCounterfactualEngine
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.scoring.PersonalTasteBandit
 import com.fitfolio.core.scoring.TasteGraphEngine
@@ -37,8 +41,14 @@ import com.fitfolio.core.weather.WeatherLocation
 import com.fitfolio.core.weather.WeatherRepository
 import com.fitfolio.core.weather.WeatherSyncResult
 import com.fitfolio.core.weather.WeatherSyncSource
+import com.fitfolio.feature.morningfeed.agent.ConstraintRepairPlan
+import com.fitfolio.feature.morningfeed.agent.ConstraintRepairRequest
+import com.fitfolio.feature.morningfeed.agent.MorningFeedConstraintRepairCoordinator
+import com.fitfolio.feature.morningfeed.agent.MorningFeedConstraintRepairProvider
+import com.fitfolio.feature.morningfeed.agent.TasteRuleMatcher
 import com.fitfolio.feature.morningfeed.calendar.CalendarDateUtil
 import com.fitfolio.feature.morningfeed.calendar.OutfitSlotResolver
+import com.fitfolio.feature.morningfeed.workers.LaundryUnblockEvaluator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -90,6 +100,15 @@ data class MorningFeedUiState(
     val plannedForTodayKey: String? = null,
     val plannedForTodayLane: OccasionLane? = null,
     val favoriteOutfitKeys: Set<String> = emptySet(),
+    val constraintRepairQuery: String = "",
+    val isRepairingConstraints: Boolean = false,
+    val activeRepairPlan: ConstraintRepairPlan? = null,
+    val repairAnchorLabel: String? = null,
+    val isRepairRuleSaved: Boolean = false,
+    val isCheckingLaundryUnblock: Boolean = false,
+    val hasLaundryItems: Boolean = false,
+    val pendingBriefings: List<AgentBriefing> = emptyList(),
+    val activeTasteRules: List<TasteRule> = emptyList(),
 )
 
 private data class FeedControlsState(
@@ -112,6 +131,12 @@ private data class FeedControlsState(
     val isApplyingWildcard: Boolean = false,
     val pinnedSwaps: List<SwappedLookPin> = emptyList(),
     val optimisticRatingsByKey: Map<String, OutfitRatingLevel?> = emptyMap(),
+    val constraintRepairQuery: String = "",
+    val isRepairingConstraints: Boolean = false,
+    val activeRepairPlan: ConstraintRepairPlan? = null,
+    val repairAnchorOutfit: OutfitCandidate? = null,
+    val isRepairRuleSaved: Boolean = false,
+    val isCheckingLaundryUnblock: Boolean = false,
 )
 
 private data class FeedTasteSnapshot(
@@ -124,6 +149,8 @@ private data class FeedTasteSnapshot(
 private data class FeedPlanAndFavoritesSnapshot(
     val plannedOutfits: List<PlannedOutfit>,
     val favorites: List<FavoriteOutfit>,
+    val pendingBriefings: List<AgentBriefing>,
+    val activeTasteRules: List<TasteRule>,
 )
 
 private data class FeedClosetSnapshot(
@@ -137,6 +164,8 @@ private data class FeedClosetSnapshot(
     val persistedRatingsByKey: Map<String, OutfitRatingLevel> = emptyMap(),
     val plannedOutfits: List<PlannedOutfit> = emptyList(),
     val favorites: List<FavoriteOutfit> = emptyList(),
+    val pendingBriefings: List<AgentBriefing> = emptyList(),
+    val activeTasteRules: List<TasteRule> = emptyList(),
 )
 
 @HiltViewModel
@@ -149,6 +178,8 @@ class MorningFeedViewModel internal constructor(
     private val neuralScorer: NeuralCompatibilityScorer? = null,
     private val edgeAiAdvisor: EdgeAiAdvisor? = null,
     private val timeZone: TimeZone = TimeZone.getDefault(),
+    constraintRepairProviders: Set<MorningFeedConstraintRepairProvider> = emptySet(),
+    private val counterfactualEngine: AtelierCounterfactualEngine = AtelierCounterfactualEngine.Default,
 ) : ViewModel() {
 
     @Inject
@@ -157,6 +188,7 @@ class MorningFeedViewModel internal constructor(
         weatherRepository: WeatherRepository,
         neuralScorer: NeuralCompatibilityScorer,
         edgeAiAdvisor: EdgeAiAdvisor,
+        constraintRepairProviders: Set<@JvmSuppressWildcards MorningFeedConstraintRepairProvider>,
     ) : this(
         repository = repository,
         scoringEngine = OutfitScoringEngine.Default,
@@ -166,6 +198,15 @@ class MorningFeedViewModel internal constructor(
         neuralScorer = neuralScorer,
         edgeAiAdvisor = edgeAiAdvisor,
         timeZone = TimeZone.getDefault(),
+        constraintRepairProviders = constraintRepairProviders,
+        counterfactualEngine = AtelierCounterfactualEngine.Default,
+    )
+
+    private val repairCoordinator = MorningFeedConstraintRepairCoordinator(
+        providers = constraintRepairProviders,
+        edgeAiAdvisor = edgeAiAdvisor,
+        scoringEngine = scoringEngine,
+        counterfactualEngine = counterfactualEngine,
     )
 
     private val controls = MutableStateFlow(FeedControlsState(selectedLane = initialLane))
@@ -211,10 +252,14 @@ class MorningFeedViewModel internal constructor(
     private val planAndFavFlow = combine(
         repository.observePlannedOutfits(),
         repository.observeFavoriteOutfits(),
-    ) { plannedOutfits, favorites ->
+        repository.observePendingAgentBriefings(),
+        repository.observeActiveTasteRules(),
+    ) { plannedOutfits, favorites, pendingBriefings, activeTasteRules ->
         FeedPlanAndFavoritesSnapshot(
             plannedOutfits = plannedOutfits,
             favorites = favorites,
+            pendingBriefings = pendingBriefings,
+            activeTasteRules = activeTasteRules,
         )
     }
 
@@ -247,6 +292,8 @@ class MorningFeedViewModel internal constructor(
             persistedRatingsByKey = reconstructPersistedRatings(taste.recentLogs),
             plannedOutfits = planAndFav.plannedOutfits,
             favorites = planAndFav.favorites,
+            pendingBriefings = planAndFav.pendingBriefings,
+            activeTasteRules = planAndFav.activeTasteRules,
         )
     }
 
@@ -285,7 +332,19 @@ class MorningFeedViewModel internal constructor(
 
         val confirmedGarments = snapshot.garments.filterNot { it.isDraft }
         val confirmedById = confirmedGarments.associateBy { it.id }
-        val candidateCloset = applyWildcardGarmentFilter(confirmedGarments, wildcard)
+        val ruleFilteredCloset = TasteRuleMatcher.filterExcludedGarments(
+            garments = confirmedGarments,
+            rules = snapshot.activeTasteRules,
+            lane = ctrl.selectedLane,
+        )
+        val candidateCloset = applyWildcardGarmentFilter(ruleFilteredCloset, wildcard)
+        val activePendingBriefings = snapshot.pendingBriefings.filter { briefing ->
+            briefing.status == AgentBriefingStatus.PENDING &&
+                (briefing.expiresAtEpochMs == null || briefing.expiresAtEpochMs!! > now)
+        }
+        val hasLaundryItems = confirmedGarments.any {
+            it.isOnCooldown(now) && it.supportsLane(ctrl.selectedLane)
+        }
         val result = scoringEngine.generateOutfits(
             garments = candidateCloset,
             context = scoringContext,
@@ -390,6 +449,15 @@ class MorningFeedViewModel internal constructor(
             plannedForTodayKey = promotedTodayKey,
             plannedForTodayLane = if (promotedToday != null) todayPlan.lane else null,
             favoriteOutfitKeys = favoriteKeys,
+            constraintRepairQuery = ctrl.constraintRepairQuery,
+            isRepairingConstraints = ctrl.isRepairingConstraints,
+            activeRepairPlan = ctrl.activeRepairPlan,
+            repairAnchorLabel = ctrl.repairAnchorOutfit?.let { LookArchetypeNamer.describe(it, ctrl.selectedLane).title },
+            isRepairRuleSaved = ctrl.isRepairRuleSaved,
+            isCheckingLaundryUnblock = ctrl.isCheckingLaundryUnblock,
+            hasLaundryItems = hasLaundryItems,
+            pendingBriefings = activePendingBriefings,
+            activeTasteRules = snapshot.activeTasteRules,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1056,6 +1124,340 @@ class MorningFeedViewModel internal constructor(
 
     fun dismissBanner() {
         controls.update { it.copy(feedbackBanner = null) }
+    }
+
+    fun updateConstraintRepairQuery(query: String) {
+        val sanitized = query.filterNot { it.isISOControl() }.take(MAX_WILDCARD_QUERY_LENGTH)
+        controls.update { it.copy(constraintRepairQuery = sanitized) }
+    }
+
+    fun anchorConstraintRepairToOutfit(outfit: OutfitCandidate?) {
+        controls.update { it.copy(repairAnchorOutfit = outfit) }
+    }
+
+    fun submitConstraintRepair(fallbackAnchorOutfit: OutfitCandidate? = null) {
+        val ctrl = controls.value
+        if (ctrl.isRepairingConstraints) return
+        val prompt = ctrl.constraintRepairQuery.trim()
+        if (prompt.isEmpty()) {
+            controls.update { it.copy(activeRepairPlan = null, isRepairRuleSaved = false) }
+            return
+        }
+        val snapshot = latestSnapshot ?: return
+        val now = clockMs()
+        val baseOutfit = ctrl.repairAnchorOutfit ?: fallbackAnchorOutfit ?: uiState.value.outfits.firstOrNull()
+        controls.update {
+            it.copy(
+                isRepairingConstraints = true,
+                feedbackBanner = null,
+                isRepairRuleSaved = false,
+            )
+        }
+        viewModelScope.launch {
+            val ctx = latestContext ?: buildScoringContext(
+                snapshot = snapshot,
+                ctrl = ctrl,
+                weather = snapshot.weather,
+                tasteState = snapshot.tasteModel,
+                nowEpochMs = now,
+            )
+            val plan = try {
+                repairCoordinator.repair(
+                    ConstraintRepairRequest(
+                        prompt = prompt,
+                        baseOutfit = baseOutfit,
+                        closet = snapshot.garments,
+                        context = ctx,
+                        activeTasteRules = snapshot.activeTasteRules,
+                    ),
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            controls.update { current ->
+                if (plan == null) {
+                    current.copy(
+                        isRepairingConstraints = false,
+                        activeRepairPlan = null,
+                        feedbackBanner = "No clean outfit matched \"$prompt\".",
+                    )
+                } else {
+                    current.copy(
+                        isRepairingConstraints = false,
+                        activeRepairPlan = plan,
+                        isRepairRuleSaved = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissConstraintRepair() {
+        controls.update {
+            it.copy(
+                activeRepairPlan = null,
+                repairAnchorOutfit = null,
+                isRepairRuleSaved = false,
+            )
+        }
+    }
+
+    fun saveRepairTasteRule() {
+        val rule = controls.value.activeRepairPlan?.suggestedRule ?: return
+        if (controls.value.isSubmittingFeedback) return
+        val now = clockMs()
+        controls.update { it.copy(isSubmittingFeedback = true, feedbackBanner = null) }
+        viewModelScope.launch {
+            try {
+                repository.upsertTasteRule(
+                    rule.copy(
+                        createdAtEpochMs = now,
+                        updatedAtEpochMs = now,
+                    ),
+                )
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        isRepairRuleSaved = true,
+                        feedbackBanner = "Saved rule: ${rule.description}.",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        feedbackBanner = "Could not save styling rule.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun runLaundryUnblockCheck() {
+        if (controls.value.isCheckingLaundryUnblock) return
+        val ctrl = controls.value
+        val snapshot = latestSnapshot
+        val now = clockMs()
+        controls.update { it.copy(isCheckingLaundryUnblock = true, feedbackBanner = null) }
+        viewModelScope.launch {
+            try {
+                val report = LaundryUnblockEvaluator.evaluateAndPersist(
+                    repository = repository,
+                    lane = ctrl.selectedLane,
+                    weather = snapshot?.weather,
+                    nowEpochMs = now,
+                    forcePersist = true,
+                    counterfactualEngine = counterfactualEngine,
+                )
+                controls.update { current ->
+                    current.copy(
+                        isCheckingLaundryUnblock = false,
+                        feedbackBanner = if (report.bestCandidate == null) {
+                            "No laundry bottlenecks found in ${ctrl.selectedLane.displayName}."
+                        } else {
+                            current.feedbackBanner
+                        },
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isCheckingLaundryUnblock = false,
+                        feedbackBanner = "Could not evaluate laundry bottlenecks.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun markBriefingGarmentsClean(briefing: AgentBriefing) {
+        if (controls.value.isSubmittingFeedback) return
+        val ids = briefing.targetGarmentIds.ifEmpty {
+            briefing.diffMutations.mapNotNull { it.nextGarmentId ?: it.previousGarmentId }.distinct()
+        }
+        if (ids.isEmpty()) return
+        val now = clockMs()
+        controls.update { it.copy(isSubmittingFeedback = true, feedbackBanner = null) }
+        viewModelScope.launch {
+            try {
+                for (id in ids) {
+                    repository.markCleanNow(id)
+                }
+                repository.updateAgentBriefingStatus(
+                    id = briefing.id,
+                    status = AgentBriefingStatus.APPLIED,
+                    nowEpochMs = now,
+                )
+                val names = ids.mapNotNull { id -> latestSnapshot?.garments?.firstOrNull { it.id == id }?.name }
+                val label = if (names.isNotEmpty()) names.joinToString(" + ") else "${ids.size} piece(s)"
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        pinnedSwaps = emptyList(),
+                        feedbackBanner = "Marked clean: $label.",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        feedbackBanner = "Could not mark garments clean.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun resolveWeatherBriefingOutfit(briefing: AgentBriefing): OutfitCandidate? {
+        val snapshot = latestSnapshot ?: return null
+        val now = clockMs()
+        val confirmedGarments = snapshot.garments.filterNot { it.isDraft }
+        val byId = confirmedGarments.associateBy { it.id }
+        val targetDate = briefing.targetDateIso ?: CalendarDateUtil.epochMsToIsoDate(now, timeZone)
+        val plan = snapshot.plannedOutfits.firstOrNull { it.dateIso == targetDate }
+        val lane = plan?.lane ?: controls.value.selectedLane
+
+        var topId = plan?.topId
+        var bottomId = plan?.bottomId
+        var onePieceId = plan?.onePieceId
+        var footwearId = plan?.footwearId
+        var layerId = plan?.layerId
+        var accessoryId = plan?.accessoryIds?.firstOrNull()
+
+        for (mutation in briefing.diffMutations) {
+            when (mutation.slot) {
+                GarmentSlot.TOP -> {
+                    topId = mutation.nextGarmentId
+                    if (topId != null) onePieceId = null
+                }
+                GarmentSlot.BOTTOM -> {
+                    bottomId = mutation.nextGarmentId
+                    if (bottomId != null) onePieceId = null
+                }
+                GarmentSlot.ONE_PIECE -> {
+                    onePieceId = mutation.nextGarmentId
+                    if (onePieceId != null) {
+                        topId = null
+                        bottomId = null
+                    }
+                }
+                GarmentSlot.FOOTWEAR -> footwearId = mutation.nextGarmentId ?: footwearId
+                GarmentSlot.LAYER -> layerId = mutation.nextGarmentId
+                GarmentSlot.ACCESSORY -> accessoryId = mutation.nextGarmentId
+                null -> Unit
+            }
+        }
+
+        if (footwearId == null || (onePieceId == null && (topId == null || bottomId == null))) {
+            for (id in briefing.targetGarmentIds) {
+                val g = byId[id] ?: continue
+                when (g.slot) {
+                    GarmentSlot.ONE_PIECE -> if (onePieceId == null) onePieceId = g.id
+                    GarmentSlot.TOP -> if (topId == null && onePieceId == null) topId = g.id
+                    GarmentSlot.BOTTOM -> if (bottomId == null && onePieceId == null) bottomId = g.id
+                    GarmentSlot.FOOTWEAR -> if (footwearId == null) footwearId = g.id
+                    GarmentSlot.LAYER -> if (layerId == null) layerId = g.id
+                    GarmentSlot.ACCESSORY -> if (accessoryId == null) accessoryId = g.id
+                }
+            }
+        }
+
+        val resolvedFootwearId = footwearId ?: return null
+        val ctx = (latestContext ?: ScoringContext(lane = lane, weather = snapshot.weather, nowEpochMs = now))
+            .copy(lane = lane)
+
+        return OutfitSlotResolver.resolveCandidateIfCleanAndPresent(
+            topId = topId,
+            bottomId = bottomId,
+            onePieceId = onePieceId,
+            footwearId = resolvedFootwearId,
+            layerId = layerId,
+            accessoryIds = listOfNotNull(accessoryId),
+            lane = lane,
+            confirmedCloset = confirmedGarments,
+            confirmedById = byId,
+            scoringEngine = scoringEngine,
+            scoringContext = ctx,
+            neuralScorer = neuralScorer,
+            nowEpochMs = now,
+        )
+    }
+
+    fun applyWeatherBriefingToPlan(briefing: AgentBriefing) {
+        if (controls.value.isSubmittingFeedback) return
+        val repaired = resolveWeatherBriefingOutfit(briefing)
+        if (repaired == null) {
+            controls.update {
+                it.copy(feedbackBanner = "No weather-safe clean replacement available to update plan.")
+            }
+            return
+        }
+        val now = clockMs()
+        val targetDate = briefing.targetDateIso ?: CalendarDateUtil.epochMsToIsoDate(now, timeZone)
+        val existingPlan = latestSnapshot?.plannedOutfits?.firstOrNull { it.dateIso == targetDate }
+        val lane = existingPlan?.lane ?: controls.value.selectedLane
+
+        controls.update { it.copy(isSubmittingFeedback = true, feedbackBanner = null) }
+        viewModelScope.launch {
+            try {
+                repository.upsertPlannedOutfit(
+                    PlannedOutfit(
+                        dateIso = targetDate,
+                        lane = lane,
+                        topId = repaired.top?.id,
+                        bottomId = repaired.bottom?.id,
+                        onePieceId = repaired.onePiece?.id,
+                        footwearId = repaired.footwear.id,
+                        layerId = repaired.layer?.id,
+                        accessoryIds = listOfNotNull(repaired.accessory?.id),
+                        notes = "Updated for weather shift",
+                        createdAtEpochMs = now,
+                    ),
+                )
+                repository.updateAgentBriefingStatus(
+                    id = briefing.id,
+                    status = AgentBriefingStatus.APPLIED,
+                    nowEpochMs = now,
+                )
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        pinnedSwaps = emptyList(),
+                        feedbackBanner = "Updated plan for $targetDate.",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                controls.update {
+                    it.copy(
+                        isSubmittingFeedback = false,
+                        feedbackBanner = "Could not update today's plan.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissAgentBriefing(briefing: AgentBriefing) {
+        val now = clockMs()
+        viewModelScope.launch {
+            runCatching {
+                repository.updateAgentBriefingStatus(
+                    id = briefing.id,
+                    status = AgentBriefingStatus.DISMISSED,
+                    nowEpochMs = now,
+                )
+            }
+        }
     }
 
     private suspend fun buildScoringContext(

@@ -87,6 +87,7 @@ import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
+import com.fitfolio.feature.morningfeed.agent.ConstraintRepairPanel
 import kotlin.math.roundToInt
 
 @Composable
@@ -148,6 +149,11 @@ fun MannequinStudioRoute(
         onCitySearchQueryChange = viewModel::updateCitySearchQuery,
         onSelectSearchedCity = viewModel::selectSearchedCity,
         onToggleOnePieceMode = viewModel::toggleOnePieceMode,
+        onConstraintRepairQueryChange = viewModel::updateConstraintRepairQuery,
+        onSubmitConstraintRepair = viewModel::submitConstraintRepair,
+        onApplyRepairInStudio = viewModel::applyRepairInStudio,
+        onSaveRepairRule = viewModel::saveRepairTasteRule,
+        onDismissConstraintRepair = viewModel::dismissConstraintRepair,
         modifier = modifier,
     )
 }
@@ -177,6 +183,11 @@ fun MannequinStudioScreen(
     onCitySearchQueryChange: ((String) -> Unit)? = null,
     onSelectSearchedCity: ((Int) -> Unit)? = null,
     onToggleOnePieceMode: ((Boolean) -> Unit)? = null,
+    onConstraintRepairQueryChange: ((String) -> Unit)? = null,
+    onSubmitConstraintRepair: (() -> Unit)? = null,
+    onApplyRepairInStudio: (() -> Unit)? = null,
+    onSaveRepairRule: (() -> Unit)? = null,
+    onDismissConstraintRepair: (() -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
@@ -570,6 +581,22 @@ fun MannequinStudioScreen(
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                 )
                             }
+                        }
+
+                        if (onSubmitConstraintRepair != null || uiState.activeRepairPlan != null) {
+                            ConstraintRepairPanel(
+                                query = uiState.constraintRepairQuery,
+                                isRepairing = uiState.isRepairingConstraints,
+                                activePlan = uiState.activeRepairPlan,
+                                isRuleSaved = uiState.isRepairRuleSaved,
+                                onQueryChange = { onConstraintRepairQueryChange?.invoke(it) },
+                                onSubmitRepair = { onSubmitConstraintRepair?.invoke() },
+                                onApplyInStudio = { onApplyRepairInStudio?.invoke() },
+                                onDismissPlan = { onDismissConstraintRepair?.invoke() },
+                                onSaveRule = onSaveRepairRule,
+                                inputTestTag = "studio_constraint_repair_input",
+                                submitTestTag = "studio_constraint_repair_submit",
+                            )
                         }
                     }
                 }

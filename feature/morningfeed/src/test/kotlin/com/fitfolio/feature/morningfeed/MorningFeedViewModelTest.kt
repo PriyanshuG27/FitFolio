@@ -1,6 +1,10 @@
 package com.fitfolio.feature.morningfeed
 
 import com.fitfolio.core.database.util.Float16Codec
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
+import com.fitfolio.core.model.AgentDiffMutation
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.EdgeAiAdvisor
 import com.fitfolio.core.model.EdgeAiCapability
@@ -20,7 +24,9 @@ import com.fitfolio.core.model.PairEdge
 import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.StylingTipResult
+import com.fitfolio.core.model.TasteRule
 import com.fitfolio.core.model.UserTasteModelState
+import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextRequest
 import com.fitfolio.core.model.WildcardContextResult
@@ -861,6 +867,172 @@ class MorningFeedViewModelTest {
         advanceUntilIdle()
         assertEquals(1, repo.neverPairCalls)
         assertTrue(vm.uiState.value.outfits.none { it.onePiece?.id == onePieceId && it.footwear.id == neverTarget.footwear.id })
+    }
+
+    @Test
+    fun compoundConstraintRepairProducesDiffPlanWithoutSilentWrites() = runTest {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_nvy", "Navy Oxford", GarmentSlot.TOP, subCategory = "Oxford Button-Down", primaryColor = ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("b_bge", "Beige Korean Trousers", GarmentSlot.BOTTOM, subCategory = "Tailored Trousers", primaryColor = ColorBucket.BEIGE_KHAKI, formality = 4, fabric = FabricClass.WOOL, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_snk", "White Court Sneakers", GarmentSlot.FOOTWEAR, subCategory = "Minimalist Sneaker", primaryColor = ColorBucket.WHITE, formality = 3, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_oxf", "Espresso Leather Oxford", GarmentSlot.FOOTWEAR, subCategory = "Dress Oxford", primaryColor = ColorBucket.BROWN_TAN, formality = 4, fabric = FabricClass.LEATHER_DRESS, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("l_crm", "Cream Linen Overshirt", GarmentSlot.LAYER, subCategory = "Overshirt / Shacket", primaryColor = ColorBucket.OFF_WHITE_CREAM, formality = 3, fabric = FabricClass.OXFORD_POPLIN, warmth = WarmthTier.MID, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialWeather = WeatherContext(tempC = 22.0, apparentTempC = 22.0, precipProb = 5.0),
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.REGULAR,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val initialTopOutfit = vm.uiState.value.outfits.first().copy(
+            footwear = closet.first { it.id == "s_snk" },
+            layer = closet.first { it.id == "l_crm" },
+        )
+        vm.updateConstraintRepairQuery("Client pitch at 10 AM, humid outside, then AC train, NO sneakers, keep cream overshirt")
+        vm.submitConstraintRepair(initialTopOutfit)
+        advanceUntilIdle()
+
+        val plan = requireNotNull(vm.uiState.value.activeRepairPlan)
+        assertEquals(OccasionLane.COLLEGE, plan.parsedLane)
+        assertEquals("l_crm", plan.proposal.candidateOutfit?.layer?.id)
+        assertEquals("s_oxf", plan.proposal.candidateOutfit?.footwear?.id)
+        assertTrue(plan.proposal.mutations.isNotEmpty())
+        assertNotNull(plan.suggestedRule)
+        assertFalse(vm.uiState.value.isRepairRuleSaved)
+
+        // Zero silent DB mutations on repair analysis
+        assertEquals(0, repo.upsertTasteRuleCalls)
+        assertEquals(0, repo.woreCalls)
+        assertEquals(0, repo.markCleanCalls.size)
+        assertTrue(repo.plannedOutfitsFlow.value.isEmpty())
+
+        // Explicit save rule persists only on click & filters matching lane
+        vm.saveRepairTasteRule()
+        advanceUntilIdle()
+        assertEquals(1, repo.upsertTasteRuleCalls)
+        assertTrue(vm.uiState.value.isRepairRuleSaved)
+
+        vm.selectLane(OccasionLane.COLLEGE)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.outfits.isNotEmpty())
+        assertTrue(vm.uiState.value.outfits.none { it.footwear.id == "s_snk" })
+    }
+
+    @Test
+    fun laundryUnblockAndWeatherBriefingRequireExplicitUserAction() = runTest {
+        val now = 1_700_000_000_000L
+        val utcZone = TimeZone.getTimeZone("UTC")
+        val todayIso = CalendarDateUtil.epochMsToIsoDate(now, utcZone)
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_nvy", "Navy Oxford", GarmentSlot.TOP, subCategory = "Oxford Button-Down", primaryColor = ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN, inLaundry = true),
+            MorningFeedFixtures.garment("t_blk", "Black Crew Tee", GarmentSlot.TOP, primaryColor = ColorBucket.BLACK, formality = 3, inLaundry = false),
+            MorningFeedFixtures.garment("b_bge", "Beige Korean Trousers", GarmentSlot.BOTTOM, subCategory = "Tailored Trousers", primaryColor = ColorBucket.BEIGE_KHAKI, formality = 3, inLaundry = false),
+            MorningFeedFixtures.garment("s_suede", "Camel Suede Loafer", GarmentSlot.FOOTWEAR, subCategory = "Loafer", primaryColor = ColorBucket.BROWN_TAN, formality = 3, fabric = FabricClass.LEATHER_SUEDE, rainSensitive = true, inLaundry = false),
+            MorningFeedFixtures.garment("s_wht", "White Court Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3, rainSensitive = false, inLaundry = false),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialWeather = WeatherContext(tempC = 22.0, apparentTempC = 22.0, precipProb = 75.0),
+            initialPlannedOutfits = listOf(
+                PlannedOutfit(
+                    dateIso = todayIso,
+                    lane = OccasionLane.COLLEGE,
+                    topId = "t_blk",
+                    bottomId = "b_bge",
+                    footwearId = "s_suede",
+                    createdAtEpochMs = now - 5_000L,
+                ),
+            ),
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { now },
+            timeZone = utcZone,
+            initialLane = OccasionLane.COLLEGE,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Run laundry check: persists briefing ONLY, zero markClean calls
+        vm.runLaundryUnblockCheck()
+        advanceUntilIdle()
+        assertEquals(0, repo.markCleanCalls.size)
+        val laundryBriefing = vm.uiState.value.pendingBriefings.firstOrNull {
+            it.type == AgentBriefingType.LAUNDRY_UNBLOCK
+        }
+        assertNotNull(laundryBriefing)
+        assertEquals(listOf("t_nvy"), laundryBriefing?.targetGarmentIds)
+
+        // Explicit [Mark Clean] tap cleans target and marks briefing APPLIED
+        vm.markBriefingGarmentsClean(requireNotNull(laundryBriefing))
+        advanceUntilIdle()
+        assertEquals(listOf("t_nvy"), repo.markCleanCalls)
+        assertTrue(
+            repo.updateAgentBriefingStatusCalls.any {
+                it.first == laundryBriefing.id && it.second == AgentBriefingStatus.APPLIED
+            },
+        )
+
+        // Seed WEATHER_SHIFT_ALERT briefing and test resolve + apply + dismiss
+        val weatherBriefing = AgentBriefing(
+            id = "weather_shift_$todayIso",
+            type = AgentBriefingType.WEATHER_SHIFT_ALERT,
+            status = AgentBriefingStatus.PENDING,
+            title = "Weather shift for today's College plan",
+            summary = "Rain (75%) conflicts with Camel Suede Loafer.",
+            actionLabel = "Apply in Studio",
+            targetDateIso = todayIso,
+            targetGarmentIds = listOf("s_wht"),
+            diffMutations = listOf(
+                AgentDiffMutation(
+                    actionLabel = "Swap Footwear",
+                    slot = GarmentSlot.FOOTWEAR,
+                    previousGarmentId = "s_suede",
+                    previousLabel = "Camel Suede Loafer",
+                    nextGarmentId = "s_wht",
+                    nextLabel = "White Court Sneaker",
+                    scoreDelta = 3.0,
+                    reason = "Dry replacement for 75% rain",
+                ),
+            ),
+            scoreImpact = 3.0,
+            createdAtEpochMs = now,
+            expiresAtEpochMs = now + 86_400_000L,
+        )
+        repo.upsertAgentBriefing(weatherBriefing)
+        advanceUntilIdle()
+
+        val resolved = vm.resolveWeatherBriefingOutfit(weatherBriefing)
+        assertEquals("s_wht", resolved?.footwear?.id)
+
+        vm.applyWeatherBriefingToPlan(weatherBriefing)
+        advanceUntilIdle()
+        assertEquals("s_wht", repo.getPlannedOutfit(todayIso)?.footwearId)
+        assertEquals(AgentBriefingStatus.APPLIED, repo.getAgentBriefing(weatherBriefing.id)?.status)
+
+        val extraBriefing = AgentBriefing(
+            id = "dismiss_me",
+            type = AgentBriefingType.LAUNDRY_UNBLOCK,
+            status = AgentBriefingStatus.PENDING,
+            title = "Optional check",
+            summary = "Dismiss check",
+            actionLabel = "Mark Clean",
+            targetGarmentIds = listOf("t_blk"),
+            createdAtEpochMs = now,
+        )
+        repo.upsertAgentBriefing(extraBriefing)
+        advanceUntilIdle()
+        vm.dismissAgentBriefing(extraBriefing)
+        advanceUntilIdle()
+        assertEquals(AgentBriefingStatus.DISMISSED, repo.getAgentBriefing(extraBriefing.id)?.status)
     }
 
     private class FakeWeatherRepository(

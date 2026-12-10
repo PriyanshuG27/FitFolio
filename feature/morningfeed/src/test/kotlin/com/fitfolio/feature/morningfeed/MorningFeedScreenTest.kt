@@ -20,11 +20,20 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.fitfolio.core.model.AgentBriefing
+import com.fitfolio.core.model.AgentBriefingStatus
+import com.fitfolio.core.model.AgentBriefingType
+import com.fitfolio.core.model.AgentDiffMutation
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.PlannedOutfit
+import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.model.WildcardContextResult
 import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.theme.DisplayStageMode
@@ -794,6 +803,226 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithText("coffee run").assertIsDisplayed()
         composeRule.onNodeWithTag("morning_feed_wildcard_loading").assertIsDisplayed()
         composeRule.onNodeWithText("Filter").assertDoesNotExist()
+    }
+
+    @Test
+    fun constraintRepairDiffRowsRenderApplyInStudioSaveRuleAndZeroBannedCopy() {
+        val closet = listOf(
+            MorningFeedFixtures.garment("t_nvy", "Navy Oxford", GarmentSlot.TOP, subCategory = "Oxford Button-Down", primaryColor = ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("b_bge", "Beige Korean Trousers", GarmentSlot.BOTTOM, subCategory = "Tailored Trousers", primaryColor = ColorBucket.BEIGE_KHAKI, formality = 4, fabric = FabricClass.WOOL, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_snk", "White Court Sneakers", GarmentSlot.FOOTWEAR, subCategory = "Minimalist Sneaker", primaryColor = ColorBucket.WHITE, formality = 3, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("s_oxf", "Espresso Leather Oxford", GarmentSlot.FOOTWEAR, subCategory = "Dress Oxford", primaryColor = ColorBucket.BROWN_TAN, formality = 4, fabric = FabricClass.LEATHER_DRESS, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+            MorningFeedFixtures.garment("l_crm", "Cream Linen Overshirt", GarmentSlot.LAYER, subCategory = "Overshirt / Shacket", primaryColor = ColorBucket.OFF_WHITE_CREAM, formality = 3, fabric = FabricClass.OXFORD_POPLIN, warmth = WarmthTier.MID, occasions = setOf(OccasionLane.COLLEGE, OccasionLane.REGULAR)),
+        )
+        val repo = FakeMorningFeedRepository(
+            initialGarments = closet,
+            initialWeather = WeatherContext(tempC = 22.0, apparentTempC = 22.0, precipProb = 5.0),
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+        var openedStudioOutfit: OutfitCandidate? = null
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onOpenStudio = { openedStudioOutfit = it },
+                    onConstraintRepairQueryChange = vm::updateConstraintRepairQuery,
+                    onSubmitConstraintRepair = vm::submitConstraintRepair,
+                    onAnchorConstraintRepair = vm::anchorConstraintRepairToOutfit,
+                    onDismissConstraintRepair = vm::dismissConstraintRepair,
+                    onSaveRepairRule = vm::saveRepairTasteRule,
+                    onRunLaundryUnblockCheck = vm::runLaundryUnblockCheck,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("constraint_repair_input").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("constraint_repair_input").performScrollTo().performTextInput(
+            "Client pitch at 10 AM, humid outside, then AC train, NO sneakers, keep cream overshirt",
+        )
+        composeRule.onNodeWithTag("constraint_repair_submit").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("constraint_repair_apply_button").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("constraint_repair_diff_list").assertIsDisplayed()
+        composeRule.onNodeWithText("Apply in Studio").assertIsDisplayed()
+        composeRule.onNodeWithText("Save Rule").assertIsDisplayed()
+        composeRule.onNodeWithText("curated", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("magic", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("$0", substring = true).assertDoesNotExist()
+
+        // Explicit [Save Rule] saves TasteRule
+        composeRule.onNodeWithTag("constraint_repair_save_rule_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("constraint_repair_rule_saved_label").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, repo.upsertTasteRuleCalls)
+
+        // Explicit [Apply in Studio] opens Studio seeded with repaired look
+        composeRule.onNodeWithTag("constraint_repair_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("s_oxf", openedStudioOutfit?.footwear?.id)
+        assertEquals("l_crm", openedStudioOutfit?.layer?.id)
+    }
+
+    @Test
+    fun agentBriefingStripsRenderLaundryMarkCleanAndWeatherUpdatePlanActions() {
+        val now = 1_700_000_000_000L
+        val utcZone = TimeZone.getTimeZone("UTC")
+        val todayIso = CalendarDateUtil.epochMsToIsoDate(now, utcZone)
+        val weatherBriefing = AgentBriefing(
+            id = "weather_shift_$todayIso",
+            type = AgentBriefingType.WEATHER_SHIFT_ALERT,
+            status = AgentBriefingStatus.PENDING,
+            title = "Weather shift for today's College plan",
+            summary = "Rain (80%) conflicts with Camel Suede Loafer.",
+            actionLabel = "Apply in Studio",
+            targetDateIso = todayIso,
+            targetGarmentIds = listOf("s_wht"),
+            diffMutations = listOf(
+                AgentDiffMutation(
+                    actionLabel = "Swap Footwear",
+                    slot = GarmentSlot.FOOTWEAR,
+                    previousGarmentId = "s_suede",
+                    previousLabel = "Camel Suede Loafer",
+                    nextGarmentId = "s_wht",
+                    nextLabel = "White Court Sneaker",
+                    scoreDelta = 3.0,
+                    reason = "Rain-safe replacement",
+                ),
+            ),
+            scoreImpact = 3.0,
+            createdAtEpochMs = now,
+        )
+        val laundryBriefing = AgentBriefing(
+            id = "laundry_unblock",
+            type = AgentBriefingType.LAUNDRY_UNBLOCK,
+            status = AgentBriefingStatus.PENDING,
+            title = "Unblock 2 high-match looks",
+            summary = "Wash Navy Oxford to unlock 2 looks >= 85 Match.",
+            actionLabel = "Mark Clean",
+            targetGarmentIds = listOf("t_nvy"),
+            diffMutations = listOf(
+                AgentDiffMutation(
+                    actionLabel = "Mark Clean",
+                    slot = GarmentSlot.TOP,
+                    nextGarmentId = "t_nvy",
+                    nextLabel = "Navy Oxford",
+                    scoreDelta = 6.0,
+                    reason = "Unlocks 2 looks (>= 85)",
+                ),
+            ),
+            scoreImpact = 6.0,
+            createdAtEpochMs = now - 1_000L,
+        )
+
+        val repo = FakeMorningFeedRepository(
+            initialGarments = listOf(
+                MorningFeedFixtures.garment("t_nvy", "Navy Oxford", GarmentSlot.TOP, subCategory = "Oxford Button-Down", primaryColor = ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN, inLaundry = true),
+                MorningFeedFixtures.garment("t_blk", "Black Crew Tee", GarmentSlot.TOP, primaryColor = ColorBucket.BLACK, formality = 3),
+                MorningFeedFixtures.garment("b_bge", "Beige Chinos", GarmentSlot.BOTTOM, primaryColor = ColorBucket.BEIGE_KHAKI, formality = 3),
+                MorningFeedFixtures.garment("s_suede", "Camel Suede Loafer", GarmentSlot.FOOTWEAR, subCategory = "Loafer", primaryColor = ColorBucket.BROWN_TAN, formality = 3, fabric = FabricClass.LEATHER_SUEDE, rainSensitive = true),
+                MorningFeedFixtures.garment("s_wht", "White Court Sneaker", GarmentSlot.FOOTWEAR, primaryColor = ColorBucket.WHITE, formality = 3, rainSensitive = false),
+            ),
+            initialWeather = WeatherContext(tempC = 20.0, apparentTempC = 20.0, precipProb = 80.0),
+            initialPlannedOutfits = listOf(
+                PlannedOutfit(
+                    dateIso = todayIso,
+                    lane = OccasionLane.COLLEGE,
+                    topId = "t_blk",
+                    bottomId = "b_bge",
+                    footwearId = "s_suede",
+                    createdAtEpochMs = now - 5_000L,
+                ),
+            ),
+            initialAgentBriefings = listOf(weatherBriefing, laundryBriefing),
+        )
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { now },
+            timeZone = utcZone,
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onOpenStudio = {},
+                    onMarkBriefingClean = vm::markBriefingGarmentsClean,
+                    onResolveWeatherBriefingOutfit = vm::resolveWeatherBriefingOutfit,
+                    onUpdateWeatherBriefingPlan = vm::applyWeatherBriefingToPlan,
+                    onDismissBriefing = vm::dismissAgentBriefing,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("weather_briefing_update_plan").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("laundry_briefing_mark_clean").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("weather_briefing_apply_studio").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_briefing_update_plan").assertIsDisplayed()
+        composeRule.onNodeWithTag("laundry_briefing_mark_clean").assertIsDisplayed()
+        composeRule.onNodeWithText("curated", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("magic", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("$0", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("laundry_briefing_mark_clean").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.markCleanCalls.contains("t_nvy")
+        }
+
+        composeRule.onNodeWithTag("weather_briefing_update_plan").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            repo.plannedOutfitsFlow.value.firstOrNull { it.dateIso == todayIso }?.footwearId == "s_wht"
+        }
+        assertEquals(AgentBriefingStatus.APPLIED, repo.agentBriefingsFlow.value.first { it.id == "laundry_unblock" }.status)
+        assertEquals(AgentBriefingStatus.APPLIED, repo.agentBriefingsFlow.value.first { it.id == "weather_shift_$todayIso" }.status)
     }
 
     private fun SemanticsNodeInteractionCollection.firstDisplayed(): SemanticsNodeInteraction {
