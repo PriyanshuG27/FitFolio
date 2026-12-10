@@ -121,6 +121,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -136,10 +137,12 @@ import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FittingRoomVerdictTier
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.NearDuplicateMatch
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.StoreWishlistItem
@@ -168,6 +171,7 @@ import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.InstrumentSerifFontFamily
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.atelierSharedGarment
 import com.fitfolio.core.ui.theme.pressableScale
@@ -1512,11 +1516,16 @@ private fun ScannerReportStage(
         },
         label = "scannerVersatilityGauge",
     )
-    val verdict = report.verdict
-    val verdictColor = when (verdict) {
-        StoreCheckVerdict.BUY -> semantic.scorePositiveContent
-        StoreCheckVerdict.SLEEP_ON_IT -> semantic.bronzeAccent
-        StoreCheckVerdict.SKIP -> MaterialTheme.colorScheme.error
+    val criticVerdict = report.fittingRoomVerdict
+    val verdictTier = criticVerdict?.tier ?: when (report.verdict) {
+        StoreCheckVerdict.BUY -> FittingRoomVerdictTier.BUY
+        StoreCheckVerdict.SLEEP_ON_IT -> FittingRoomVerdictTier.SLEEP_ON_IT
+        StoreCheckVerdict.SKIP -> FittingRoomVerdictTier.SKIP
+    }
+    val verdictColor = when (verdictTier) {
+        FittingRoomVerdictTier.BUY -> semantic.scorePositiveContent
+        FittingRoomVerdictTier.SLEEP_ON_IT -> semantic.bronzeAccent
+        FittingRoomVerdictTier.SKIP -> MaterialTheme.colorScheme.error
     }
     val latencyText = String.format(Locale.US, "%.1f ms", report.elapsedMs)
     val confPct = (draft.subcategoryConfidence * 100f).toInt().coerceIn(0, 99)
@@ -1575,8 +1584,12 @@ private fun ScannerReportStage(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = verdict.headline,
-                            style = MaterialTheme.typography.displayMedium,
+                            text = verdictTier.headline,
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontFamily = InstrumentSerifFontFamily,
+                                fontWeight = FontWeight.Normal,
+                                lineHeight = 40.sp,
+                            ),
                             color = verdictColor,
                             modifier = Modifier
                                 .weight(1f)
@@ -1610,6 +1623,14 @@ private fun ScannerReportStage(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.testTag("scanner_unlocked_counter"),
                     )
+                    if (!criticVerdict?.rationale.isNullOrBlank()) {
+                        Text(
+                            text = criticVerdict.rationale,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("scanner_verdict_rationale"),
+                        )
+                    }
                     Text(
                         text = when {
                             draft.autoTagged && draft.subcategoryConfidence > 0f ->
@@ -1703,14 +1724,15 @@ private fun ScannerReportStage(
                                     )
                                     Text(
                                         text = "$twinPct% Twin · ${closestEmbeddingMatch.garment.totalWears} wears",
-                                        style = FitFolioEditorialText.tabularSpec,
-                                        color = if (twinPct > 90) {
+                                        style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                                        color = if (closestEmbeddingMatch.cosineSimilarity > NearDuplicateMatch.DEFAULT_NEAR_DUPLICATE_THRESHOLD) {
                                             MaterialTheme.colorScheme.error
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("scanner_owned_match_wears"),
                                     )
                                 }
                             }
@@ -1828,8 +1850,8 @@ private fun ScannerReportStage(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(2.dp))
                             .background(MaterialTheme.colorScheme.outlineVariant)
                             .testTag("scanner_versatility_gauge")
                             .semantics {
@@ -1840,7 +1862,7 @@ private fun ScannerReportStage(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(animatedVersatility)
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(2.dp))
                                 .background(
                                     if (report.versatilityPct >= 60) {
                                         semantic.scorePositiveContent
@@ -1868,10 +1890,23 @@ private fun ScannerReportStage(
                         label = "Combos >= 82",
                         value = "${report.unlocked82PlusCount} of ${report.totalCleanOutfitsCount}",
                     )
+                    criticVerdict?.projectedCostPerWear?.let { cpw ->
+                        val wearsPerYearSuffix = criticVerdict.projectedWearsPerYear?.let { " · ~$it wears/yr" }.orEmpty()
+                        EditorialLedgerRow(
+                            label = "Cost / Wear",
+                            value = String.format(Locale.US, "$%.2f / wear%s", cpw, wearsPerYearSuffix),
+                            modifier = Modifier.testTag("scanner_cost_per_wear_row"),
+                        )
+                    }
+                    val singlePointDependency = criticVerdict?.singlePointDependency
+                    val careWarnings = criticVerdict?.careRiskWarnings.orEmpty()
+                    val hasWeatherTail = report.laundryIncludedCount > 0 ||
+                        singlePointDependency != null ||
+                        careWarnings.isNotEmpty()
                     EditorialLedgerRow(
                         label = "Weather",
                         value = weatherText,
-                        showBottomDivider = report.laundryIncludedCount > 0,
+                        showBottomDivider = hasWeatherTail,
                     )
                     if (report.laundryIncludedCount > 0) {
                         val itemWord = if (report.laundryIncludedCount == 1) "item" else "items"
@@ -1879,8 +1914,66 @@ private fun ScannerReportStage(
                             label = "Laundry",
                             value = "${report.laundryIncludedOutfitsCount} combos use ${report.laundryIncludedCount} $itemWord in laundry",
                             valueColor = semantic.laundryContent,
-                            showBottomDivider = false,
+                            showBottomDivider = singlePointDependency != null || careWarnings.isNotEmpty(),
                         )
+                    }
+                    if (singlePointDependency != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenGarmentDetail(singlePointDependency.bottleneckGarment.id) }
+                                .padding(vertical = 10.dp)
+                                .testTag("scanner_single_point_dependency_row"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "SINGLE-POINT DEPENDENCY",
+                                    style = FitFolioEditorialText.eyebrow,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Text(
+                                    text = "${singlePointDependency.dependencySharePct.roundToInt()}% · ${singlePointDependency.dependentOutfitCount}/${singlePointDependency.totalUnlockedOutfitsCount}",
+                                    style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            Text(
+                                text = singlePointDependency.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (careWarnings.isNotEmpty()) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                    }
+                    if (careWarnings.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp)
+                                .testTag("scanner_care_risk_row"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "CARE TAG WARNING",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.laundryContent,
+                            )
+                            Text(
+                                text = careWarnings.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
 
@@ -2150,18 +2243,31 @@ private fun ScannerReportStage(
                     )
                     Text(
                         text = "Top Combo Previews",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = InstrumentSerifFontFamily,
+                            fontWeight = FontWeight.Normal,
+                        ),
                     )
                 }
+                val proofCombos = if (report.topComboPreviews.isNotEmpty()) {
+                    report.topComboPreviews
+                } else {
+                    criticVerdict?.proofOutfits.orEmpty()
+                }
                 Text(
-                    text = "${report.topComboPreviews.size} shown",
-                    style = FitFolioEditorialText.tabularSpec,
+                    text = "${proofCombos.size} shown",
+                    style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        if (report.topComboPreviews.isEmpty()) {
+        val renderedProofCombos = if (report.topComboPreviews.isNotEmpty()) {
+            report.topComboPreviews
+        } else {
+            criticVerdict?.proofOutfits.orEmpty()
+        }
+        if (renderedProofCombos.isEmpty()) {
             EditorialSection(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 containerColor = semantic.studioCard,
@@ -2176,7 +2282,7 @@ private fun ScannerReportStage(
                 )
             }
         } else {
-            report.topComboPreviews.forEachIndexed { comboIndex, outfit ->
+            renderedProofCombos.forEachIndexed { comboIndex, outfit ->
                 val sharedIdsForCombo = remember(outfit, firstComboIndexByGarmentId, comboIndex) {
                     listOfNotNull(
                         outfit.onePiece,
@@ -2516,13 +2622,12 @@ private fun RedundancyCheckSection(
                                     progress = { modelsStatus.progressFraction.coerceIn(0f, 1f) },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(CircleShape),
-                                    strokeCap = StrokeCap.Round,
+                                        .height(2.dp),
+                                    strokeCap = StrokeCap.Butt,
                                 )
                                 TextButton(
                                     onClick = onCancelDownloads,
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(4.dp),
                                 ) {
                                     Text("Cancel Download")
                                 }
@@ -2531,7 +2636,7 @@ private fun RedundancyCheckSection(
                             else -> {
                                 FilledTonalButton(
                                     onClick = onDownloadModelsOnWifi,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(4.dp),
                                 ) {
                                     Text("Download AI Models")
                                 }
@@ -2623,6 +2728,36 @@ private fun RedundancyCheckSection(
             }
         }
 
+        report.nearDuplicates.isNotEmpty() -> {
+            val noun = if (report.nearDuplicates.size == 1) "near-duplicate" else "near-duplicates"
+            EditorialSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                containerColor = semantic.laundryContainer,
+                showTopDivider = false,
+                showBottomDivider = true,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            ) {
+                Column(
+                    modifier = Modifier.testTag("scanner_near_duplicates_section"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${report.nearDuplicates.size} $noun in closet (> 85%)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = semantic.laundryContent,
+                    )
+                    report.nearDuplicates.forEachIndexed { idx, match ->
+                        NearDuplicateMatchRow(
+                            match = match,
+                            showBottomDivider = idx < report.nearDuplicates.lastIndex,
+                            onClick = { onOpenGarmentDetail(match.garment.id) },
+                        )
+                    }
+                }
+            }
+        }
+
         else -> {
             EditorialSection(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -2649,7 +2784,7 @@ private fun RedundancyCheckSection(
                             color = semantic.scorePositiveContent,
                         )
                         Text(
-                            text = "No owned $colorLabel $slotSingular exceeds 90% cosine similarity.",
+                            text = "No owned $colorLabel $slotSingular exceeds 85% cosine similarity.",
                             style = MaterialTheme.typography.bodySmall,
                             color = semantic.scorePositiveContent,
                         )
@@ -2661,16 +2796,77 @@ private fun RedundancyCheckSection(
 }
 
 @Composable
+private fun NearDuplicateMatchRow(
+    match: NearDuplicateMatch,
+    showBottomDivider: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("scanner_near_duplicate_row_${match.garment.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CutoutImage(
+                imageCutoutPath = match.garment.imageCutoutPath,
+                contentDescription = match.garment.name,
+                slotFallback = match.garment.slot,
+                cornerRadius = 4.dp,
+                castShadow = false,
+                sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
+                modifier = Modifier.size(44.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = match.garment.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${match.garment.subCategory} · ${match.totalWears} wears",
+                    style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = "${(match.cosineSimilarity * 100f).roundToInt()}% match",
+                style = FitFolioEditorialText.tabularSpec.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        if (showBottomDivider) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun RedundantMatchRow(
     match: RedundantClosetMatch,
     onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(4.dp),
         color = FitFolioThemeTokens.semantic.studioCard,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        shadowElevation = 0.5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .pressableScale(pressedScale = 0.98f),
@@ -2684,8 +2880,8 @@ private fun RedundantMatchRow(
                 imageCutoutPath = match.garment.imageCutoutPath,
                 contentDescription = match.garment.name,
                 slotFallback = match.garment.slot,
-                cornerRadius = 12.dp,
-                castShadow = true,
+                cornerRadius = 4.dp,
+                castShadow = false,
                 sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
                 modifier = Modifier.size(48.dp),
             )
@@ -2697,8 +2893,8 @@ private fun RedundantMatchRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = match.garment.subCategory,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${match.garment.subCategory} · ${match.garment.totalWears} wears",
+                    style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2706,7 +2902,10 @@ private fun RedundantMatchRow(
             }
             Text(
                 text = "${(match.cosineSimilarity * 100f).roundToInt()}% match",
-                style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
+                style = FitFolioEditorialText.tabularSpec.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }

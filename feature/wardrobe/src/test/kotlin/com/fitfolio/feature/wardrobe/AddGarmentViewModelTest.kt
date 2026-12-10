@@ -48,6 +48,7 @@ import com.fitfolio.feature.wardrobe.batch.BatchIngestionGateway
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionProgress
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionStatus
 import com.fitfolio.feature.wardrobe.batch.BatchIngestionWorker
+import com.fitfolio.feature.wardrobe.batch.SharedBatchEnqueueResult
 import com.fitfolio.feature.wardrobe.di.GarmentIngestionGateway
 import com.fitfolio.feature.wardrobe.di.WardrobeSpeechGateway
 import kotlinx.coroutines.Dispatchers
@@ -791,9 +792,48 @@ class AddGarmentViewModelTest {
         assertEquals("", vm.uiState.value.speechStatus.partialTranscript)
     }
 
+    @Test
+    fun `importSharedUris rejects non content schemes and queues validated shared URIs`() = runTest {
+        val fakeBatch = FakeBatchIngestionGateway()
+        val vm = AddGarmentViewModel(
+            repository = fakeRepository,
+            ingestionGateway = fakeGateway,
+            clockMs = { 500_000L },
+            batchGateway = fakeBatch,
+        )
+        advanceUntilIdle()
+
+        vm.importSharedUris(
+            listOf(
+                Uri.parse("file:///sdcard/DCIM/Camera/bad.jpg"),
+                Uri.parse("https://example.com/item.jpg"),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(BatchIngestionStatus.FAILED, vm.uiState.value.batchProgress.status)
+        assertTrue(fakeBatch.lastSharedUris.isEmpty())
+        assertNotNull(vm.uiState.value.errorMessage)
+
+        val validUri = Uri.parse("content://media/external/images/media/701")
+        vm.importSharedUris(
+            listOf(
+                Uri.parse("file:///sdcard/DCIM/skip_me.jpg"),
+                validUri,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(validUri), fakeBatch.lastSharedUris)
+        assertEquals(BatchIngestionStatus.QUEUED, vm.uiState.value.batchProgress.status)
+        assertEquals(1, vm.uiState.value.batchProgress.totalCount)
+        assertNotNull(vm.uiState.value.batchProgress.workId)
+        assertTrue(vm.uiState.value.batchNotice!!.contains("Skipped 1"))
+    }
+
     private class FakeBatchIngestionGateway : BatchIngestionGateway {
         val progressFlow = MutableStateFlow(BatchIngestionProgress())
         var lastEnqueuedUris: List<Uri> = emptyList()
+        var lastSharedUris: List<Uri> = emptyList()
         var cancelCalls = 0
 
         override fun observeBatchProgress(): Flow<BatchIngestionProgress> = progressFlow
@@ -801,6 +841,15 @@ class AddGarmentViewModelTest {
         override suspend fun enqueueBatch(sourceUris: List<Uri>): UUID {
             lastEnqueuedUris = sourceUris
             return UUID.randomUUID()
+        }
+
+        override suspend fun enqueueSharedBatch(sourceUris: List<Uri>): SharedBatchEnqueueResult {
+            lastSharedUris = sourceUris
+            return SharedBatchEnqueueResult(
+                workId = UUID.randomUUID(),
+                acceptedCount = sourceUris.size,
+                rejectedCount = 0,
+            )
         }
 
         override fun cancelBatch() {

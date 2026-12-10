@@ -28,6 +28,7 @@ import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
@@ -37,8 +38,11 @@ import com.fitfolio.core.model.LiveMirrorCheckResult
 import com.fitfolio.core.model.MirrorMatchedPiece
 import com.fitfolio.core.model.MirrorSwapSuggestion
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.UserColorProfile
 import com.fitfolio.core.model.WarmthTier
+import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.OutfitScoringEngine
 import com.fitfolio.core.ui.components.AtelierSpeechEngineKind
 import com.fitfolio.core.ui.components.AtelierSpeechStatus
 import com.fitfolio.core.ui.theme.FitFolioTheme
@@ -941,5 +945,177 @@ class StoreScannerScreenTest {
         assertTrue(pickPhotoClicked)
         composeRule.onNodeWithTag("mirror_enable_camera_button").performClick()
         assertTrue(enableCameraClicked)
+    }
+
+    @Test
+    fun reportStageRendersCriticDependencyCostPerWearNearDuplicateWearsAndCareRisk() {
+        val storagePaths = StoragePaths.fromContext(
+            ApplicationProvider.getApplicationContext(),
+            databaseName = "scanner_critic_ui_test.db",
+        ).apply { ensureDirectories() }
+
+        val vecA = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 0) 1f else 0f }
+        val vec087 = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) {
+            when (it) {
+                0 -> 0.87f
+                1 -> kotlin.math.sqrt(1f - 0.87f * 0.87f)
+                else -> 0f
+            }
+        }
+        val vecOther = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 2) 1f else 0f }
+
+        val ownedTwin = Garment(
+            id = "t_twin",
+            name = "Black Merino Top",
+            slot = GarmentSlot.TOP,
+            subCategory = "Knit Tee",
+            primaryColor = ColorBucket.BLACK,
+            lightnessTier = LightnessTier.DARK,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.WOOL,
+            warmth = WarmthTier.MID,
+            occasions = setOf(OccasionLane.REGULAR),
+            totalWears = 7,
+        )
+        val bottleneckBottom = Garment(
+            id = "b_anchor",
+            name = "Anchor Charcoal Chino",
+            slot = GarmentSlot.BOTTOM,
+            subCategory = "Chino",
+            primaryColor = ColorBucket.CHARCOAL,
+            lightnessTier = LightnessTier.DARK,
+            formality = 3,
+            fit = GarmentFit.SLIM,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.CHINO_TWILL,
+            warmth = WarmthTier.MID,
+            occasions = setOf(OccasionLane.REGULAR),
+        )
+        val sneaker = Garment(
+            id = "s_white",
+            name = "White Court Shoe",
+            slot = GarmentSlot.FOOTWEAR,
+            subCategory = "Sneaker",
+            primaryColor = ColorBucket.WHITE,
+            lightnessTier = LightnessTier.LIGHT,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.COTTON_KNIT,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.REGULAR),
+            isVersatileBridge = true,
+        )
+        val extraShoe = Garment(
+            id = "s_boot",
+            name = "Black Derby",
+            slot = GarmentSlot.FOOTWEAR,
+            subCategory = "Derby",
+            primaryColor = ColorBucket.BLACK,
+            lightnessTier = LightnessTier.DARK,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.LEATHER_SUEDE,
+            warmth = WarmthTier.MID,
+            occasions = setOf(OccasionLane.REGULAR),
+        )
+        val preset = CategoryDefaults.findBySubCategory("Solid Crewneck Tee")
+            ?: CategoryDefaults.forSlot(GarmentSlot.TOP).first()
+        val analysis = EphemeralGarmentAnalysis(
+            primaryColor = ColorBucket.BLACK,
+            secondaryColor = null,
+            top3ColorCandidates = listOf(ColorBucket.BLACK),
+            lightnessTier = LightnessTier.DARK,
+            suggestedPreset = preset,
+            embeddingFp16 = Float16Codec.encodeEmbedding(vecA),
+            normalizedEmbedding = vecA,
+            suggestedFabric = FabricClass.COTTON_KNIT,
+            suggestedWarmth = WarmthTier.LIGHT,
+            suggestedFormality = 2,
+            suggestedOccasions = setOf(OccasionLane.REGULAR),
+            autoTagged = true,
+        )
+        val draft = CandidateScanDraft.fromAnalysis(analysis)
+        val closet = listOf(ownedTwin, bottleneckBottom, sneaker, extraShoe)
+        val embeddings = listOf(
+            GarmentEmbedding("t_twin", Float16Codec.encodeEmbedding(vec087)),
+            GarmentEmbedding("b_anchor", Float16Codec.encodeEmbedding(vecOther)),
+            GarmentEmbedding("s_white", Float16Codec.encodeEmbedding(vecOther)),
+            GarmentEmbedding("s_boot", Float16Codec.encodeEmbedding(vecOther)),
+        )
+        val report = StoreScannerSimulator(OutfitScoringEngine.Default).simulate(
+            candidate = draft.toCandidateGarment(),
+            candidateNormalizedEmbedding = vecA,
+            closet = closet,
+            closetEmbeddings = embeddings,
+            scoringContext = ScoringContext.fromProfiles(
+                lane = OccasionLane.REGULAR,
+                weather = WeatherContext(tempC = 20.0, precipProb = 10.0),
+                nowEpochMs = 1_000_000L,
+                profiles = emptyList(),
+                pairEdges = emptyList(),
+                totalLoggedWears = 10,
+                embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+            ),
+            retailPriceAmount = 96.0,
+            careTagInfo = CareTagInfo(
+                rawText = "100% Silk · Dry Clean Only",
+                careWarnings = listOf("Dry clean only"),
+            ),
+        )
+        assertTrue(report.fittingRoomVerdict?.projectedCostPerWear != null)
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false, cutoutsDir = storagePaths.cutoutsDir) {
+                StoreScannerScreen(
+                    uiState = StoreScannerUiState(
+                        activeTab = StoreScannerTab.SCAN,
+                        stage = StoreScannerStage.REPORT,
+                        selectedLane = OccasionLane.REGULAR,
+                        draft = draft,
+                        report = report,
+                        priceNoteInput = "$96",
+                        scannedHangTag = CareTagInfo(
+                            rawText = "100% Silk · Dry Clean Only",
+                            careWarnings = listOf("Dry clean only"),
+                        ),
+                    ),
+                    onRequestCameraPermission = {},
+                    onOpenAppSettings = {},
+                    onPickFromGallery = {},
+                    onCapturePhoto = {},
+                    onSelectLane = {},
+                    onSelectPrimaryColor = {},
+                    onSelectSecondaryColor = {},
+                    onSelectSlotFilter = {},
+                    onSelectCategoryPreset = {},
+                    onUpdateCustomSubCategory = {},
+                    onUpdateFit = {},
+                    onUpdatePattern = {},
+                    onUpdateFabric = {},
+                    onUpdateWarmth = {},
+                    onUpdateFormality = {},
+                    onToggleOccasion = {},
+                    onToggleMoreAttributes = {},
+                    onDownloadModelsOnWifi = {},
+                    onCancelDownloads = {},
+                    onResetScan = {},
+                    onOpenGarmentDetail = {},
+                    onDismissError = {},
+                    wishlistDir = storagePaths.wishlistDir,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scanner_verdict_headline").assertTextEquals("SKIP")
+        composeRule.onNodeWithTag("scanner_owned_match_wears", useUnmergedTree = true)
+            .assertTextEquals("87% Twin · 7 wears")
+        composeRule.onNodeWithTag("scanner_cost_per_wear_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_single_point_dependency_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_care_risk_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scanner_near_duplicate_row_t_twin").performScrollTo().assertIsDisplayed()
     }
 }

@@ -16,6 +16,7 @@ import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
 import com.fitfolio.core.model.OutfitLog
 import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.PlannedOutfit
 import com.fitfolio.core.model.TripPack
 import com.fitfolio.core.model.UntriedMatchMetadata
 import com.fitfolio.core.model.UserColorProfile
@@ -46,6 +47,7 @@ internal class FakeWardrobe1DRepository(
     val colorProfilesFlow = MutableStateFlow<List<UserColorProfile>>(emptyList())
     val recentLogsFlow = MutableStateFlow<List<OutfitLog>>(emptyList())
     val tripPacksFlow = MutableStateFlow<List<TripPack>>(emptyList())
+    val plannedOutfitsFlow = MutableStateFlow<List<PlannedOutfit>>(emptyList())
     val embeddingsById = LinkedHashMap<String, ByteArray>()
 
     val deletedIds = mutableListOf<String>()
@@ -163,6 +165,10 @@ internal class FakeWardrobe1DRepository(
     override suspend fun expireFinishedCooldowns(nowEpochMs: Long) {}
 
     override fun observePairEdges(): Flow<List<PairEdge>> = pairEdgesFlow
+    override fun observePlannedOutfits(): Flow<List<PlannedOutfit>> = plannedOutfitsFlow
+    override suspend fun upsertPlannedOutfit(plannedOutfit: PlannedOutfit) {
+        plannedOutfitsFlow.value = plannedOutfitsFlow.value.filterNot { it.dateIso == plannedOutfit.dateIso } + plannedOutfit
+    }
     override suspend fun getAllPairEdges(): List<PairEdge> = pairEdgesFlow.value
 
     override suspend fun getPairEdge(itemId1: String, itemId2: String): PairEdge? {
@@ -469,6 +475,8 @@ internal object Wardrobe1DFixtures {
         inLaundry: Boolean = false,
         cooldownUntilEpochMs: Long = 0L,
         isDraft: Boolean = false,
+        totalWears: Int = 0,
+        createdAtEpochMs: Long = 0L,
     ): Garment = Garment(
         id = id,
         name = name,
@@ -485,6 +493,8 @@ internal object Wardrobe1DFixtures {
         occasions = occasions,
         isVersatileBridge = isVersatileBridge,
         stockCount = stockCount,
+        totalWears = totalWears,
+        createdAtEpochMs = createdAtEpochMs,
         inLaundry = inLaundry,
         cooldownUntilEpochMs = cooldownUntilEpochMs,
         isDraft = isDraft,

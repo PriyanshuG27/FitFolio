@@ -9,6 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -65,10 +67,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitfolio.core.model.CapsuleAuditReport
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
@@ -88,6 +93,7 @@ import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.InstrumentSerifFontFamily
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
@@ -115,6 +121,7 @@ fun PackingRoute(
         onParseWildcard = viewModel::parseWildcardOccasion,
         onSolvePlan = viewModel::generatePlan,
         onToggleGarmentChecked = viewModel::toggleGarmentChecked,
+        onAddBackup = viewModel::addBackupGarment,
         onSavePlan = viewModel::saveCurrentPlan,
         onLoadPack = viewModel::loadSavedPack,
         onDeletePack = viewModel::deleteSavedPack,
@@ -143,6 +150,7 @@ fun PackingScreen(
     onOpenGarmentDetail: (String) -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddBackup: (String) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -174,14 +182,12 @@ fun PackingScreen(
                 onDismiss = onDismissBanner,
             )
 
-            if (uiState.edgeAiAvailable) {
-                EdgeAiWildcardSection(
-                    prompt = uiState.wildcardPrompt,
-                    isParsing = uiState.isParsingWildcard,
-                    onPromptChange = onWildcardPromptChange,
-                    onParse = onParseWildcard,
-                )
-            }
+            NaturalItinerarySection(
+                prompt = uiState.wildcardPrompt,
+                isParsing = uiState.isParsingWildcard,
+                onPromptChange = onWildcardPromptChange,
+                onParse = onParseWildcard,
+            )
 
             TripInputsSection(
                 uiState = uiState,
@@ -194,6 +200,13 @@ fun PackingScreen(
             )
 
             uiState.plan?.let { plan ->
+                uiState.capsuleAudit?.let { audit ->
+                    CapsuleAuditSection(
+                        audit = audit,
+                        onAddBackup = onAddBackup,
+                        onOpenGarmentDetail = onOpenGarmentDetail,
+                    )
+                }
                 PackingPlanSection(
                     plan = plan,
                     checkedGarmentIds = uiState.checkedGarmentIds,
@@ -219,7 +232,7 @@ fun PackingScreen(
 }
 
 @Composable
-private fun EdgeAiWildcardSection(
+private fun NaturalItinerarySection(
     prompt: String,
     isParsing: Boolean,
     onPromptChange: (String) -> Unit,
@@ -228,25 +241,49 @@ private fun EdgeAiWildcardSection(
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
     EditorialSection(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("packing_natural_itinerary_section"),
         containerColor = semantic.studioCard,
         showTopDivider = false,
-        showBottomDivider = false,
+        showBottomDivider = true,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "NATURAL ITINERARY",
+                    style = FitFolioEditorialText.eyebrow,
+                    color = semantic.bronzeAccent,
+                )
+                Text(
+                    text = "Offline parser",
+                    style = FitFolioEditorialText.tabularSpec,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                text = "Edge-AI Trip Parser",
-                style = MaterialTheme.typography.titleSmall,
+                text = "Trip Itinerary",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = InstrumentSerifFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 22.sp,
+                ),
             )
             OutlinedTextField(
                 value = prompt,
                 onValueChange = onPromptChange,
                 label = { Text("Describe your trip") },
-                placeholder = { Text("e.g., 4 days in chilly Tokyo, 2 college, 1 date, 1 gym") },
+                placeholder = { Text("5 days Tokyo + Kyoto, rain 60%, 2 client dinners") },
                 maxLines = 2,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("packing_itinerary_input"),
             )
             FilledTonalButton(
                 onClick = {
@@ -254,14 +291,15 @@ private fun EdgeAiWildcardSection(
                     onParse()
                 },
                 enabled = !isParsing && prompt.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(4.dp),
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 46.dp),
+                    .defaultMinSize(minHeight = 46.dp)
+                    .testTag("packing_itinerary_apply_button"),
             ) {
                 if (isParsing) {
                     AtelierLoadingIndicator(
@@ -269,9 +307,176 @@ private fun EdgeAiWildcardSection(
                         color = LocalContentColor.current,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Parsing on-device...")
+                    Text("Parsing offline...")
                 } else {
                     Text("Auto-Fill Trip & Solve")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapsuleAuditSection(
+    audit: CapsuleAuditReport,
+    onAddBackup: (String) -> Unit,
+    onOpenGarmentDetail: (String) -> Unit,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val hasRisk = audit.hasSinglePointRainFailure ||
+        audit.hasSinglePointFootwearReliance ||
+        audit.singlePointDependency != null ||
+        audit.warnings.isNotEmpty()
+    val bannerColor = if (audit.hasSinglePointRainFailure) {
+        MaterialTheme.colorScheme.errorContainer
+    } else if (hasRisk) {
+        semantic.laundryContainer
+    } else {
+        semantic.studioCard
+    }
+    val headlineColor = if (audit.hasSinglePointRainFailure) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else if (hasRisk) {
+        semantic.laundryContent
+    } else {
+        semantic.scorePositiveContent
+    }
+    val headlineText = when {
+        audit.hasSinglePointRainFailure -> "Single-Point Rain Failure"
+        audit.hasSinglePointFootwearReliance -> "Single Footwear Reliance"
+        audit.singlePointDependency != null -> "Single-Point Dependency"
+        audit.warnings.isNotEmpty() -> "Capsule Audit Warnings"
+        else -> "Rain & Dependency Check Passed"
+    }
+
+    EditorialSection(
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("packing_capsule_audit_section"),
+        containerColor = bannerColor,
+        showTopDivider = false,
+        showBottomDivider = true,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "CAPSULE AUDIT",
+                    style = FitFolioEditorialText.eyebrow,
+                    color = headlineColor,
+                )
+                Text(
+                    text = "${audit.packedFootwearCount} footwear · ${audit.maxPrecipProbPct.roundToInt()}% rain · ${audit.tripDays}d",
+                    style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                    color = headlineColor,
+                )
+            }
+            Text(
+                text = headlineText,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = InstrumentSerifFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 22.sp,
+                ),
+                color = headlineColor,
+                modifier = Modifier.testTag("packing_audit_headline"),
+            )
+
+            val displayWarnings = buildList {
+                addAll(audit.warnings)
+                audit.singlePointDependency?.let { dep ->
+                    if (none { it.contains(dep.bottleneckGarment.name) }) {
+                        add(dep.message)
+                    }
+                }
+            }
+            displayWarnings.forEachIndexed { idx, warning ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .padding(vertical = 8.dp)
+                            .testTag("packing_audit_warning_$idx"),
+                    )
+                }
+            }
+
+            if (audit.suggestedBackupGarments.isNotEmpty()) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Text(
+                    text = "SUGGESTED RAIN-SAFE BACKUPS",
+                    style = FitFolioEditorialText.eyebrow,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                audit.suggestedBackupGarments.forEachIndexed { idx, backup ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CutoutImage(
+                            imageCutoutPath = backup.imageCutoutPath,
+                            contentDescription = backup.name,
+                            slotFallback = backup.slot,
+                            cornerRadius = 4.dp,
+                            castShadow = false,
+                            sharedKey = atelierGarmentSharedKey(backup.id, "garment_hero"),
+                            modifier = Modifier.size(40.dp),
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onOpenGarmentDetail(backup.id) }
+                                .padding(end = 4.dp),
+                        ) {
+                            Text(
+                                text = backup.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${backup.slot.displayName()} · ${if (backup.rainSensitive) "Rain sensitive" else "Rain-safe"}",
+                                style = FitFolioEditorialText.tabularSpec.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { onAddBackup(backup.id) },
+                            shape = RoundedCornerShape(4.dp),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("packing_add_backup_${backup.id}"),
+                        ) {
+                            Text("Add Backup", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (idx < audit.suggestedBackupGarments.lastIndex) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                    }
                 }
             }
         }

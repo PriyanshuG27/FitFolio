@@ -18,8 +18,14 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.database.storage.StoragePaths
+import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
+import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.CrossPhotoCluster
+import com.fitfolio.core.model.Garment
+import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.NearDuplicateMatch
 import com.fitfolio.core.ui.R as CoreUiR
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -56,6 +62,47 @@ class BatchIngestionWorker @AssistedInject constructor(
     @VisibleForTesting
     internal var forceForegroundErrorForTest: Throwable? = null
 
+    @VisibleForTesting
+    internal var lastClustersForTest: List<CrossPhotoCluster> = emptyList()
+
+    private data class OwnedCandidateRef(
+        val garment: Garment,
+        val normalizedVec: FloatArray,
+    )
+
+    private class MutableCluster(
+        val clusterId: String,
+        val representativeUri: Uri,
+        val slot: GarmentSlot,
+        val primaryColor: ColorBucket,
+        val subCategory: String,
+        val repVec: FloatArray,
+        val matchedOwnedGarmentId: String?,
+        val matchedOwnedCosine: Float?,
+    ) {
+        val memberUris: MutableList<Uri> = arrayListOf(representativeUri)
+        private var simSum: Double = 1.0
+        private var simCount: Int = 1
+
+        fun addMember(uri: Uri, similarity: Float) {
+            memberUris.add(uri)
+            simSum += similarity.toDouble()
+            simCount++
+        }
+
+        fun toCrossPhotoCluster(): CrossPhotoCluster = CrossPhotoCluster(
+            clusterId = clusterId,
+            representativeUri = representativeUri.toString(),
+            memberUris = memberUris.map { it.toString() },
+            inferredSlot = slot,
+            primaryColor = primaryColor,
+            subCategory = subCategory,
+            averageCosineSimilarity = (simSum / simCount).toFloat().coerceIn(0f, 1f),
+            matchedOwnedGarmentId = matchedOwnedGarmentId,
+            matchedOwnedCosine = matchedOwnedCosine,
+        )
+    }
+
     override suspend fun getForegroundInfo(): ForegroundInfo =
         createForegroundInfo(completedCount = 0, totalCount = 0)
 
@@ -73,9 +120,18 @@ class BatchIngestionWorker @AssistedInject constructor(
             return Result.failure(errorData("No photos selected for batch import."))
         }
 
+        lastClustersForTest = emptyList()
+        val deduplicateClusters = inputData.getBoolean(KEY_DEDUPLICATE_CLUSTERS, false)
+        val ownedRefs = if (deduplicateClusters) {
+            loadOwnedCandidateRefs()
+        } else {
+            emptyList()
+        }
+        val activeClusters = ArrayList<MutableCluster>()
         val totalCount = uris.size
         val processedRef = AtomicInteger(0)
         var succeededCount = 0
+        var deduplicatedCount = 0
         var failedCount = 0
         var foregroundPromoted = false
 
@@ -90,7 +146,7 @@ class BatchIngestionWorker @AssistedInject constructor(
         )
 
         try {
-            ingestionProcessor.processBatch(uris) { processedIndex, _, _, outcome ->
+            ingestionProcessor.processBatch(uris) { processedIndex, _, sourceUri, outcome ->
                 if (isStopped || !currentCoroutineContext().isActive) {
                     outcome.getOrNull()?.let { created ->
                         withContext(NonCancellable) {
@@ -103,15 +159,60 @@ class BatchIngestionWorker @AssistedInject constructor(
                 val ingestion = outcome.getOrNull()
                 if (ingestion != null) {
                     try {
-                        val draftGarment = ingestion.toDraftGarment(
-                            isDraft = true,
-                            nowEpochMs = clockMs(),
-                        )
-                        wardrobeRepository.upsertGarment(
-                            garment = draftGarment,
-                            embeddingFp16 = ingestion.embeddingFp16,
-                        )
-                        succeededCount++
+                        val candidateVec = if (deduplicateClusters) {
+                            decodeNormalizedEmbedding(ingestion.embeddingFp16)
+                        } else {
+                            null
+                        }
+                        val matchedCluster = if (deduplicateClusters && candidateVec != null) {
+                            findMatchingCluster(
+                                clusters = activeClusters,
+                                slot = ingestion.suggestedSlot,
+                                primaryColor = ingestion.primaryColor,
+                                candidateVec = candidateVec,
+                            )
+                        } else {
+                            null
+                        }
+
+                        if (matchedCluster != null) {
+                            val (cluster, cosine) = matchedCluster
+                            cluster.addMember(sourceUri, cosine)
+                            deduplicatedCount++
+                            withContext(NonCancellable) {
+                                runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
+                            }
+                        } else {
+                            val draftGarment = ingestion.toDraftGarment(
+                                isDraft = true,
+                                nowEpochMs = clockMs(),
+                            )
+                            wardrobeRepository.upsertGarment(
+                                garment = draftGarment,
+                                embeddingFp16 = ingestion.embeddingFp16,
+                            )
+                            succeededCount++
+                            if (deduplicateClusters && candidateVec != null) {
+                                val ownedTwin = findMatchingOwnedGarment(
+                                    ownedRefs = ownedRefs,
+                                    slot = ingestion.suggestedSlot,
+                                    primaryColor = ingestion.primaryColor,
+                                    candidateVec = candidateVec,
+                                )
+                                activeClusters.add(
+                                    MutableCluster(
+                                        clusterId = "cluster_${draftGarment.id}",
+                                        representativeUri = sourceUri,
+                                        slot = ingestion.suggestedSlot,
+                                        primaryColor = ingestion.primaryColor,
+                                        subCategory = ingestion.suggestedPreset.subCategory,
+                                        repVec = candidateVec,
+                                        matchedOwnedGarmentId = ownedTwin?.first,
+                                        matchedOwnedCosine = ownedTwin?.second,
+                                    ),
+                                )
+                            }
+                        }
                     } catch (ce: CancellationException) {
                         withContext(NonCancellable) {
                             runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
@@ -138,6 +239,8 @@ class BatchIngestionWorker @AssistedInject constructor(
                         totalCount = totalCount,
                         failedCount = failedCount,
                         succeededCount = succeededCount,
+                        clusterCount = activeClusters.size,
+                        deduplicatedCount = deduplicatedCount,
                     ),
                 )
 
@@ -159,14 +262,17 @@ class BatchIngestionWorker @AssistedInject constructor(
                 buildProgressData(
                     completedCount = finalCompleted,
                     totalCount = totalCount,
-                    failedCount = (totalCount - succeededCount).coerceAtLeast(failedCount),
+                    failedCount = (totalCount - succeededCount - deduplicatedCount).coerceAtLeast(failedCount),
                     succeededCount = succeededCount,
+                    clusterCount = activeClusters.size,
+                    deduplicatedCount = deduplicatedCount,
                     errorMessage = "Batch import stopped unexpectedly.",
                 ),
             )
         }
 
         val finalCompleted = processedRef.get()
+        lastClustersForTest = activeClusters.map { it.toCrossPhotoCluster() }
         return if (succeededCount == 0) {
             Result.failure(
                 buildProgressData(
@@ -174,6 +280,8 @@ class BatchIngestionWorker @AssistedInject constructor(
                     totalCount = totalCount,
                     failedCount = failedCount,
                     succeededCount = 0,
+                    clusterCount = activeClusters.size,
+                    deduplicatedCount = deduplicatedCount,
                     errorMessage = "Could not isolate garments from any selected photos.",
                 ),
             )
@@ -184,6 +292,8 @@ class BatchIngestionWorker @AssistedInject constructor(
                     totalCount = totalCount,
                     failedCount = failedCount,
                     succeededCount = succeededCount,
+                    clusterCount = activeClusters.size,
+                    deduplicatedCount = deduplicatedCount,
                 ),
             )
         }
@@ -336,17 +446,82 @@ class BatchIngestionWorker @AssistedInject constructor(
         }
     }
 
+    private suspend fun loadOwnedCandidateRefs(): List<OwnedCandidateRef> {
+        val garmentsById = runCatching {
+            wardrobeRepository.getAllGarments(clockMs())
+                .filterNot { it.isDraft }
+                .associateBy { it.id }
+        }.getOrDefault(emptyMap())
+        if (garmentsById.isEmpty()) return emptyList()
+        val embeddings = runCatching { wardrobeRepository.getAllEmbeddings() }.getOrDefault(emptyList())
+        return embeddings.mapNotNull { emb ->
+            val garment = garmentsById[emb.garmentId] ?: return@mapNotNull null
+            val vec = decodeNormalizedEmbedding(emb.vectorFp16) ?: return@mapNotNull null
+            OwnedCandidateRef(garment = garment, normalizedVec = vec)
+        }
+    }
+
+    private fun decodeNormalizedEmbedding(fp16: ByteArray?): FloatArray? {
+        if (fp16 == null || fp16.size != Float16Codec.EMBEDDING_BYTE_SIZE) return null
+        val decoded = runCatching { Float16Codec.decodeEmbedding(fp16) }.getOrNull() ?: return null
+        if (decoded.any { !it.isFinite() }) return null
+        val normalized = Float16Codec.l2Normalize(decoded)
+        return normalized.takeIf { it.any { v -> v != 0f } }
+    }
+
+    private fun findMatchingCluster(
+        clusters: List<MutableCluster>,
+        slot: GarmentSlot,
+        primaryColor: ColorBucket,
+        candidateVec: FloatArray,
+    ): Pair<MutableCluster, Float>? {
+        var bestCluster: MutableCluster? = null
+        var bestSimilarity = NEAR_DUPLICATE_COSINE_THRESHOLD
+        for (cluster in clusters) {
+            if (cluster.slot != slot || cluster.primaryColor != primaryColor) continue
+            val similarity = Float16Codec.cosineSimilarity(candidateVec, cluster.repVec)
+            if (similarity > bestSimilarity) {
+                bestSimilarity = similarity
+                bestCluster = cluster
+            }
+        }
+        return bestCluster?.let { it to bestSimilarity }
+    }
+
+    private fun findMatchingOwnedGarment(
+        ownedRefs: List<OwnedCandidateRef>,
+        slot: GarmentSlot,
+        primaryColor: ColorBucket,
+        candidateVec: FloatArray,
+    ): Pair<String, Float>? {
+        var bestId: String? = null
+        var bestSimilarity = NEAR_DUPLICATE_COSINE_THRESHOLD
+        for (ref in ownedRefs) {
+            if (ref.garment.slot != slot || ref.garment.primaryColor != primaryColor) continue
+            val similarity = Float16Codec.cosineSimilarity(candidateVec, ref.normalizedVec)
+            if (similarity > bestSimilarity) {
+                bestSimilarity = similarity
+                bestId = ref.garment.id
+            }
+        }
+        return bestId?.let { it to bestSimilarity }
+    }
+
     private fun buildProgressData(
         completedCount: Int,
         totalCount: Int,
         failedCount: Int,
         succeededCount: Int,
+        clusterCount: Int = 0,
+        deduplicatedCount: Int = 0,
         errorMessage: String? = null,
     ): Data = Data.Builder()
         .putInt(KEY_COMPLETED_COUNT, completedCount)
         .putInt(KEY_TOTAL_COUNT, totalCount)
         .putInt(KEY_FAILED_COUNT, failedCount)
         .putInt(KEY_SUCCEEDED_COUNT, succeededCount)
+        .putInt(KEY_CLUSTER_COUNT, clusterCount)
+        .putInt(KEY_DEDUPLICATED_COUNT, deduplicatedCount)
         .apply {
             if (!errorMessage.isNullOrBlank()) {
                 putString(KEY_ERROR_MESSAGE, errorMessage)
@@ -359,11 +534,15 @@ class BatchIngestionWorker @AssistedInject constructor(
 
     companion object {
         const val MAX_BATCH_SIZE = 30
+        const val NEAR_DUPLICATE_COSINE_THRESHOLD = NearDuplicateMatch.DEFAULT_NEAR_DUPLICATE_THRESHOLD
         const val KEY_SOURCE_URIS = "source_uris"
+        const val KEY_DEDUPLICATE_CLUSTERS = "deduplicate_clusters"
         const val KEY_COMPLETED_COUNT = "completed_count"
         const val KEY_TOTAL_COUNT = "total_count"
         const val KEY_FAILED_COUNT = "failed_count"
         const val KEY_SUCCEEDED_COUNT = "succeeded_count"
+        const val KEY_CLUSTER_COUNT = "cluster_count"
+        const val KEY_DEDUPLICATED_COUNT = "deduplicated_count"
         const val KEY_ERROR_MESSAGE = "error_message"
         const val UNIQUE_WORK_NAME = "fitfolio_batch_garment_ingestion"
         const val WORK_TAG = "fitfolio_batch_ingestion"
@@ -371,11 +550,15 @@ class BatchIngestionWorker @AssistedInject constructor(
         const val NOTIFICATION_ID = 4102
         private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
-        fun buildInputData(uris: List<Uri>): Data = Data.Builder()
+        fun buildInputData(
+            uris: List<Uri>,
+            deduplicate: Boolean = false,
+        ): Data = Data.Builder()
             .putStringArray(
                 KEY_SOURCE_URIS,
                 uris.take(MAX_BATCH_SIZE).map { it.toString() }.toTypedArray(),
             )
+            .putBoolean(KEY_DEDUPLICATE_CLUSTERS, deduplicate)
             .build()
     }
 }

@@ -6,10 +6,16 @@ import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.model.CategoryDefault
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
+import com.fitfolio.core.model.DormantGemChallenge
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentSlot
 import com.fitfolio.core.model.OccasionLane
+import com.fitfolio.core.model.PairEdge
+import com.fitfolio.core.model.ScoringContext
 import com.fitfolio.core.model.TripPack
+import com.fitfolio.core.model.UserColorProfile
+import com.fitfolio.core.model.WeatherContext
+import com.fitfolio.core.scoring.AtelierCounterfactualEngine
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.feature.wardrobe.add.MAX_GARMENT_NAME_LENGTH
 import com.fitfolio.feature.wardrobe.add.sanitizeGarmentNameInput
@@ -26,6 +32,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 
@@ -58,6 +66,8 @@ data class WardrobeGridUiState(
     val isBatchActionBusy: Boolean = false,
     val showBatchDeleteConfirm: Boolean = false,
     val showBatchPackPicker: Boolean = false,
+    val dormantGemChallenge: DormantGemChallenge? = null,
+    val isPlanningChallenge: Boolean = false,
 ) {
     val activeDraft: Garment?
         get() = draftGarments.getOrNull(activeDraftIndex)
@@ -83,6 +93,21 @@ private data class GridFilterState(
     val isBatchActionBusy: Boolean = false,
     val showBatchDeleteConfirm: Boolean = false,
     val showBatchPackPicker: Boolean = false,
+    val isPlanningChallenge: Boolean = false,
+)
+
+private data class ClosetScoringInputs(
+    val pairEdges: List<PairEdge> = emptyList(),
+    val profiles: List<UserColorProfile> = emptyList(),
+    val totalLoggedWears: Int = 0,
+)
+
+private data class WardrobeCombinedSnapshot(
+    val garments: List<Garment>,
+    val draftGarments: List<Garment>,
+    val batchProgress: BatchIngestionProgress,
+    val tripPacks: List<TripPack>,
+    val scoringInputs: ClosetScoringInputs,
 )
 
 @HiltViewModel
@@ -90,6 +115,7 @@ class WardrobeGridViewModel internal constructor(
     private val repository: WardrobeRepository,
     private val clockMs: () -> Long,
     private val batchGateway: BatchIngestionGateway? = null,
+    private val counterfactualEngine: AtelierCounterfactualEngine = AtelierCounterfactualEngine.Default,
 ) : ViewModel() {
 
     @Inject
@@ -100,6 +126,7 @@ class WardrobeGridViewModel internal constructor(
         repository = repository,
         clockMs = System::currentTimeMillis,
         batchGateway = batchGateway,
+        counterfactualEngine = AtelierCounterfactualEngine.Default,
     )
 
     internal constructor(
@@ -109,6 +136,7 @@ class WardrobeGridViewModel internal constructor(
         repository = repository,
         clockMs = clockMs,
         batchGateway = null,
+        counterfactualEngine = AtelierCounterfactualEngine.Default,
     )
 
     private val filterState = MutableStateFlow(GridFilterState())
@@ -116,13 +144,43 @@ class WardrobeGridViewModel internal constructor(
     private val batchProgressFlow: Flow<BatchIngestionProgress> =
         batchGateway?.observeBatchProgress() ?: flowOf(BatchIngestionProgress())
 
-    val uiState: StateFlow<WardrobeGridUiState> = combine(
+    private val closetScoringInputsFlow: Flow<ClosetScoringInputs> = combine(
+        repository.observePairEdges(),
+        repository.observeColorProfiles(),
+        repository.observeTotalWoreCount(),
+    ) { edges, profiles, totalWears ->
+        ClosetScoringInputs(
+            pairEdges = edges,
+            profiles = profiles,
+            totalLoggedWears = totalWears,
+        )
+    }
+
+    private val combinedSnapshotFlow: Flow<WardrobeCombinedSnapshot> = combine(
         repository.observeGarments(),
         repository.observeDraftGarments(),
         batchProgressFlow,
         repository.observeTripPacks(),
+        closetScoringInputsFlow,
+    ) { garments, rawDrafts, batchProgress, tripPacks, scoringInputs ->
+        WardrobeCombinedSnapshot(
+            garments = garments,
+            draftGarments = rawDrafts,
+            batchProgress = batchProgress,
+            tripPacks = tripPacks,
+            scoringInputs = scoringInputs,
+        )
+    }
+
+    val uiState: StateFlow<WardrobeGridUiState> = combine(
+        combinedSnapshotFlow,
         filterState,
-    ) { garments, rawDrafts, batchProgress, tripPacks, filters ->
+    ) { snapshot, filters ->
+        val garments = snapshot.garments
+        val rawDrafts = snapshot.draftGarments
+        val batchProgress = snapshot.batchProgress
+        val tripPacks = snapshot.tripPacks
+        val scoringInputs = snapshot.scoringInputs
         val now = clockMs()
         val confirmedGarments = garments.filterNot { it.isDraft }
         val confirmedIds = confirmedGarments.mapTo(HashSet()) { it.id }
@@ -164,6 +222,19 @@ class WardrobeGridViewModel internal constructor(
             } ?: -1
             if (matched >= 0) matched else 0
         }
+        val challengeContext = ScoringContext.fromProfiles(
+            lane = filters.selectedLane ?: OccasionLane.REGULAR,
+            weather = WeatherContext(),
+            nowEpochMs = now,
+            profiles = scoringInputs.profiles,
+            pairEdges = scoringInputs.pairEdges,
+            totalLoggedWears = scoringInputs.totalLoggedWears,
+        )
+        val challenge = counterfactualEngine.buildDormantGemChallenge(
+            closet = confirmedGarments,
+            context = challengeContext,
+            startDateIso = formatEpochAsIsoDate(now),
+        ).takeIf { it.days.isNotEmpty() }
 
         WardrobeGridUiState(
             allItems = items,
@@ -187,6 +258,8 @@ class WardrobeGridViewModel internal constructor(
             isBatchActionBusy = filters.isBatchActionBusy,
             showBatchDeleteConfirm = filters.showBatchDeleteConfirm && activeSelectedIds.isNotEmpty(),
             showBatchPackPicker = filters.showBatchPackPicker && activeSelectedIds.isNotEmpty(),
+            dormantGemChallenge = challenge,
+            isPlanningChallenge = filters.isPlanningChallenge,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -761,6 +834,61 @@ class WardrobeGridViewModel internal constructor(
         }
     }
 
+    fun planDormantGemChallenge() {
+        if (filterState.value.isPlanningChallenge) return
+        val existingChallenge = uiState.value.dormantGemChallenge
+        filterState.update { it.copy(isPlanningChallenge = true, statusMessage = null) }
+        viewModelScope.launch {
+            try {
+                val now = clockMs()
+                val challenge = existingChallenge ?: run {
+                    val garments = repository.getAllGarments(now).filterNot { it.isDraft }
+                    val ctx = ScoringContext.fromProfiles(
+                        lane = filterState.value.selectedLane ?: OccasionLane.REGULAR,
+                        weather = repository.getWeather() ?: WeatherContext(),
+                        nowEpochMs = now,
+                        profiles = repository.getColorProfiles(),
+                        pairEdges = repository.getAllPairEdges(),
+                        totalLoggedWears = repository.getTotalWoreCount(),
+                    )
+                    counterfactualEngine.buildDormantGemChallenge(
+                        closet = garments,
+                        context = ctx,
+                        startDateIso = formatEpochAsIsoDate(now),
+                    )
+                }
+                val plannedDays = challenge.days.mapNotNull { it.plannedOutfit }
+                if (plannedDays.isEmpty()) {
+                    filterState.update {
+                        it.copy(
+                            isPlanningChallenge = false,
+                            statusMessage = "No 0-wear pieces available to schedule.",
+                        )
+                    }
+                    return@launch
+                }
+                for (planned in plannedDays) {
+                    repository.upsertPlannedOutfit(planned)
+                }
+                filterState.update {
+                    it.copy(
+                        isPlanningChallenge = false,
+                        statusMessage = "Planned ${plannedDays.size}-day challenge for dormant pieces.",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                filterState.update {
+                    it.copy(
+                        isPlanningChallenge = false,
+                        statusMessage = "Could not plan dormant piece rotation.",
+                    )
+                }
+            }
+        }
+    }
+
     fun dismissStatusMessage() {
         filterState.update { it.copy(statusMessage = null) }
     }
@@ -768,6 +896,15 @@ class WardrobeGridViewModel internal constructor(
     internal companion object {
         private const val DAY_MS = 24L * 60L * 60L * 1000L
         internal const val FIVE_DAYS_MS = 5L * DAY_MS
+
+        fun formatEpochAsIsoDate(epochMs: Long): String {
+            val cal = Calendar.getInstance()
+            cal.timeInMillis = epochMs.coerceAtLeast(0L)
+            val year = cal.get(Calendar.YEAR)
+            val month = cal.get(Calendar.MONTH) + 1
+            val day = cal.get(Calendar.DAY_OF_MONTH)
+            return String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+        }
 
         fun computeDaysRemaining(cooldownUntilEpochMs: Long, nowEpochMs: Long): Int {
             if (cooldownUntilEpochMs <= nowEpochMs) return 0

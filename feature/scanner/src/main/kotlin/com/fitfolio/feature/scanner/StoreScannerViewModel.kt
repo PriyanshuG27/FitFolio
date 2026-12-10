@@ -332,6 +332,9 @@ class StoreScannerViewModel internal constructor(
                         closet = liveCtx.garments,
                         closetEmbeddings = liveCtx.embeddings,
                         scoringContext = effectiveScoringContext,
+                        retailPriceAmount = StoreScannerSimulator.parseRetailPriceAmount(ctrl.priceNoteInput)
+                            ?: ctrl.scannedHangTag?.retailPriceAmount,
+                        careTagInfo = ctrl.scannedHangTag,
                     )
                 } else {
                     null

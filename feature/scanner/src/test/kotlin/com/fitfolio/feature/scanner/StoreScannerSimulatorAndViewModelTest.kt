@@ -19,6 +19,8 @@ import com.fitfolio.core.model.CareTagInfo
 import com.fitfolio.core.model.CategoryDefaults
 import com.fitfolio.core.model.ColorBucket
 import com.fitfolio.core.model.FabricClass
+import com.fitfolio.core.model.FittingRoomVerdictTier
+import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentFit
 import com.fitfolio.core.model.GarmentPattern
@@ -1381,5 +1383,185 @@ class StoreScannerSimulatorAndViewModelTest {
         vm.applyVoiceTranscriptToBrandNote("Uniqlo U")
         advanceUntilIdle()
         assertEquals("Uniqlo U", vm.uiState.value.brandNoteInput)
+    }
+
+    @Test
+    fun `simulate computes over-0_85 nearDuplicates dependency warning costPerWear and careRisk`() {
+        val simulator = StoreScannerSimulator(OutfitScoringEngine.Default)
+        val vecA = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx -> if (idx == 0) 1f else 0f }
+        val vec087 = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx ->
+            when (idx) {
+                0 -> 0.87f
+                1 -> kotlin.math.sqrt(1f - 0.87f * 0.87f)
+                else -> 0f
+            }
+        }
+        val vecOther = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { idx -> if (idx == 2) 1f else 0f }
+
+        val ownedTwin = Garment(
+            id = "t_twin",
+            name = "Black Knit Tee",
+            slot = GarmentSlot.TOP,
+            subCategory = "Knit Tee",
+            primaryColor = ColorBucket.BLACK,
+            lightnessTier = LightnessTier.DARK,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.COTTON_KNIT,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+            totalWears = 6,
+        )
+        val bottleneckBottom = Garment(
+            id = "b_only",
+            name = "Single Charcoal Chino",
+            slot = GarmentSlot.BOTTOM,
+            subCategory = "Chino",
+            primaryColor = ColorBucket.CHARCOAL,
+            lightnessTier = LightnessTier.DARK,
+            formality = 3,
+            fit = GarmentFit.SLIM,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.CHINO_TWILL,
+            warmth = WarmthTier.MID,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+        )
+        val sneaker = Garment(
+            id = "s_white",
+            name = "White Leather Sneaker",
+            slot = GarmentSlot.FOOTWEAR,
+            subCategory = "Minimalist Sneaker",
+            primaryColor = ColorBucket.WHITE,
+            lightnessTier = LightnessTier.LIGHT,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.COTTON_KNIT,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+            isVersatileBridge = true,
+        )
+        val extraShoe = Garment(
+            id = "s_boot",
+            name = "Black Derby",
+            slot = GarmentSlot.FOOTWEAR,
+            subCategory = "Derby",
+            primaryColor = ColorBucket.BLACK,
+            lightnessTier = LightnessTier.DARK,
+            formality = 3,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.LEATHER_SUEDE,
+            warmth = WarmthTier.MID,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+        )
+        val candidate = Garment(
+            id = "cand_tee",
+            name = "Candidate Heavy Tee",
+            slot = GarmentSlot.TOP,
+            subCategory = "Crewneck Tee",
+            primaryColor = ColorBucket.BLACK,
+            lightnessTier = LightnessTier.DARK,
+            formality = 2,
+            fit = GarmentFit.REGULAR,
+            pattern = GarmentPattern.SOLID,
+            fabric = FabricClass.COTTON_KNIT,
+            warmth = WarmthTier.LIGHT,
+            occasions = setOf(OccasionLane.REGULAR, OccasionLane.COLLEGE),
+        )
+        val closet = listOf(ownedTwin, bottleneckBottom, sneaker, extraShoe)
+        val embeddings = listOf(
+            GarmentEmbedding("t_twin", Float16Codec.encodeEmbedding(vec087)),
+            GarmentEmbedding("b_only", Float16Codec.encodeEmbedding(vecOther)),
+            GarmentEmbedding("s_white", Float16Codec.encodeEmbedding(vecOther)),
+            GarmentEmbedding("s_boot", Float16Codec.encodeEmbedding(vecOther)),
+        )
+        val context = ScoringContext.fromProfiles(
+            lane = OccasionLane.REGULAR,
+            weather = WeatherContext(tempC = 20.0, precipProb = 10.0),
+            nowEpochMs = 1_000_000L,
+            profiles = emptyList(),
+            pairEdges = emptyList(),
+            totalLoggedWears = 10,
+            embeddingsByGarmentId = embeddings.associateBy { it.garmentId },
+        )
+
+        val report = simulator.simulate(
+            candidate = candidate,
+            candidateNormalizedEmbedding = vecA,
+            closet = closet,
+            closetEmbeddings = embeddings,
+            scoringContext = context,
+            retailPriceAmount = 78.0,
+            careTagInfo = CareTagInfo(
+                rawText = "100% Silk Dry Clean Only",
+                careWarnings = listOf("Dry clean recommended"),
+            ),
+        )
+
+        // 0.87 is <= 0.90 legacy threshold but > 0.85 near-duplicate threshold
+        assertTrue(report.redundantMatches.isEmpty())
+        assertEquals(1, report.nearDuplicates.size)
+        assertEquals("t_twin", report.nearDuplicates.single().garment.id)
+        assertEquals(6, report.nearDuplicates.single().totalWears)
+
+        val verdict = report.fittingRoomVerdict!!
+        assertEquals(FittingRoomVerdictTier.SKIP, verdict.tier)
+        assertEquals("b_only", verdict.singlePointDependency?.bottleneckGarment?.id)
+        assertEquals(100.0, verdict.singlePointDependency!!.dependencySharePct, 0.01)
+        assertNotNull(verdict.projectedCostPerWear)
+        assertTrue(verdict.projectedCostPerWear!! > 0.0)
+        assertTrue(verdict.careRiskWarnings.contains("Dry clean recommended"))
+    }
+
+    @Test
+    fun `viewmodel updates FittingRoomVerdict live from price note and OCR hang tag`() = runTest {
+        val repo = FakeScannerRepository(initialGarments = StoreScannerFixtures.largeClosetWithLaundry())
+        val gateway = FakeStoreScannerGateway()
+        val vm = StoreScannerViewModel(
+            repository = repo,
+            scannerGateway = gateway,
+            storagePaths = storagePaths,
+            ioDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        val uri = Uri.parse("content://media/external/images/media/44")
+        gateway.analysisByUri[uri] = Result.success(
+            EphemeralGarmentAnalysis(
+                primaryColor = ColorBucket.OLIVE,
+                secondaryColor = null,
+                top3ColorCandidates = listOf(ColorBucket.OLIVE),
+                lightnessTier = LightnessTier.MID,
+                suggestedPreset = CategoryDefaults.forSlot(GarmentSlot.TOP).first(),
+                embeddingFp16 = Float16Codec.encodeEmbedding(
+                    FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 5) 1f else 0f },
+                ),
+                normalizedEmbedding = FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 5) 1f else 0f },
+                suggestedFabric = FabricClass.COTTON_KNIT,
+                autoTagged = true,
+            ),
+        )
+
+        vm.onImageSelected(uri)
+        advanceUntilIdle()
+        assertEquals(StoreScannerStage.REPORT, vm.uiState.value.stage)
+
+        vm.updatePriceNote("$90")
+        vm.applyHangTagResult(
+            CareTagInfo(
+                rawText = "100% Silk · Dry Clean Only · $90",
+                brandName = "Theory",
+                retailPriceAmount = 90.0,
+                careWarnings = listOf("Dry clean only"),
+            ),
+        )
+        advanceUntilIdle()
+
+        val verdict = vm.uiState.value.report?.fittingRoomVerdict
+        assertNotNull(verdict)
+        assertNotNull(verdict!!.projectedCostPerWear)
+        assertTrue(verdict.careRiskWarnings.contains("Dry clean only"))
     }
 }

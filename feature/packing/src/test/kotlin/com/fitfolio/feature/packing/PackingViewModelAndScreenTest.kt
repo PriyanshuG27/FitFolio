@@ -278,6 +278,108 @@ class PackingViewModelAndScreenTest {
         assertTrue(reloaded.totalUniqueOutfits >= 1)
         assertTrue(reloaded.coveredOutfitsByLane[OccasionLane.COLLEGE].orEmpty().all { it.isOnePiece })
     }
+
+    @Test
+    fun offlineItineraryParsesPromptAndAuditsRainFailureWithBackupResolution() = runTest {
+        val closetWithSingleRainSafeAndBackup = listOf(
+            packingGarment("t_blk", "Black Crew Tee", GarmentSlot.TOP, ColorBucket.BLACK, formality = 3),
+            packingGarment("t_nvy", "Navy Oxford", GarmentSlot.TOP, ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN),
+            packingGarment("b_bge", "Beige Trousers", GarmentSlot.BOTTOM, ColorBucket.BEIGE_KHAKI, formality = 3, fabric = FabricClass.CHINO_TWILL),
+            packingGarment("b_dn", "Dark Jeans", GarmentSlot.BOTTOM, ColorBucket.DARK_DENIM, formality = 3, fabric = FabricClass.DENIM),
+            packingGarment("l_olv", "Olive Shacket", GarmentSlot.LAYER, ColorBucket.OLIVE, formality = 3, warmth = WarmthTier.MID),
+            packingGarment("s_wht", "White Sneaker", GarmentSlot.FOOTWEAR, ColorBucket.WHITE, formality = 4, isBridge = true),
+            packingGarment("s_boot", "Black Leather Boot", GarmentSlot.FOOTWEAR, ColorBucket.BLACK, formality = 2, rainSensitive = false),
+            packingGarment("s_suede", "Suede Loafer", GarmentSlot.FOOTWEAR, ColorBucket.BROWN_TAN, formality = 4, fabric = FabricClass.LEATHER_SUEDE, rainSensitive = true),
+        )
+        val repo = FakePackingRepository(closetWithSingleRainSafeAndBackup)
+        val vm = PackingViewModel(
+            repository = repo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = null,
+            clockMs = { 5_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.edgeAiAvailable)
+        vm.updateWildcardPrompt("5 days Tokyo + Kyoto, rain 60%, 2 client dinners")
+        vm.parseWildcardOccasion()
+        advanceUntilIdle()
+
+        assertEquals(5, vm.uiState.value.days)
+        assertEquals(60.0, vm.uiState.value.precipProb, 1e-6)
+        assertEquals(2, vm.uiState.value.laneCounts[OccasionLane.DATE])
+        assertEquals("Tokyo + Kyoto", vm.uiState.value.title)
+
+        val initialAudit = vm.uiState.value.capsuleAudit
+        assertNotNull(initialAudit)
+        assertTrue(initialAudit!!.hasSinglePointFootwearReliance)
+        assertTrue(initialAudit.suggestedBackupGarments.isNotEmpty())
+
+        val backupId = initialAudit.suggestedBackupGarments.first().id
+        val initialCount = vm.uiState.value.plan!!.garments.size
+        vm.addBackupGarment(backupId)
+        advanceUntilIdle()
+
+        assertEquals(initialCount + 1, vm.uiState.value.plan!!.garments.size)
+        assertTrue(vm.uiState.value.plan!!.garments.any { it.id == backupId })
+        assertFalse(vm.uiState.value.capsuleAudit!!.hasSinglePointFootwearReliance)
+        assertFalse(vm.uiState.value.capsuleAudit!!.hasSinglePointRainFailure)
+
+        // Verify single-point rain failure when rainSensitive suede is the only formal footwear at 45% precip
+        val suedeOnlyRepo = FakePackingRepository(
+            listOf(
+                packingGarment("t_wht", "White Crew Tee", GarmentSlot.TOP, ColorBucket.WHITE, formality = 3),
+                packingGarment("t_nvy", "Navy Oxford", GarmentSlot.TOP, ColorBucket.NAVY, formality = 4, fabric = FabricClass.OXFORD_POPLIN),
+                packingGarment("b_bge", "Beige Trousers", GarmentSlot.BOTTOM, ColorBucket.BEIGE_KHAKI, formality = 3),
+                packingGarment("b_dn", "Dark Jeans", GarmentSlot.BOTTOM, ColorBucket.DARK_DENIM, formality = 3, fabric = FabricClass.DENIM),
+                packingGarment("l_olv", "Olive Shacket", GarmentSlot.LAYER, ColorBucket.OLIVE, formality = 3, warmth = WarmthTier.MID),
+                packingGarment("s_suede", "Black Suede Loafer", GarmentSlot.FOOTWEAR, ColorBucket.BLACK, formality = 4, fabric = FabricClass.LEATHER_SUEDE, rainSensitive = true, isBridge = true),
+                packingGarment("s_rain_safe", "Weather Boot", GarmentSlot.FOOTWEAR, ColorBucket.BLACK, formality = 2, rainSensitive = false, occasions = setOf(OccasionLane.REGULAR, OccasionLane.OUTING)),
+            ),
+        )
+        val rainVm = PackingViewModel(
+            repository = suedeOnlyRepo,
+            packingSolver = SetCoverPackingSolver.Default,
+            scoringEngine = OutfitScoringEngine.Default,
+            edgeAiAdvisor = null,
+            clockMs = { 5_000_000L },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { rainVm.uiState.collect {} }
+        advanceUntilIdle()
+        rainVm.updateDays(4)
+        rainVm.updatePrecipProb(10.0)
+        rainVm.updateLaneCount(OccasionLane.DATE, 2)
+        rainVm.updateLaneCount(OccasionLane.REGULAR, 2)
+        rainVm.updateLaneCount(OccasionLane.COLLEGE, 0)
+        rainVm.generatePlan()
+        advanceUntilIdle()
+
+        assertTrue(rainVm.uiState.value.plan!!.garments.none { it.id == "s_rain_safe" })
+        assertFalse(rainVm.uiState.value.capsuleAudit!!.hasSinglePointRainFailure)
+
+        // Shift rain probability to 60% -> flags single-point rain failure and suggests rain-safe backup
+        rainVm.updatePrecipProb(60.0)
+        advanceUntilIdle()
+
+        val rainAudit = rainVm.uiState.value.capsuleAudit!!
+        assertTrue(rainAudit.hasSinglePointRainFailure)
+        assertTrue(rainAudit.hasSinglePointFootwearReliance)
+        assertTrue(rainAudit.rainSensitiveFootwear.any { it.id == "s_suede" })
+        assertTrue(rainAudit.suggestedBackupGarments.any { it.id == "s_rain_safe" })
+        rainVm.addBackupGarment("s_rain_safe")
+        advanceUntilIdle()
+        val afterBackupAudit = rainVm.uiState.value.capsuleAudit!!
+        assertEquals(2, afterBackupAudit.packedFootwearCount)
+        assertTrue(afterBackupAudit.suggestedBackupGarments.isEmpty())
+        assertTrue(rainVm.uiState.value.plan!!.garments.any { it.id == "s_rain_safe" })
+        assertTrue(
+            rainVm.uiState.value.plan!!.coveredOutfitsByLane[OccasionLane.REGULAR]
+                .orEmpty()
+                .any { it.footwear.id == "s_rain_safe" },
+        )
+    }
 }
 
 internal class FakeEdgeAiAdvisor(

@@ -725,6 +725,65 @@ class Wardrobe1DViewModelsTest {
         assertNull(repo.getGarmentById("t_gym", 1_000_000L))
     }
 
+    @Test
+    fun wardrobeGridComputesDormantGemChallengeWithZeroSilentWritesUntilPlanClicked() = runTest {
+        val nowMs = 60L * 24L * 3600_000L
+        val fortyDaysOldMs = 20L * 24L * 3600_000L
+        val fiveDaysOldMs = 55L * 24L * 3600_000L
+        val closet = listOf(
+            Wardrobe1DFixtures.garment(
+                "t_old",
+                "Aged Linen Shirt",
+                GarmentSlot.TOP,
+                primaryColor = ColorBucket.WHITE,
+                totalWears = 0,
+                createdAtEpochMs = fortyDaysOldMs,
+            ),
+            Wardrobe1DFixtures.garment(
+                "t_recent",
+                "Fresh Navy Tee",
+                GarmentSlot.TOP,
+                primaryColor = ColorBucket.NAVY,
+                totalWears = 0,
+                createdAtEpochMs = fiveDaysOldMs,
+            ),
+            Wardrobe1DFixtures.garment(
+                "b_old",
+                "Aged Olive Chino",
+                GarmentSlot.BOTTOM,
+                primaryColor = ColorBucket.OLIVE,
+                totalWears = 0,
+                createdAtEpochMs = fortyDaysOldMs,
+            ),
+            Wardrobe1DFixtures.garment(
+                "s_worn",
+                "Daily Sneaker",
+                GarmentSlot.FOOTWEAR,
+                primaryColor = ColorBucket.WHITE,
+                isVersatileBridge = true,
+                totalWears = 12,
+                createdAtEpochMs = fortyDaysOldMs,
+            ),
+        )
+        val repo = FakeWardrobe1DRepository(initialGarments = closet)
+        val vm = WardrobeGridViewModel(repository = repo, clockMs = { nowMs })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val challenge = vm.uiState.value.dormantGemChallenge
+        assertNotNull(challenge)
+        assertEquals(3, challenge!!.days.size)
+        assertTrue(challenge.prioritized30DayCount >= 2)
+        // Must have zero silent writes before explicit action
+        assertTrue(repo.plannedOutfitsFlow.value.isEmpty())
+
+        vm.planDormantGemChallenge()
+        advanceUntilIdle()
+
+        assertEquals(challenge.days.size, repo.plannedOutfitsFlow.value.size)
+        assertNotNull(vm.uiState.value.statusMessage)
+    }
+
     private class FakeWardrobeWeatherRepository(
         private val repo: FakeWardrobe1DRepository,
     ) : WeatherRepository {
