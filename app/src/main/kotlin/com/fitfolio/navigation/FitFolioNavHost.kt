@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -71,10 +73,12 @@ import androidx.compose.material3.adaptive.navigation3.rememberSupportingPaneSce
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -102,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -129,11 +134,13 @@ import com.fitfolio.feature.onboarding.OnboardingRoute
 import com.fitfolio.feature.packing.PackingRoute
 import com.fitfolio.feature.scanner.StoreScannerRoute
 import com.fitfolio.feature.wardrobe.add.AddGarmentRoute
+import com.fitfolio.feature.wardrobe.add.AddGarmentViewModel
 import com.fitfolio.feature.wardrobe.backup.BackupRestoreRoute
 import com.fitfolio.feature.wardrobe.detail.GarmentDetailRoute
 import com.fitfolio.feature.wardrobe.grid.WardrobeGridRoute
 import com.fitfolio.feature.wardrobe.lock.LockItemBuilderRoute
 import com.fitfolio.feature.wardrobe.settings.SettingsRoute
+import com.fitfolio.share.SharedImageImportEvent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -357,8 +364,14 @@ internal fun AtelierNavEntryScope(
 @Composable
 fun FitFolioNavHost(
     modifier: Modifier = Modifier,
+    sharedImageImportEvent: SharedImageImportEvent? = null,
+    onConsumeSharedImageImport: (Long) -> Unit = {},
 ) {
     val startupGateViewModel: StartupGateViewModel = hiltViewModel()
+    val dockCommandViewModel: DockAgentCommandViewModel = hiltViewModel()
+    val dockAgentState by dockCommandViewModel.uiState.collectAsStateWithLifecycle()
+    val sharedImageImportState = rememberUpdatedState(sharedImageImportEvent)
+
     val initialRoute = remember {
         resolveInitialBackStack(
             hasCompletedOnboarding = startupGateViewModel.onboardingPreferences.hasCompletedOnboarding,
@@ -367,12 +380,64 @@ fun FitFolioNavHost(
         ).toTypedArray()
     }
     val backStack = rememberNavBackStack(*initialRoute)
-    val navEntryProvider = remember(backStack) { fitFolioEntryProvider(backStack) }
+
+    LaunchedEffect(sharedImageImportEvent?.eventId) {
+        val pending = sharedImageImportEvent ?: return@LaunchedEffect
+        if (pending.uris.isNotEmpty() && backStack.lastOrNull() != AddGarmentKey) {
+            backStack.add(AddGarmentKey)
+        }
+    }
+
+    val navEntryProvider = remember(backStack) {
+        fitFolioEntryProvider(
+            backStack = backStack,
+            sharedImageImportState = sharedImageImportState,
+            onConsumeSharedImageImport = onConsumeSharedImageImport,
+        )
+    }
+
+    val dockAgentCallbacks = remember(dockAgentState, backStack, dockCommandViewModel) {
+        DockAgentCommandCallbacks(
+            uiState = dockAgentState,
+            onSubmitQuery = { query -> dockCommandViewModel.submitQuickCommand(query) },
+            onConfirmAction = {
+                when (val action = dockAgentState.actionKind) {
+                    is DockCommandConfirmAction.ApplyOutfitInStudio -> {
+                        val studioKey = action.outfit.toMannequinStudioKey()
+                        if (backStack.lastOrNull() != studioKey) {
+                            backStack.add(studioKey)
+                        }
+                        dockCommandViewModel.dismissProposal()
+                    }
+                    is DockCommandConfirmAction.MarkLaundryClean -> {
+                        dockCommandViewModel.confirmMarkClean(action.garmentIds)
+                    }
+                    DockCommandConfirmAction.OpenPacking -> {
+                        if (backStack.lastOrNull() != PackingKey) {
+                            backStack.add(PackingKey)
+                        }
+                        dockCommandViewModel.dismissProposal()
+                    }
+                    DockCommandConfirmAction.OpenCloset -> {
+                        switchTopLevelTab(backStack, WardrobeKey)
+                        dockCommandViewModel.dismissProposal()
+                    }
+                    DockCommandConfirmAction.OpenMorningFeed -> {
+                        switchTopLevelTab(backStack, MorningFeedKey)
+                        dockCommandViewModel.dismissProposal()
+                    }
+                    DockCommandConfirmAction.None -> dockCommandViewModel.dismissProposal()
+                }
+            },
+            onDismissProposal = { dockCommandViewModel.dismissProposal() },
+        )
+    }
 
     FitFolioNavShell(
         backStack = backStack,
         entryProvider = navEntryProvider,
         modifier = modifier,
+        dockAgentCallbacks = dockAgentCallbacks,
     )
 }
 
@@ -382,6 +447,7 @@ internal fun FitFolioNavShell(
     backStack: MutableList<NavKey>,
     entryProvider: (NavKey) -> NavEntry<NavKey>,
     modifier: Modifier = Modifier,
+    dockAgentCallbacks: DockAgentCommandCallbacks? = null,
 ) {
     val currentKey = backStack.lastOrNull()
     val showBottomBar = shouldShowBottomDock(currentKey)
@@ -430,6 +496,7 @@ internal fun FitFolioNavShell(
                     onQuickAddGarment = { backStack.add(AddGarmentKey) },
                     hazeState = hazeState,
                     onCommandAction = { action -> dispatchDockCommandAction(backStack, action) },
+                    dockAgentCallbacks = dockAgentCallbacks,
                 )
             }
         },
@@ -469,6 +536,8 @@ internal fun FitFolioNavShell(
 
 private fun fitFolioEntryProvider(
     backStack: MutableList<NavKey>,
+    sharedImageImportState: State<SharedImageImportEvent?>,
+    onConsumeSharedImageImport: (Long) -> Unit,
 ): (NavKey) -> NavEntry<NavKey> = entryProvider<NavKey> {
     entry<MorningFeedKey>(metadata = fitFolioEntryMetadata(MorningFeedKey)) {
         AtelierNavEntryScope {
@@ -512,9 +581,19 @@ private fun fitFolioEntryProvider(
     }
     entry<AddGarmentKey> {
         AtelierNavEntryScope {
+            val addViewModel: AddGarmentViewModel = hiltViewModel()
+            val pendingShare by sharedImageImportState
+            LaunchedEffect(pendingShare?.eventId) {
+                val pending = pendingShare ?: return@LaunchedEffect
+                if (pending.uris.isNotEmpty()) {
+                    addViewModel.importSharedUris(pending.uris)
+                    onConsumeSharedImageImport(pending.eventId)
+                }
+            }
             AddGarmentRoute(
                 onBack = { popIfPossible(backStack) },
                 onSaved = { popIfPossible(backStack) },
+                viewModel = addViewModel,
             )
         }
     }
@@ -641,6 +720,7 @@ internal fun AtelierFloatingBottomDock(
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
     onCommandAction: (DockCommandAction) -> Unit = {},
+    dockAgentCallbacks: DockAgentCommandCallbacks? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val density = LocalDensity.current
@@ -732,18 +812,38 @@ internal fun AtelierFloatingBottomDock(
                 onSubmitQuery = {
                     val trimmed = commandQuery.trim()
                     if (trimmed.isNotEmpty()) {
-                        onCommandAction(DockCommandAction.SubmitQuery(trimmed))
-                        commandQuery = ""
-                        isCommandStripOpen = false
+                        if (dockAgentCallbacks != null) {
+                            dockAgentCallbacks.onSubmitQuery(trimmed)
+                        } else {
+                            onCommandAction(DockCommandAction.SubmitQuery(trimmed))
+                            commandQuery = ""
+                            isCommandStripOpen = false
+                        }
                     }
                 },
                 onQuickAction = { action ->
+                    dockAgentCallbacks?.onDismissProposal()
                     onCommandAction(action)
                     commandQuery = ""
                     isCommandStripOpen = false
                 },
-                onClose = { isCommandStripOpen = false },
+                onClose = {
+                    dockAgentCallbacks?.onDismissProposal()
+                    isCommandStripOpen = false
+                },
                 useGlass = useGlass,
+                agentState = dockAgentCallbacks?.uiState,
+                onConfirmAgentAction = {
+                    val action = dockAgentCallbacks?.uiState?.actionKind
+                    dockAgentCallbacks?.onConfirmAction?.invoke()
+                    if (action != null && action !is DockCommandConfirmAction.MarkLaundryClean) {
+                        commandQuery = ""
+                        isCommandStripOpen = false
+                    }
+                },
+                onDismissAgentProposal = {
+                    dockAgentCallbacks?.onDismissProposal?.invoke()
+                },
                 modifier = glassModifier,
             )
         }
@@ -831,9 +931,16 @@ internal fun AtelierFloatingBottomDock(
                         DockCaptureButton(
                             onClick = {
                                 isCommandStripOpen = false
+                                dockAgentCallbacks?.onDismissProposal()
                                 onQuickAddGarment()
                             },
-                            onLongClick = { isCommandStripOpen = !isCommandStripOpen },
+                            onLongClick = {
+                                val nextOpen = !isCommandStripOpen
+                                if (!nextOpen) {
+                                    dockAgentCallbacks?.onDismissProposal()
+                                }
+                                isCommandStripOpen = nextOpen
+                            },
                         )
 
                         DockTabButton(
@@ -872,7 +979,7 @@ internal fun AtelierFloatingBottomDock(
 }
 
 @Composable
-private fun AtelierDockedCommandStrip(
+internal fun AtelierDockedCommandStrip(
     query: String,
     onQueryChange: (String) -> Unit,
     onSubmitQuery: () -> Unit,
@@ -880,6 +987,9 @@ private fun AtelierDockedCommandStrip(
     onClose: () -> Unit,
     useGlass: Boolean,
     modifier: Modifier = Modifier,
+    agentState: DockAgentCommandUiState? = null,
+    onConfirmAgentAction: () -> Unit = {},
+    onDismissAgentProposal: () -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
@@ -948,7 +1058,7 @@ private fun AtelierDockedCommandStrip(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(4.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
@@ -967,8 +1077,15 @@ private fun AtelierDockedCommandStrip(
                             AtelierHaptics.confirm(view)
                             onSubmitQuery()
                         },
-                        enabled = query.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
+                        enabled = query.isNotBlank() && agentState?.isLoading != true,
+                        shape = RoundedCornerShape(4.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                            focusedElevation = 0.dp,
+                            hoveredElevation = 0.dp,
+                            disabledElevation = 0.dp,
+                        ),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1017,6 +1134,271 @@ private fun AtelierDockedCommandStrip(
                         modifier = Modifier.testTag("dock_command_action_batch_add"),
                     )
                 }
+
+                if (agentState != null &&
+                    (agentState.isLoading ||
+                        agentState.response != null ||
+                        agentState.statusNotice != null ||
+                        agentState.errorMessage != null)
+                ) {
+                    DockAgentProposalDrawer(
+                        state = agentState,
+                        onConfirmAction = {
+                            AtelierHaptics.confirm(view)
+                            onConfirmAgentAction()
+                        },
+                        onDismissProposal = {
+                            AtelierHaptics.segmentTick(view)
+                            onDismissAgentProposal()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockAgentProposalDrawer(
+    state: DockAgentCommandUiState,
+    onConfirmAction: () -> Unit,
+    onDismissProposal: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("dock_command_agent_proposal"),
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+            modifier = Modifier.testTag("dock_command_agent_top_divider"),
+        )
+        if (state.isLoading) {
+            Text(
+                text = "Evaluating wardrobe constraints...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(vertical = 8.dp)
+                    .testTag("dock_command_agent_status"),
+            )
+        } else if (state.errorMessage != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = state.errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("dock_command_agent_status"),
+                )
+                OutlinedButton(
+                    onClick = onDismissProposal,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("dock_command_agent_dismiss"),
+                ) {
+                    Text(
+                        text = "Dismiss",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        } else if (state.statusNotice != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = state.statusNotice,
+                    style = FitFolioEditorialText.tabularSpec.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("dock_command_agent_status"),
+                )
+                OutlinedButton(
+                    onClick = onDismissProposal,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("dock_command_agent_dismiss"),
+                ) {
+                    Text(
+                        text = "Dismiss",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        } else if (state.response != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = state.sanitizedHeadline,
+                        style = FitFolioEditorialText.eyebrow,
+                        color = semantic.bronzeAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("dock_command_agent_headline"),
+                    )
+                    Text(
+                        text = state.sanitizedSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("dock_command_agent_summary"),
+                    )
+                }
+
+                state.diffRows.forEachIndexed { index, diff ->
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.testTag("dock_command_agent_diff_divider_$index"),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .testTag("dock_command_agent_diff_row_$index"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = diff.actionLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val swapDetail = buildString {
+                                if (!diff.previousLabel.isNullOrBlank() && !diff.nextLabel.isNullOrBlank()) {
+                                    append(diff.previousLabel)
+                                    append(" -> ")
+                                    append(diff.nextLabel)
+                                } else if (!diff.nextLabel.isNullOrBlank()) {
+                                    append(diff.nextLabel)
+                                } else if (!diff.previousLabel.isNullOrBlank()) {
+                                    append(diff.previousLabel)
+                                }
+                                if (diff.reason.isNotBlank()) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(diff.reason)
+                                }
+                            }
+                            if (swapDetail.isNotBlank()) {
+                                Text(
+                                    text = swapDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (diff.scoreDelta != 0.0) {
+                            val formattedDelta = if (diff.scoreDelta > 0.0) {
+                                String.format(Locale.US, "+%.1f", diff.scoreDelta)
+                            } else {
+                                String.format(Locale.US, "%.1f", diff.scoreDelta)
+                            }
+                            Text(
+                                text = formattedDelta,
+                                style = FitFolioEditorialText.tabularSpec.copy(
+                                    color = if (diff.scoreDelta > 0.0) {
+                                        semantic.bronzeAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.actionLabel.isNotBlank()) {
+                        Button(
+                            onClick = onConfirmAction,
+                            shape = RoundedCornerShape(4.dp),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp,
+                                focusedElevation = 0.dp,
+                                hoveredElevation = 0.dp,
+                                disabledElevation = 0.dp,
+                            ),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .testTag("dock_command_agent_confirm"),
+                        ) {
+                            Text(
+                                text = state.actionLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDismissProposal,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 36.dp)
+                            .testTag("dock_command_agent_dismiss"),
+                    ) {
+                        Text(
+                            text = "Dismiss",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1030,7 +1412,7 @@ private fun DockCommandQuickChip(
 ) {
     OutlinedButton(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(4.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         modifier = modifier.defaultMinSize(minHeight = 36.dp),

@@ -6,4 +6,5 @@
     <string name="nav_calendar">Calendar</string>
     <string name="nav_scanner">Check</string>
     <string name="nav_backup">Backup</string>
+    <string name="app_functions_display_description">Offline wardrobe planning, outfit repair, weather checks, laundry unblock, and trip capsule audits.</string>
 </resources>
