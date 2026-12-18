@@ -13,7 +13,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -52,15 +54,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -85,6 +88,7 @@ import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
+import com.fitfolio.core.ui.theme.AtelierMicroBurst
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
@@ -151,7 +155,7 @@ fun CalendarScreen(
     onOpenMannequinStudio: ((PlannedOutfit) -> Unit)? = null,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -171,7 +175,7 @@ fun CalendarScreen(
                         if (uiState.selectedDateIso != uiState.todayIso && uiState.todayIso.isNotBlank()) {
                             Surface(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    AtelierHaptics.segmentTick(view)
                                     onJumpToToday()
                                 },
                                 shape = CircleShape,
@@ -253,7 +257,7 @@ fun CalendarScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 124.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -394,8 +398,9 @@ private fun CalendarPeriodCard(
     onStepPeriod: (Int) -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
+    var periodDirection by remember { mutableIntStateOf(1) }
 
     EditorialSection(
         containerColor = semantic.studioCard,
@@ -426,7 +431,8 @@ private fun CalendarPeriodCard(
             ) {
                 Surface(
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        periodDirection = -1
+                        AtelierHaptics.segmentTick(view)
                         onStepPeriod(-1)
                     },
                     shape = CircleShape,
@@ -455,7 +461,8 @@ private fun CalendarPeriodCard(
                 )
                 Surface(
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        periodDirection = 1
+                        AtelierHaptics.segmentTick(view)
                         onStepPeriod(1)
                     },
                     shape = CircleShape,
@@ -480,7 +487,7 @@ private fun CalendarPeriodCard(
             }
             Surface(
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    AtelierHaptics.toggle(view, checked = !isMonthExpanded)
                     onToggleMonthExpanded()
                 },
                 selected = isMonthExpanded,
@@ -538,21 +545,34 @@ private fun CalendarPeriodCard(
         )
         Spacer(modifier = Modifier.height(6.dp))
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            dayCells.chunked(7).forEach { weekRow ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    weekRow.forEach { cell ->
-                        CalendarDayCell(
-                            cell = cell,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectDate(cell.dateIso)
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+        AnimatedContent(
+            targetState = Pair(monthTitle, dayCells.firstOrNull()?.dateIso),
+            transitionSpec = {
+                if (prefersReducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val dir = periodDirection
+                    (fadeIn(tween(200, easing = FitFolioMotion.EditorialEase)) +
+                        slideInHorizontally(tween(220, easing = FitFolioMotion.EditorialEase)) { w -> (w / 5) * dir }) togetherWith
+                        (fadeOut(tween(150, easing = FitFolioMotion.EditorialEase)) +
+                            slideOutHorizontally(tween(180, easing = FitFolioMotion.EditorialEase)) { w -> (-w / 5) * dir })
+                }
+            },
+            label = "calendarPeriodSlideGrid",
+        ) { _ ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                dayCells.chunked(7).forEach { weekRow ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        weekRow.forEach { cell ->
+                            CalendarDayCell(
+                                cell = cell,
+                                onClick = { onSelectDate(cell.dateIso) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -794,8 +814,10 @@ private fun PlannedDaySectionCard(
     onOpenMannequinStudio: ((PlannedOutfit) -> Unit)?,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
+    var woreBurstCount by remember { mutableIntStateOf(0) }
     val plannedUi = uiState.selectedPlannedOutfit
     val cachedHeroByDate = remember { mutableStateMapOf<String, CalendarPlannedOutfitUi?>() }
     SideEffect {
@@ -912,33 +934,43 @@ private fun PlannedDaySectionCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (!isFutureDay && heroPlanned.allCleanAndPresent) {
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onMarkPlannedAsWorn()
-                                },
-                                enabled = !uiState.isSubmittingAction,
-                                shape = RoundedCornerShape(14.dp),
-                                elevation = ButtonDefaults.buttonElevation(
-                                    defaultElevation = 1.dp,
-                                    pressedElevation = 0.dp,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
+                            Box(modifier = Modifier.weight(1f)) {
+                                Button(
+                                    onClick = {
+                                        AtelierHaptics.playOutfitLoggedSymphony(context, view)
+                                        if (!prefersReducedMotion) {
+                                            woreBurstCount++
+                                        }
+                                        onMarkPlannedAsWorn()
+                                    },
+                                    enabled = !uiState.isSubmittingAction,
+                                    shape = RoundedCornerShape(14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(
+                                        defaultElevation = 1.dp,
+                                        pressedElevation = 0.dp,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 44.dp)
+                                        .pressableScale(enabled = !uiState.isSubmittingAction),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Wore This", maxLines = 1)
+                                }
+                                AtelierMicroBurst(
+                                    triggerKey = woreBurstCount,
+                                    modifier = Modifier.matchParentSize(),
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Wore This", maxLines = 1)
                             }
                         }
                         OutlinedButton(
                             onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                AtelierHaptics.playFavoriteBloomSymphony(context, view)
                                 onSavePlannedAsFavorite()
                             },
                             enabled = !uiState.isSubmittingAction,
@@ -949,7 +981,8 @@ private fun PlannedDaySectionCard(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp),
+                                .defaultMinSize(minHeight = 44.dp)
+                                .pressableScale(enabled = !uiState.isSubmittingAction),
                         ) {
                             Icon(
                                 painter = painterResource(CoreUiR.drawable.ic_fitfolio_heart),
@@ -961,7 +994,7 @@ private fun PlannedDaySectionCard(
                         }
                         OutlinedButton(
                             onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                AtelierHaptics.reject(view)
                                 onClearPlannedOutfit()
                             },
                             enabled = !uiState.isSubmittingAction,
@@ -970,7 +1003,9 @@ private fun PlannedDaySectionCard(
                                 1.dp,
                                 MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
                             ),
-                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 44.dp)
+                                .pressableScale(enabled = !uiState.isSubmittingAction),
                         ) {
                             Text("Clear", maxLines = 1)
                         }
@@ -1201,7 +1236,7 @@ private fun GarmentThumbnailStrip(
     garments: List<Garment>,
     onOpenGarmentDetail: (String) -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1210,7 +1245,7 @@ private fun GarmentThumbnailStrip(
         garments.forEach { garment ->
             Surface(
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    AtelierHaptics.segmentTick(view)
                     onOpenGarmentDetail(garment.id)
                 },
                 shape = RoundedCornerShape(14.dp),

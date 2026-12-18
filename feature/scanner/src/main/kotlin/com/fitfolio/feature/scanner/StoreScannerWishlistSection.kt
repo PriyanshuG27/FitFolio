@@ -224,7 +224,7 @@ internal fun WishlistStage(
             }
         }
 
-        Spacer(modifier = Modifier.height(104.dp))
+        Spacer(modifier = Modifier.height(124.dp))
     }
 }
 

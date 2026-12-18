@@ -15,6 +15,8 @@ import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
 import com.fitfolio.core.ml.vision.CutoutVisualDescriptors
 import com.fitfolio.core.ml.segmentation.GarmentOnlyMaskRefiner
 import com.fitfolio.core.ml.segmentation.OutfitPartSegmenter
+import com.fitfolio.core.ml.segmentation.OutfitSegmentationDetails
+import com.fitfolio.core.ml.segmentation.SegformerInferenceResult
 import com.fitfolio.core.ml.segmentation.SegmentedOutfitPart
 import com.fitfolio.core.ml.vision.GarmentVisionTagger
 import com.fitfolio.core.ml.vision.NoOpGarmentVisionTagger
@@ -81,122 +83,286 @@ class GarmentIngestionProcessor(
         beforePipelineAcquire()
         return pipelineMutex.withLock {
             withContext(Dispatchers.IO) {
-            storagePaths.ensureDirectories()
-            var destinationFile: File? = null
-            var uprightBitmap: Bitmap? = null
-            var segmentedBitmap: Bitmap? = null
-            try {
-                val safeCutoutName = CutoutPathValidator.validateRelativeCutoutName(
-                    rawPath = "$garmentId.webp",
-                    allowEmpty = false,
-                )
-                val targetFile = CutoutPathValidator.resolveCutoutFile(
-                    cutoutsDir = storagePaths.cutoutsDir,
-                    relativeName = safeCutoutName,
-                )
-                destinationFile = targetFile
-
-                uprightBitmap = decodeScaledUprightBitmap(sourceUri)
-                segmentedBitmap = isolateGarmentCutout(uprightBitmap)
-
-                if (segmentedBitmap !== uprightBitmap) {
-                    uprightBitmap.recycle()
+                storagePaths.ensureDirectories()
+                var uprightBitmap: Bitmap? = null
+                var rawForeground: Bitmap? = null
+                try {
+                    uprightBitmap = decodeScaledUprightBitmap(sourceUri)
+                    rawForeground = foregroundSegmenter.segmentForeground(uprightBitmap)
+                        ?: throw GarmentIngestionException("Unable to isolate garment subject from image")
+                    val workingUpright = uprightBitmap
+                    val workingForeground = rawForeground
                     uprightBitmap = null
-                }
-
-                val studioBitmap = normalizeCutoutAndRecycleOld(segmentedBitmap)
-                if (studioBitmap !== segmentedBitmap) {
-                    if (segmentedBitmap === uprightBitmap) {
-                        uprightBitmap = null
+                    rawForeground = null
+                    persistAndTagSingleFromForeground(
+                        uprightBitmap = workingUpright,
+                        rawForeground = workingForeground,
+                        garmentId = garmentId,
+                        precomputedClothesInference = null,
+                    )
+                } finally {
+                    if (rawForeground != null && rawForeground !== uprightBitmap && !rawForeground.isRecycled) {
+                        rawForeground.recycle()
                     }
-                    segmentedBitmap = studioBitmap
+                    if (uprightBitmap != null && !uprightBitmap.isRecycled) {
+                        uprightBitmap.recycle()
+                    }
+                    cameraTempFileHelper.deleteIfOwnedTempUri(context, sourceUri)
+                    cameraTempFileHelper.cleanupStaleTempFiles(nowEpochMs = clockMs())
                 }
-
-                val width = segmentedBitmap.width
-                val height = segmentedBitmap.height
-                val pixels = IntArray(width * height)
-                segmentedBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-                val colorSummary = CielabColorExtractor.extractColors(pixels, width, height)
-
-                writeStrippedWebp(segmentedBitmap, targetFile)
-
-                val visualHints = CutoutVisualDescriptors.extract(
-                    cutoutBitmap = segmentedBitmap,
-                    knownPrimaryColor = colorSummary.primaryColor,
-                    knownSecondaryColor = colorSummary.secondaryColor,
-                ) ?: VisualClassificationHints(
-                    primaryColor = colorSummary.primaryColor,
-                    secondaryColor = colorSummary.secondaryColor,
-                )
-                val tagOutcome = visionTagger.tagCutout(segmentedBitmap, visualHints = visualHints)
-                val availability = tagOutcome.toAvailability()
-                val prediction = (tagOutcome as? VisionBatchOutcome.Success)?.predictions?.firstOrNull()
-
-                if (prediction != null) {
-                    val cls = prediction.classification
-                    IngestionResult(
-                        garmentId = garmentId,
-                        imageCutoutPath = safeCutoutName,
-                        primaryColor = colorSummary.primaryColor,
-                        secondaryColor = colorSummary.secondaryColor,
-                        top3ColorCandidates = colorSummary.top3Candidates,
-                        lightnessTier = colorSummary.lightnessTier,
-                        suggestedPreset = cls.suggestedPreset,
-                        embeddingFp16 = prediction.embeddingFp16,
-                        suggestedPattern = cls.predictedPattern,
-                        suggestedFabric = cls.predictedFabric,
-                        suggestedFit = cls.predictedFit,
-                        suggestedSlot = cls.predictedSlot,
-                        suggestedFormality = cls.formality,
-                        suggestedWarmth = cls.warmth,
-                        suggestedOccasions = cls.occasions,
-                        suggestedVersatileBridge = cls.isVersatileBridge,
-                        suggestedRainSensitive = cls.rainSensitive,
-                        autoTagged = true,
-                        subcategoryConfidence = cls.subcategoryConfidence,
-                        subcategoryMargin = cls.subcategoryMargin,
-                        modelStatus = availability,
-                    )
-                } else {
-                    IngestionResult(
-                        garmentId = garmentId,
-                        imageCutoutPath = safeCutoutName,
-                        primaryColor = colorSummary.primaryColor,
-                        secondaryColor = colorSummary.secondaryColor,
-                        top3ColorCandidates = colorSummary.top3Candidates,
-                        lightnessTier = colorSummary.lightnessTier,
-                        suggestedPreset = defaultPreset,
-                        autoTagged = false,
-                        modelStatus = availability,
-                    )
-                }
-            } catch (ce: CancellationException) {
-                destinationFile?.delete()
-                throw ce
-            } catch (e: GarmentIngestionException) {
-                destinationFile?.delete()
-                throw e
-            } catch (e: SecurityException) {
-                destinationFile?.delete()
-                throw e
-            } catch (e: IllegalArgumentException) {
-                destinationFile?.delete()
-                throw e
-            } catch (e: Throwable) {
-                destinationFile?.delete()
-                throw GarmentIngestionException("Garment ingestion failed", e)
-            } finally {
-                if (segmentedBitmap != null && segmentedBitmap !== uprightBitmap && !segmentedBitmap.isRecycled) {
-                    segmentedBitmap.recycle()
-                }
-                if (uprightBitmap != null && !uprightBitmap.isRecycled) {
-                    uprightBitmap.recycle()
-                }
-                cameraTempFileHelper.deleteIfOwnedTempUri(context, sourceUri)
-                cameraTempFileHelper.cleanupStaleTempFiles(nowEpochMs = clockMs())
             }
         }
+    }
+
+    /**
+     * Auto-classifying ingestion entry point: inspects a photo in one pass under [pipelineMutex]
+     * using [OutfitPartSegmenter] + [PhotoKindClassifier] to decide whether it depicts a single
+     * isolated garment or a multi-piece outfit.
+     *
+     * - If 2+ distinct qualifying garments are found, routes directly through
+     *   [OutfitPhotoSplitter.splitAndTagSegmentedParts] without running segmentation twice.
+     * - Otherwise (including when splitter models are absent or detect only 1 core piece), recycles
+     *   part crops and isolates + auto-tags a single clean garment cutout reusing any computed
+     *   SegFormer inference.
+     */
+    suspend fun processAuto(
+        sourceUri: Uri,
+        includeAccessories: Boolean = false,
+    ): AutoIngestionOutcome {
+        beforePipelineAcquire()
+        return pipelineMutex.withLock {
+            withContext(Dispatchers.IO) {
+                storagePaths.ensureDirectories()
+                var uprightBitmap: Bitmap? = null
+                var fgBitmap: Bitmap? = null
+                var details: OutfitSegmentationDetails? = null
+                try {
+                    uprightBitmap = decodeScaledUprightBitmap(sourceUri)
+                    fgBitmap = try {
+                        foregroundSegmenter.segmentForeground(uprightBitmap)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    details = try {
+                        outfitPartSegmenter.segmentOutfitPartsDetailed(
+                            sourceBitmap = uprightBitmap,
+                            foregroundMask = fgBitmap,
+                            includeAccessories = includeAccessories,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+
+                    val decision = PhotoKindClassifier.classify(
+                        parts = details?.parts,
+                        imageWidth = uprightBitmap.width,
+                        imageHeight = uprightBitmap.height,
+                    )
+
+                    if (decision.kind == DetectedPhotoKind.OUTFIT_PHOTO) {
+                        val selectedSet = decision.selectedOutfitParts.toHashSet()
+                        details?.parts?.forEach { part ->
+                            if (part !in selectedSet && !part.cutoutBitmap.isRecycled) {
+                                part.cutoutBitmap.recycle()
+                            }
+                        }
+                        val splitResults = try {
+                            outfitPhotoSplitter.splitAndTagSegmentedParts(decision.selectedOutfitParts)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (ge: GarmentIngestionException) {
+                            if (fgBitmap != null) {
+                                null
+                            } else {
+                                throw ge
+                            }
+                        }
+                        if (!splitResults.isNullOrEmpty()) {
+                            details = null
+                            val resolvedKind = if (splitResults.size > 1) {
+                                DetectedPhotoKind.OUTFIT_PHOTO
+                            } else {
+                                DetectedPhotoKind.SINGLE_GARMENT
+                            }
+                            return@withContext AutoIngestionOutcome(
+                                detectedKind = resolvedKind,
+                                items = splitResults,
+                            )
+                        }
+                    }
+
+                    recycleSegmentParts(details?.parts)
+                    val precomputedInference = details?.segformerInference
+                    details = null
+                    val rawForeground = fgBitmap
+                        ?: throw GarmentIngestionException("Unable to isolate garment subject from image")
+                    val workingUpright = uprightBitmap
+                    uprightBitmap = null
+                    fgBitmap = null
+
+                    val single = persistAndTagSingleFromForeground(
+                        uprightBitmap = workingUpright,
+                        rawForeground = rawForeground,
+                        garmentId = generateSafeGarmentId(),
+                        precomputedClothesInference = precomputedInference,
+                    )
+                    AutoIngestionOutcome(
+                        detectedKind = DetectedPhotoKind.SINGLE_GARMENT,
+                        items = listOf(single),
+                    )
+                } finally {
+                    recycleSegmentParts(details?.parts)
+                    if (fgBitmap != null && fgBitmap !== uprightBitmap && !fgBitmap.isRecycled) {
+                        fgBitmap.recycle()
+                    }
+                    if (uprightBitmap != null && !uprightBitmap.isRecycled) {
+                        uprightBitmap.recycle()
+                    }
+                    cameraTempFileHelper.deleteIfOwnedTempUri(context, sourceUri)
+                    cameraTempFileHelper.cleanupStaleTempFiles(nowEpochMs = clockMs())
+                }
+            }
+        }
+    }
+
+    private suspend fun persistAndTagSingleFromForeground(
+        uprightBitmap: Bitmap,
+        rawForeground: Bitmap,
+        garmentId: String,
+        precomputedClothesInference: SegformerInferenceResult?,
+    ): IngestionResult {
+        var destinationFile: File? = null
+        var upright: Bitmap? = uprightBitmap
+        var foreground: Bitmap? = rawForeground
+        var segmentedBitmap: Bitmap? = null
+        return try {
+            val safeCutoutName = CutoutPathValidator.validateRelativeCutoutName(
+                rawPath = "$garmentId.webp",
+                allowEmpty = false,
+            )
+            val targetFile = CutoutPathValidator.resolveCutoutFile(
+                cutoutsDir = storagePaths.cutoutsDir,
+                relativeName = safeCutoutName,
+            )
+            destinationFile = targetFile
+
+            val refined = garmentMaskRefiner.refineCutout(
+                uprightBitmap = uprightBitmap,
+                foregroundBitmap = rawForeground,
+                precomputedClothesInference = precomputedClothesInference,
+            ) ?: throw GarmentIngestionException(
+                "No distinct garment remained after removing background and face",
+            )
+            segmentedBitmap = refined
+
+            if (rawForeground !== refined && rawForeground !== uprightBitmap && !rawForeground.isRecycled) {
+                rawForeground.recycle()
+            }
+            foreground = null
+            if (refined !== uprightBitmap && !uprightBitmap.isRecycled) {
+                uprightBitmap.recycle()
+            }
+            upright = null
+
+            val studioBitmap = normalizeCutoutAndRecycleOld(refined)
+            segmentedBitmap = studioBitmap
+
+            val width = studioBitmap.width
+            val height = studioBitmap.height
+            val pixels = IntArray(width * height)
+            studioBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+            val colorSummary = CielabColorExtractor.extractColors(pixels, width, height)
+
+            writeStrippedWebp(studioBitmap, targetFile)
+
+            val visualHints = CutoutVisualDescriptors.extract(
+                cutoutBitmap = studioBitmap,
+                knownPrimaryColor = colorSummary.primaryColor,
+                knownSecondaryColor = colorSummary.secondaryColor,
+            ) ?: VisualClassificationHints(
+                primaryColor = colorSummary.primaryColor,
+                secondaryColor = colorSummary.secondaryColor,
+            )
+            val tagOutcome = visionTagger.tagCutout(studioBitmap, visualHints = visualHints)
+            val availability = tagOutcome.toAvailability()
+            val prediction = (tagOutcome as? VisionBatchOutcome.Success)?.predictions?.firstOrNull()
+
+            if (prediction != null) {
+                val cls = prediction.classification
+                IngestionResult(
+                    garmentId = garmentId,
+                    imageCutoutPath = safeCutoutName,
+                    primaryColor = colorSummary.primaryColor,
+                    secondaryColor = colorSummary.secondaryColor,
+                    top3ColorCandidates = colorSummary.top3Candidates,
+                    lightnessTier = colorSummary.lightnessTier,
+                    suggestedPreset = cls.suggestedPreset,
+                    embeddingFp16 = prediction.embeddingFp16,
+                    suggestedPattern = cls.predictedPattern,
+                    suggestedFabric = cls.predictedFabric,
+                    suggestedFit = cls.predictedFit,
+                    suggestedSlot = cls.predictedSlot,
+                    suggestedFormality = cls.formality,
+                    suggestedWarmth = cls.warmth,
+                    suggestedOccasions = cls.occasions,
+                    suggestedVersatileBridge = cls.isVersatileBridge,
+                    suggestedRainSensitive = cls.rainSensitive,
+                    autoTagged = true,
+                    subcategoryConfidence = cls.subcategoryConfidence,
+                    subcategoryMargin = cls.subcategoryMargin,
+                    modelStatus = availability,
+                )
+            } else {
+                IngestionResult(
+                    garmentId = garmentId,
+                    imageCutoutPath = safeCutoutName,
+                    primaryColor = colorSummary.primaryColor,
+                    secondaryColor = colorSummary.secondaryColor,
+                    top3ColorCandidates = colorSummary.top3Candidates,
+                    lightnessTier = colorSummary.lightnessTier,
+                    suggestedPreset = defaultPreset,
+                    autoTagged = false,
+                    modelStatus = availability,
+                )
+            }
+        } catch (ce: CancellationException) {
+            destinationFile?.delete()
+            throw ce
+        } catch (e: GarmentIngestionException) {
+            destinationFile?.delete()
+            throw e
+        } catch (e: SecurityException) {
+            destinationFile?.delete()
+            throw e
+        } catch (e: IllegalArgumentException) {
+            destinationFile?.delete()
+            throw e
+        } catch (e: Throwable) {
+            destinationFile?.delete()
+            throw GarmentIngestionException("Garment ingestion failed", e)
+        } finally {
+            if (segmentedBitmap != null && segmentedBitmap !== upright && segmentedBitmap !== foreground && !segmentedBitmap.isRecycled) {
+                segmentedBitmap.recycle()
+            }
+            if (foreground != null && foreground !== upright && !foreground.isRecycled) {
+                foreground.recycle()
+            }
+            if (upright != null && !upright.isRecycled) {
+                upright.recycle()
+            }
+        }
+    }
+
+    private fun recycleSegmentParts(parts: List<SegmentedOutfitPart>?) {
+        parts?.forEach { part ->
+            if (!part.cutoutBitmap.isRecycled) {
+                part.cutoutBitmap.recycle()
+            }
         }
     }
 
@@ -392,13 +558,40 @@ class GarmentIngestionProcessor(
     suspend fun processBatch(
         sourceUris: List<Uri>,
         onProgress: suspend (completedCount: Int, totalCount: Int, sourceUri: Uri, outcome: Result<IngestionResult>) -> Unit,
-    ): List<Result<IngestionResult>> {
+    ): List<Result<IngestionResult>> =
+        runSequentialBatch(sourceUris, onProgress) { uri -> processImage(uri) }
+
+    suspend fun processBatchAuto(
+        sourceUris: List<Uri>,
+        includeAccessories: Boolean = false,
+    ): List<Result<AutoIngestionOutcome>> =
+        processBatchAuto(sourceUris, includeAccessories) { _, _, _, _ -> }
+
+    /**
+     * Sequentially processes [sourceUris] under [pipelineMutex], classifying each photo in one pass
+     * as either a single garment or a multi-piece outfit split, isolating per-URI failures while
+     * propagating [CancellationException], recycling all bitmaps, and reporting per-photo progress.
+     */
+    suspend fun processBatchAuto(
+        sourceUris: List<Uri>,
+        includeAccessories: Boolean = false,
+        onProgress: suspend (completedCount: Int, totalCount: Int, sourceUri: Uri, outcome: Result<AutoIngestionOutcome>) -> Unit,
+    ): List<Result<AutoIngestionOutcome>> =
+        runSequentialBatch(sourceUris, onProgress) { uri ->
+            processAuto(uri, includeAccessories = includeAccessories)
+        }
+
+    private suspend inline fun <T> runSequentialBatch(
+        sourceUris: List<Uri>,
+        crossinline onProgress: suspend (completedCount: Int, totalCount: Int, sourceUri: Uri, outcome: Result<T>) -> Unit,
+        crossinline processOne: suspend (Uri) -> T,
+    ): List<Result<T>> {
         if (sourceUris.isEmpty()) return emptyList()
         val totalCount = sourceUris.size
-        val results = ArrayList<Result<IngestionResult>>(totalCount)
+        val results = ArrayList<Result<T>>(totalCount)
         for ((index, uri) in sourceUris.withIndex()) {
             val outcome = try {
-                Result.success(processImage(uri))
+                Result.success(processOne(uri))
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {

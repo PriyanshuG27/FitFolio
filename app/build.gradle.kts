@@ -137,6 +137,16 @@ androidComponents {
                     .using(module("androidx.sqlite:sqlite-bundled-jvm:$sqliteVersion"))
             }
         }
+        variant.outputs.forEach { output ->
+            val apkName = output.versionName.map { versionName ->
+                if (variant.buildType == "release") {
+                    "Fitfolio-v$versionName.apk"
+                } else {
+                    "Fitfolio-v$versionName-${variant.name}.apk"
+                }
+            }
+            output.outputFileName.set(apkName)
+        }
     }
 }
 

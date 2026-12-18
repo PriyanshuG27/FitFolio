@@ -19,8 +19,9 @@ import com.fitfolio.feature.onboarding.FitFolioOnboardingPreferences
 import com.fitfolio.navigation.AddGarmentKey
 import com.fitfolio.navigation.CalendarKey
 import com.fitfolio.navigation.DockCommandAction
+import com.fitfolio.navigation.DockCornerRadius
+import com.fitfolio.navigation.DockHorizontalMargin
 import com.fitfolio.navigation.DockShadowElevation
-import com.fitfolio.navigation.DockTopDividerThickness
 import com.fitfolio.navigation.MannequinStudioKey
 import com.fitfolio.navigation.MorningFeedKey
 import com.fitfolio.navigation.OnboardingKey
@@ -67,6 +68,7 @@ class FitFolioAppPhase3Test {
         )
         val permissions = packageInfo.requestedPermissions?.toSet().orEmpty()
         assertTrue(permissions.contains("android.permission.POST_PROMOTED_NOTIFICATIONS"))
+        assertTrue(permissions.contains(android.Manifest.permission.VIBRATE))
         assertFalse(permissions.contains(android.Manifest.permission.READ_MEDIA_IMAGES))
         assertFalse(permissions.contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
         assertFalse(permissions.contains(android.Manifest.permission.RECORD_AUDIO))
@@ -154,13 +156,14 @@ class FitFolioAppPhase3Test {
     }
 
     @Test
-    fun hazeGlassRequiresApi33AndDockUsesZeroShadowWithOneDpDivider() {
+    fun hazeGlassRequiresApi33AndDockUsesFloatingCapsuleGeometry() {
         assertFalse(supportsHazeGlass(24))
         assertFalse(supportsHazeGlass(32))
         assertTrue(supportsHazeGlass(33))
         assertTrue(supportsHazeGlass(35))
-        assertEquals(0.dp, DockShadowElevation)
-        assertEquals(1.dp, DockTopDividerThickness)
+        assertEquals(6.dp, DockShadowElevation)
+        assertEquals(28.dp, DockCornerRadius)
+        assertEquals(14.dp, DockHorizontalMargin)
     }
 
     @Test

@@ -249,7 +249,7 @@ class OnboardingViewModel internal constructor(
         controls.update {
             it.copy(
                 step = OnboardingStep.FACE_SCAN,
-                statusMessage = "Skipped style quiz — FitFolio will learn from your daily outfit ratings.",
+                statusMessage = "Skipped style quiz — Fitfolio will learn from your daily outfit ratings.",
                 errorMessage = null,
             )
         }
@@ -294,7 +294,7 @@ class OnboardingViewModel internal constructor(
                     isSavingQuiz = false,
                     isQuizCompleted = true,
                     seededTasteUpdateCount = 0,
-                    statusMessage = "Style quiz skipped — FitFolio will learn as you rate daily looks.",
+                    statusMessage = "Style quiz skipped — Fitfolio will learn as you rate daily looks.",
                     errorMessage = null,
                 )
             }

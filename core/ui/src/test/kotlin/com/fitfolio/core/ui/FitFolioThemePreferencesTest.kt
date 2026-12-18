@@ -73,4 +73,23 @@ class FitFolioThemePreferencesTest {
         assertEquals(DisplayStageMode.FLAT_LAY, FitFolioThemePreferences.displayStageMode.value)
         assertEquals(FitFolioThemeMode.WARM_ESPRESSO, FitFolioThemePreferences.themeMode.value)
     }
+
+    @Test
+    fun mannequinEnabledDefaultsFalsePersistsAndResetsDisplayModeWhenDisabled() {
+        assertEquals(false, FitFolioThemePreferences.mannequinEnabled.value)
+
+        FitFolioThemePreferences.setMannequinEnabled(context, true)
+        FitFolioThemePreferences.setDisplayStageMode(context, DisplayStageMode.MANNEQUIN)
+        FitFolioThemePreferences.init(context)
+        assertEquals(true, FitFolioThemePreferences.mannequinEnabled.value)
+        assertEquals(DisplayStageMode.MANNEQUIN, FitFolioThemePreferences.displayStageMode.value)
+
+        FitFolioThemePreferences.setMannequinEnabled(context, false)
+        assertEquals(false, FitFolioThemePreferences.mannequinEnabled.value)
+        assertEquals(DisplayStageMode.FLAT_LAY, FitFolioThemePreferences.displayStageMode.value)
+
+        FitFolioThemePreferences.init(context)
+        assertEquals(false, FitFolioThemePreferences.mannequinEnabled.value)
+        assertEquals(DisplayStageMode.FLAT_LAY, FitFolioThemePreferences.displayStageMode.value)
+    }
 }

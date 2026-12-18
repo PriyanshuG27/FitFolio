@@ -61,6 +61,7 @@ object FitFolioThemePreferences {
     private const val PREFS_NAME = "fitfolio_ui_prefs"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_DISPLAY_STAGE_MODE = "display_stage_mode"
+    private const val KEY_MANNEQUIN_ENABLED = "mannequin_enabled"
 
     private val _themeMode = MutableStateFlow(FitFolioThemeMode.EDITORIAL_LIGHT)
     val themeMode: StateFlow<FitFolioThemeMode> = _themeMode.asStateFlow()
@@ -68,11 +69,15 @@ object FitFolioThemePreferences {
     private val _displayStageMode = MutableStateFlow(DisplayStageMode.FLAT_LAY)
     val displayStageMode: StateFlow<DisplayStageMode> = _displayStageMode.asStateFlow()
 
+    private val _mannequinEnabled = MutableStateFlow(false)
+    val mannequinEnabled: StateFlow<Boolean> = _mannequinEnabled.asStateFlow()
+
     fun init(context: Context) {
         val prefs = (context.applicationContext ?: context)
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _themeMode.value = FitFolioThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, null))
         _displayStageMode.value = DisplayStageMode.fromKey(prefs.getString(KEY_DISPLAY_STAGE_MODE, null))
+        _mannequinEnabled.value = prefs.getBoolean(KEY_MANNEQUIN_ENABLED, false)
     }
 
     fun setThemeMode(context: Context, mode: FitFolioThemeMode) {
@@ -90,6 +95,19 @@ object FitFolioThemePreferences {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit {
                 putString(KEY_DISPLAY_STAGE_MODE, mode.storageKey)
+            }
+    }
+
+    fun setMannequinEnabled(context: Context, enabled: Boolean) {
+        _mannequinEnabled.value = enabled
+        (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit {
+                putBoolean(KEY_MANNEQUIN_ENABLED, enabled)
+                if (!enabled) {
+                    _displayStageMode.value = DisplayStageMode.FLAT_LAY
+                    putString(KEY_DISPLAY_STAGE_MODE, DisplayStageMode.FLAT_LAY.storageKey)
+                }
             }
     }
 }

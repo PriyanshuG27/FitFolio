@@ -128,12 +128,19 @@ class WaveBMlImprovementsTest {
         assertFalse(redRes.illuminantAdapted)
         assertEquals(crimsonArgb, redPixels[0])
 
-        // 2. Flat beige khaki (#D4C4A8) stays exact
+        // 2. Flat beige khaki (#D4C4A8) and folded mid-value olive (#5C6450) stay true without graywashing
         val beigeArgb = 0xFFD4C4A8.toInt()
         val beigePixels = IntArray(redW * redH) { beigeArgb }
         val beigeRes = StudioLightingNormalizer.normalizeCutoutPixelsInPlace(beigePixels, redW, redH)
         assertFalse(beigeRes.illuminantAdapted)
         assertEquals(beigeArgb, beigePixels[0])
+
+        val foldedOlivePixels = IntArray(redW * redH) { idx ->
+            if ((idx % redW) < 16) 0xFF424839.toInt() else 0xFF5C6450.toInt()
+        }
+        val foldedOliveRes = StudioLightingNormalizer.normalizeCutoutPixelsInPlace(foldedOlivePixels, redW, redH)
+        assertFalse(foldedOliveRes.illuminantAdapted)
+        assertEquals(0xFF5C6450.toInt(), foldedOlivePixels[redW / 2])
 
         // 3. Shaded warm-lit white/neutral cutout adapts cleanly, lifts shadows, preserves alpha bit-for-bit, and is deterministic
         val w = 768

@@ -55,6 +55,12 @@ class OutfitPhotoSplitter internal constructor(
             ?: throw GarmentIngestionException(
                 "Outfit Splitter model is not downloaded yet. Download the ML models first.",
             )
+        return splitAndTagSegmentedParts(segmentedParts)
+    }
+
+    internal suspend fun splitAndTagSegmentedParts(
+        segmentedParts: List<SegmentedOutfitPart>,
+    ): List<IngestionResult> {
         if (segmentedParts.isEmpty()) {
             throw GarmentIngestionException(
                 "Could not detect distinct clothing items in this outfit photo.",

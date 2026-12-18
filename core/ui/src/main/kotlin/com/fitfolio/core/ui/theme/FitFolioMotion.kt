@@ -10,10 +10,15 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterTransition
@@ -28,6 +33,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -35,14 +41,20 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
@@ -71,6 +83,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +96,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -107,15 +122,21 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -129,6 +150,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -149,11 +171,21 @@ import com.fitfolio.core.model.FabricClass
 import com.fitfolio.core.model.LightnessTier
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.OutfitCandidate
+import com.fitfolio.core.model.OutfitRatingLevel
 import com.fitfolio.core.model.WarmthTier
 import com.fitfolio.core.ui.R
 import com.fitfolio.core.ui.components.displayName
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.GlassReducedMotionPolicy
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -232,12 +264,242 @@ fun rememberPrefersReducedMotion(): Boolean {
 
 val LocalAtelierSharedTransitionScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
 val LocalAtelierAnimatedVisibilityScope = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
+val LocalAtelierHazeState = staticCompositionLocalOf<HazeState?> { null }
+
+@Stable
+class AtelierGlassSourceState internal constructor(
+    internal val hazeState: HazeState,
+)
+
+@Composable
+fun rememberAtelierScreenHazeState(): AtelierGlassSourceState {
+    val raw = rememberHazeState()
+    return remember(raw) { AtelierGlassSourceState(raw) }
+}
+
+fun Modifier.atelierGlassContentSource(state: AtelierGlassSourceState): Modifier =
+    this.hazeSource(state = state.hazeState)
+
+@Composable
+fun ProvideAtelierHazeState(
+    hazeState: AtelierGlassSourceState,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalAtelierHazeState provides hazeState.hazeState, content = content)
+}
 
 /**
  * Deterministic hero transition key helper for garment cutouts across screens.
  */
 fun atelierGarmentSharedKey(garmentId: String, prefix: String? = null): String =
     if (prefix.isNullOrBlank()) "garment_$garmentId" else "${prefix}_garment_$garmentId"
+
+/**
+ * Deterministic hero container-bounds key helper for grid-tile-to-detail transitions.
+ */
+fun atelierGarmentCardSharedKey(garmentId: String): String = "garment_card_$garmentId"
+
+/**
+ * Runtime check indicating whether Android 13+ AGSL [hazeGlass] refraction is supported.
+ */
+fun supportsAtelierGlass(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    sdkInt >= Build.VERSION_CODES.TIRAMISU
+
+/**
+ * Wires full container-transform bounds transitions (`sharedBounds`) using
+ * [FitFolioMotion.ExpressiveSpring] whenever shared transition scopes are active.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+fun Modifier.atelierContainerBounds(
+    sharedKey: String,
+    clipCornerRadius: Dp = 20.dp,
+): Modifier = if (sharedKey.isBlank()) {
+    this
+} else {
+    composed {
+        val sharedScope = LocalAtelierSharedTransitionScope.current
+        val animatedScope = LocalAtelierAnimatedVisibilityScope.current
+        if (sharedScope == null || animatedScope == null) {
+            this
+        } else {
+            val prefersReducedMotion = rememberPrefersReducedMotion()
+            val boundsTransform = remember(prefersReducedMotion) {
+                BoundsTransform { _, _ ->
+                    if (prefersReducedMotion) {
+                        snap()
+                    } else {
+                        spring(
+                            dampingRatio = FitFolioMotion.ExpressiveSpring.dampingRatio,
+                            stiffness = FitFolioMotion.ExpressiveSpring.stiffness,
+                            visibilityThreshold = Rect.VisibilityThreshold,
+                        )
+                    }
+                }
+            }
+            with(sharedScope) {
+                val contentState = rememberSharedContentState(key = sharedKey)
+                this@composed.sharedBounds(
+                    sharedContentState = contentState,
+                    animatedVisibilityScope = animatedScope,
+                    boundsTransform = boundsTransform,
+                    clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(clipCornerRadius)),
+                )
+            }
+        }
+    }
+}
+
+fun atelierStageMorphKey(
+    outfitKey: String,
+    slotKey: String,
+    garmentId: String,
+): String = "atelier_stage_${outfitKey}_${slotKey}_$garmentId"
+
+/**
+ * Stage-isolated `sharedElement` morph modifier for Flat-Lay <-> Mannequin transitions inside
+ * a local [SharedTransitionScope] (kept separate from root [LocalAtelierSharedTransitionScope]).
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+fun Modifier.atelierStageMorphElement(
+    sharedKey: String,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?,
+    clipCornerRadius: Dp = 14.dp,
+): Modifier = if (
+    sharedKey.isBlank() ||
+    sharedTransitionScope == null ||
+    animatedVisibilityScope == null
+) {
+    this
+} else {
+    composed {
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+        if (prefersReducedMotion) {
+            this
+        } else {
+            val boundsTransform = remember {
+                BoundsTransform { _, _ ->
+                    spring(
+                        dampingRatio = FitFolioMotion.ExpressiveSpring.dampingRatio,
+                        stiffness = FitFolioMotion.ExpressiveSpring.stiffness,
+                        visibilityThreshold = Rect.VisibilityThreshold,
+                    )
+                }
+            }
+            with(sharedTransitionScope) {
+                val contentState = rememberSharedContentState(key = sharedKey)
+                this@composed.sharedElement(
+                    sharedContentState = contentState,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    boundsTransform = boundsTransform,
+                    clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(clipCornerRadius)),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Applies interactive `Haze 2.1.0` liquid-glass refraction when [LocalAtelierHazeState] is
+ * provided on API 33+, falling back cleanly to a frosted studio card surface on older OS levels
+ * or standalone previews/tests.
+ */
+fun Modifier.atelierGlassSurface(
+    shape: RoundedCornerShape = RoundedCornerShape(24.dp),
+    tintColor: Color? = null,
+    borderColor: Color? = null,
+    interactionSource: androidx.compose.foundation.interaction.MutableInteractionSource? = null,
+    chromaticAberration: Float = 0.16f,
+    specularIntensity: Float = 0.28f,
+    enabled: Boolean = true,
+): Modifier = if (!enabled) {
+    this
+} else {
+    composed {
+        val semantic = FitFolioThemeTokens.semantic
+        val resolvedTint = tintColor ?: semantic.studioCard
+        val resolvedBorder = borderColor ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        val hazeState = LocalAtelierHazeState.current
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+
+        if (hazeState != null && supportsAtelierGlass()) {
+            val glassStyle = remember(resolvedTint, shape, chromaticAberration, specularIntensity) {
+                GlassStyle.regular.then {
+                    shape(shape)
+                    backgroundColor(resolvedTint.copy(alpha = 0.78f))
+                    tint(resolvedTint.copy(alpha = 0.64f))
+                    edgeSoftness(1.dp)
+                    specularIntensity(specularIntensity)
+                    chromaticAberrationStrength(chromaticAberration)
+                    interactionLightRadiusFraction(0.45f)
+                    pressed {
+                        lightingIntensity(0.40f)
+                        refractionMultiplier(1.12f)
+                        whitePointDelta(0.05f)
+                    }
+                }
+            }
+            this
+                .clip(shape)
+                .hazeGlass(
+                    input = HazeInput.Sources(state = hazeState),
+                    style = glassStyle,
+                    interactionSource = interactionSource,
+                    interactionReducedMotionPolicy = if (prefersReducedMotion) {
+                        GlassReducedMotionPolicy.Reduced
+                    } else {
+                        GlassReducedMotionPolicy.System
+                    },
+                )
+                .border(1.dp, resolvedBorder.copy(alpha = 0.55f), shape)
+        } else {
+            this
+                .clip(shape)
+                .background(resolvedTint.copy(alpha = 0.94f))
+                .border(1.dp, resolvedBorder, shape)
+        }
+    }
+}
+
+/**
+ * Smoothly dissolves scrolled viewport content along its bottom edge using [BlendMode.DstIn]
+ * so floating action bars and liquid-glass docks never slice hard across underlying cards.
+ */
+fun Modifier.editorialBottomEdgeFade(
+    fadeHeight: Dp = 28.dp,
+    enabled: Boolean = true,
+): Modifier = if (!enabled || fadeHeight <= 0.dp) {
+    this
+} else {
+    composed {
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+        val density = LocalDensity.current
+        val fadePx = with(density) { fadeHeight.toPx() }.coerceAtLeast(1f)
+        if (prefersReducedMotion) {
+            this
+        } else {
+            this
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val h = size.height
+                    if (h > fadePx * 1.5f) {
+                        val startStop = ((h - fadePx) / h).coerceIn(0.6f, 0.99f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black,
+                                startStop to Color.Black,
+                                1f to Color.Transparent,
+                                startY = 0f,
+                                endY = h,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                }
+        }
+    }
+}
 
 /**
  * Wires shared element / shared bounds transitions using [FitFolioMotion.WeightedSpring]
@@ -313,6 +575,9 @@ fun Modifier.pressableScale(
                     val s = scale.value
                     scaleX = s
                     scaleY = s
+                    val pressRange = (1f - latestPressedScale).coerceAtLeast(0.01f)
+                    val pressProgress = ((1f - s) / pressRange).coerceIn(0f, 1f)
+                    alpha = 1f - (pressProgress * 0.05f)
                 }
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -322,7 +587,7 @@ fun Modifier.pressableScale(
                         }
                         waitForUpOrCancellation(pass = PointerEventPass.Initial)
                         scope.launch {
-                            scale.animateTo(1f, FitFolioMotion.TactileSpring)
+                            scale.animateTo(1f, FitFolioMotion.MagneticSpring)
                         }
                     }
                 }
@@ -712,7 +977,7 @@ fun EditorialUnderlinedTabs(
     scrollable: Boolean = false,
 ) {
     if (options.isEmpty()) return
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val density = LocalDensity.current
     val semantic = FitFolioThemeTokens.semantic
     val prefersReducedMotion = rememberPrefersReducedMotion()
@@ -774,7 +1039,7 @@ fun EditorialUnderlinedTabs(
                                     selected = isSelected,
                                     role = Role.Tab,
                                     onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        AtelierHaptics.segmentTick(view)
                                         onSelectIndex(index)
                                     },
                                 )
@@ -797,14 +1062,24 @@ fun EditorialUnderlinedTabs(
 
                 if (activeW > 0f) {
                     val insetPx = with(density) { 10.dp.toPx() }
-                    val barW = (activeW - insetPx * 2f).coerceAtLeast(with(density) { 12.dp.toPx() })
+                    val baseBarW = (activeW - insetPx * 2f).coerceAtLeast(with(density) { 12.dp.toPx() })
+                    val stretchPx = if (prefersReducedMotion) {
+                        0f
+                    } else {
+                        (abs(animX.velocity) * 0.008f).coerceAtMost(with(density) { 18.dp.toPx() })
+                    }
+                    val barW = baseBarW + stretchPx
                     val barX = activeX + (activeW - barW) / 2f
+                    val velocityFrac = if (prefersReducedMotion) 0f else (stretchPx / with(density) { 18.dp.toPx() }).coerceIn(0f, 1f)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .offset { IntOffset(barX.roundToInt(), 0) }
                             .width(with(density) { barW.toDp() })
                             .height(2.5.dp)
+                            .graphicsLayer {
+                                scaleY = 1f - (velocityFrac * 0.20f)
+                            }
                             .clip(CircleShape)
                             .background(semantic.bronzeAccent),
                     )
@@ -861,6 +1136,11 @@ fun EditorialUnderlinedTabs(
             val stretchTabs = constraints.hasFixedWidth
             val activeX = if (initialized) animX.value else (targetBounds?.first ?: 0f)
             val activeW = if (initialized) animW.value else (targetBounds?.second ?: 0f)
+            val glideStretch = if (prefersReducedMotion) {
+                0f
+            } else {
+                (abs(animX.velocity) / 2400f).coerceIn(0f, 1f)
+            }
 
             if (activeW > 0f) {
                 Surface(
@@ -871,7 +1151,11 @@ fun EditorialUnderlinedTabs(
                         .zIndex(0f)
                         .offset { IntOffset(activeX.roundToInt(), 0) }
                         .width(with(density) { activeW.toDp() })
-                        .height(36.dp),
+                        .height(36.dp)
+                        .graphicsLayer {
+                            scaleX = 1f + (glideStretch * 0.07f)
+                            scaleY = 1f - (glideStretch * 0.05f)
+                        },
                 ) {}
             }
 
@@ -903,7 +1187,7 @@ fun EditorialUnderlinedTabs(
                                 selected = isSelected,
                                 role = Role.Tab,
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    AtelierHaptics.segmentTick(view)
                                     onSelectIndex(index)
                                 },
                             )
@@ -942,7 +1226,8 @@ fun AtelierHeartBurstButton(
     unfavoriteContentDescription: String = "Save to favorites",
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
 
     val heartScale = remember { Animatable(1f) }
@@ -1006,22 +1291,38 @@ fun AtelierHeartBurstButton(
         val ring = ringProgress.value
         if (ring in 0.01f..0.99f) {
             val bronzeColor = semantic.bronzeAccent
+            val sparkAccent = semantic.bronzeSoft
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val radius = (this.size.minDimension * 0.5f) + (6.dp.toPx() * ring)
+                val baseRadius = this.size.minDimension * 0.5f
+                val radius = baseRadius + (6.dp.toPx() * ring)
                 val alpha = ((1f - ring) * 0.65f).coerceIn(0f, 1f)
                 drawCircle(
                     color = bronzeColor.copy(alpha = alpha),
                     radius = radius,
                     style = Stroke(width = ((1f - ring) * 2.0f + 0.6f).dp.toPx()),
                 )
+                val sparkCount = 6
+                val sparkRadius = baseRadius + (10.dp.toPx() * ring)
+                for (i in 0 until sparkCount) {
+                    val angle = (i * (2.0 * Math.PI / sparkCount)) + (ring * 0.35)
+                    val sx = center.x + (cos(angle) * sparkRadius).toFloat()
+                    val sy = center.y + (sin(angle) * sparkRadius).toFloat()
+                    drawCircle(
+                        color = (if (i % 2 == 0) bronzeColor else sparkAccent).copy(alpha = alpha),
+                        radius = ((1f - ring) * 1.9.dp.toPx()).coerceAtLeast(0.5f),
+                        center = Offset(sx, sy),
+                    )
+                }
             }
         }
 
         Surface(
             onClick = {
-                haptics.performHapticFeedback(
-                    if (!isFavorite) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
-                )
+                if (!isFavorite) {
+                    AtelierHaptics.playFavoriteBloomSymphony(context, view)
+                } else {
+                    AtelierHaptics.segmentTick(view)
+                }
                 onToggle()
             },
             enabled = enabled,
@@ -1098,18 +1399,36 @@ fun EditorialPageCounter(
         if (showProgressRule) {
             val trackColor = MaterialTheme.colorScheme.outlineVariant
             val fillColor = MaterialTheme.colorScheme.primary
+            val bronzeColor = FitFolioThemeTokens.semantic.bronzeAccent
             Box(
                 modifier = Modifier
                     .width(96.dp)
-                    .height(3.dp)
+                    .height(4.dp)
                     .drawBehind {
+                        val cy = size.height / 2f
+                        val barH = 2.6.dp.toPx()
+                        val barTop = cy - barH / 2f
                         drawRoundRect(
                             color = trackColor,
+                            topLeft = Offset(0f, barTop),
+                            size = Size(size.width, barH),
                             cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                         )
+                        if (pageCount <= 16) {
+                            for (i in 0 until pageCount) {
+                                val frac = (i.toFloat() / (pageCount - 1).coerceAtLeast(1))
+                                val tx = (size.width - 3.dp.toPx()) * frac + 1.5.dp.toPx()
+                                drawCircle(
+                                    color = (if (i == safePage) bronzeColor else trackColor.copy(alpha = 0.8f)),
+                                    radius = if (i == safePage) 2.dp.toPx() else 1.dp.toPx(),
+                                    center = Offset(tx, cy),
+                                )
+                            }
+                        }
                         drawRoundRect(
                             color = fillColor,
-                            size = Size(size.width * progressFraction, size.height),
+                            topLeft = Offset(0f, barTop),
+                            size = Size(size.width * progressFraction, barH),
                             cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                         )
                     },
@@ -1194,9 +1513,19 @@ object LookArchetypeNamer {
 }
 
 /**
- * Platform-differentiated haptic feedback constants (`CONFIRM`, `REJECT`, `SEGMENT_TICK`)
- * with clean fallbacks for older Android APIs and headless tests.
+ * Platform-differentiated haptic feedback engine combining native `View.performHapticFeedback`
+ * semantic constants (`CONFIRM`, `REJECT`, `SEGMENT_TICK`, `TOGGLE_ON`, `GESTURE_START`) with
+ * API 31+ `VibrationEffect.Composition` tactile symphonies (`PRIMITIVE_LOW_TICK`, `PRIMITIVE_QUICK_RISE`,
+ * `PRIMITIVE_SPIN`, `PRIMITIVE_THUD`) and safe fallbacks across all Android API levels and unit tests.
  */
+enum class AtelierHapticSymphony {
+    OUTFIT_LOGGED,
+    WARDROBE_SHUFFLE,
+    SCAN_LOCK,
+    FAVORITE_BLOOM,
+    CAPSULE_READY,
+}
+
 object AtelierHaptics {
     @SuppressLint("InlinedApi")
     fun resolveConfirmConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
@@ -1222,6 +1551,38 @@ object AtelierHaptics {
             HapticFeedbackConstants.CLOCK_TICK
         }
 
+    @SuppressLint("InlinedApi")
+    fun resolveSegmentFrequentTickConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+
+    @SuppressLint("InlinedApi")
+    fun resolveToggleConstant(checked: Boolean, sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (checked) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+
+    @SuppressLint("InlinedApi")
+    fun resolveGestureStartConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.GESTURE_START
+        } else {
+            HapticFeedbackConstants.VIRTUAL_KEY
+        }
+
+    @SuppressLint("InlinedApi")
+    fun resolveGestureEndConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.GESTURE_END
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+
     fun confirm(view: View) {
         view.performHapticFeedback(resolveConfirmConstant())
     }
@@ -1233,6 +1594,233 @@ object AtelierHaptics {
     fun segmentTick(view: View) {
         view.performHapticFeedback(resolveSegmentTickConstant())
     }
+
+    fun segmentFrequentTick(view: View) {
+        view.performHapticFeedback(resolveSegmentFrequentTickConstant())
+    }
+
+    fun toggle(view: View, checked: Boolean) {
+        view.performHapticFeedback(resolveToggleConstant(checked))
+    }
+
+    fun gestureStart(view: View) {
+        view.performHapticFeedback(resolveGestureStartConstant())
+    }
+
+    fun gestureEnd(view: View) {
+        view.performHapticFeedback(resolveGestureEndConstant())
+    }
+
+    /**
+     * Resolves the ordered API 31+ `VibrationEffect.Composition` primitive IDs for [symphony].
+     */
+    @SuppressLint("InlinedApi")
+    fun requiredPrimitivesFor(symphony: AtelierHapticSymphony): IntArray = when (symphony) {
+        AtelierHapticSymphony.OUTFIT_LOGGED -> intArrayOf(
+            VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+            VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+            VibrationEffect.Composition.PRIMITIVE_THUD,
+        )
+        AtelierHapticSymphony.WARDROBE_SHUFFLE -> intArrayOf(
+            VibrationEffect.Composition.PRIMITIVE_SPIN,
+            VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+        )
+        AtelierHapticSymphony.SCAN_LOCK -> intArrayOf(
+            VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+            VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+        )
+        AtelierHapticSymphony.FAVORITE_BLOOM -> intArrayOf(
+            VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+            VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+        )
+        AtelierHapticSymphony.CAPSULE_READY -> intArrayOf(
+            VibrationEffect.Composition.PRIMITIVE_SPIN,
+            VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+            VibrationEffect.Composition.PRIMITIVE_THUD,
+        )
+    }
+
+    /**
+     * Plays a hardware-accelerated multi-primitive [AtelierHapticSymphony] using API 36+ PWLE
+     * envelope contours (`BasicEnvelopeBuilder`) when supported, falling back to API 31+
+     * `VibrationEffect.Composition` primitives, and finally [view]'s native semantic constant.
+     */
+    @SuppressLint("MissingPermission", "InlinedApi")
+    fun playSymphony(
+        context: Context,
+        view: View?,
+        symphony: AtelierHapticSymphony,
+    ): Boolean {
+        val touchHapticsEnabled = runCatching {
+            @Suppress("DEPRECATION")
+            val settingKey = Settings.System.HAPTIC_FEEDBACK_ENABLED
+            Settings.System.getInt(
+                context.contentResolver,
+                settingKey,
+                1,
+            ) == 1
+        }.getOrDefault(true)
+        if (!touchHapticsEnabled) return false
+
+        if (Build.VERSION.SDK_INT >= 36) {
+            val vibrator = resolveVibrator(context)
+            val envelopeSupported = runCatching {
+                vibrator != null && vibrator.hasVibrator() && vibrator.areEnvelopeEffectsSupported()
+            }.getOrDefault(false)
+            if (envelopeSupported && vibrator != null) {
+                val playedEnvelope = runCatching {
+                    val effect = buildEnvelopeEffect(symphony)
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                    true
+                }.getOrDefault(false)
+                if (playedEnvelope) return true
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vibrator = resolveVibrator(context)
+            val primitives = requiredPrimitivesFor(symphony)
+            val supported = runCatching {
+                vibrator != null &&
+                    vibrator.hasVibrator() &&
+                    vibrator.areAllPrimitivesSupported(*primitives)
+            }.getOrDefault(false)
+
+            if (supported && vibrator != null) {
+                val played = runCatching {
+                    val effect = buildCompositionEffect(symphony)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val attrs = VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .build()
+                        vibrator.vibrate(effect, attrs)
+                    } else {
+                        vibrator.vibrate(effect)
+                    }
+                    true
+                }.getOrDefault(false)
+                if (played) return true
+            }
+        }
+
+        if (view != null) {
+            when (symphony) {
+                AtelierHapticSymphony.OUTFIT_LOGGED,
+                AtelierHapticSymphony.SCAN_LOCK,
+                AtelierHapticSymphony.FAVORITE_BLOOM,
+                AtelierHapticSymphony.CAPSULE_READY,
+                -> confirm(view)
+                AtelierHapticSymphony.WARDROBE_SHUFFLE -> segmentTick(view)
+            }
+            return true
+        }
+        return false
+    }
+
+    fun playOutfitLoggedSymphony(context: Context, view: View?): Boolean =
+        playSymphony(context, view, AtelierHapticSymphony.OUTFIT_LOGGED)
+
+    fun playWardrobeShuffleSymphony(context: Context, view: View?): Boolean =
+        playSymphony(context, view, AtelierHapticSymphony.WARDROBE_SHUFFLE)
+
+    fun playScanLockSymphony(context: Context, view: View?): Boolean =
+        playSymphony(context, view, AtelierHapticSymphony.SCAN_LOCK)
+
+    fun playFavoriteBloomSymphony(context: Context, view: View?): Boolean =
+        playSymphony(context, view, AtelierHapticSymphony.FAVORITE_BLOOM)
+
+    fun playCapsuleReadySymphony(context: Context, view: View?): Boolean =
+        playSymphony(context, view, AtelierHapticSymphony.CAPSULE_READY)
+
+    @SuppressLint("NewApi")
+    private fun buildEnvelopeEffect(symphony: AtelierHapticSymphony): VibrationEffect {
+        val builder = VibrationEffect.BasicEnvelopeBuilder()
+        when (symphony) {
+            AtelierHapticSymphony.OUTFIT_LOGGED -> {
+                builder
+                    .setInitialSharpness(0.35f)
+                    .addControlPoint(0.75f, 0.72f, 22L)
+                    .addControlPoint(0.18f, 0.28f, 34L)
+                    .addControlPoint(0.92f, 0.55f, 26L)
+                    .addControlPoint(0.0f, 0.20f, 36L)
+            }
+            AtelierHapticSymphony.WARDROBE_SHUFFLE -> {
+                builder
+                    .setInitialSharpness(0.45f)
+                    .addControlPoint(0.62f, 0.65f, 28L)
+                    .addControlPoint(0.25f, 0.38f, 24L)
+                    .addControlPoint(0.0f, 0.25f, 22L)
+            }
+            AtelierHapticSymphony.SCAN_LOCK -> {
+                builder
+                    .setInitialSharpness(0.50f)
+                    .addControlPoint(0.48f, 0.60f, 18L)
+                    .addControlPoint(0.84f, 0.85f, 24L)
+                    .addControlPoint(0.0f, 0.40f, 20L)
+            }
+            AtelierHapticSymphony.FAVORITE_BLOOM -> {
+                builder
+                    .setInitialSharpness(0.40f)
+                    .addControlPoint(0.55f, 0.70f, 18L)
+                    .addControlPoint(0.82f, 0.88f, 26L)
+                    .addControlPoint(0.0f, 0.45f, 28L)
+            }
+            AtelierHapticSymphony.CAPSULE_READY -> {
+                builder
+                    .setInitialSharpness(0.30f)
+                    .addControlPoint(0.65f, 0.55f, 28L)
+                    .addControlPoint(0.90f, 0.78f, 32L)
+                    .addControlPoint(0.0f, 0.30f, 38L)
+            }
+        }
+        return builder.build()
+    }
+
+    @SuppressLint("InlinedApi")
+    private fun buildCompositionEffect(symphony: AtelierHapticSymphony): VibrationEffect {
+        val builder = VibrationEffect.startComposition()
+        when (symphony) {
+            AtelierHapticSymphony.OUTFIT_LOGGED -> {
+                builder
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.55f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.78f, 40)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.95f, 24)
+            }
+            AtelierHapticSymphony.WARDROBE_SHUFFLE -> {
+                builder
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SPIN, 0.80f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.60f, 34)
+            }
+            AtelierHapticSymphony.SCAN_LOCK,
+            AtelierHapticSymphony.FAVORITE_BLOOM,
+            -> {
+                builder
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.50f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.85f, 28)
+            }
+            AtelierHapticSymphony.CAPSULE_READY -> {
+                builder
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SPIN, 0.65f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.80f, 24)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.90f, 20)
+            }
+        }
+        return builder.compose()
+    }
+
+    @SuppressLint("InlinedApi")
+    private fun resolveVibrator(context: Context): Vibrator? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            manager?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }.getOrNull()
 }
 
 const val GYRO_MAX_TILT_DEGREES = 4f
@@ -1721,6 +2309,393 @@ fun AtelierMatchScoreGauge(
                 size = arcSize,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round),
             )
+        }
+    }
+}
+
+/**
+ * Shared expressive Material 3 `ButtonGroup` rating bar for outfit feedback across Morning Feed
+ * and Mannequin Studio. Animates sibling widths smoothly via `Modifier.animateWidth`, morphs
+ * segment corner radii from crisp rest corners to pressed/pill radii, and fires differentiated
+ * haptics per rating level (`Reject`, `SegmentTick`, `ToggleOn`, `Confirm`).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AtelierExpressiveRatingBar(
+    selectedRating: OutfitRatingLevel?,
+    onRate: (OutfitRatingLevel) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    showTasteSavedCaption: Boolean = true,
+    pillHeight: Dp = 36.dp,
+) {
+    val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ButtonGroup(
+            overflowIndicator = {},
+            modifier = Modifier.fillMaxWidth(),
+            expandedRatio = ButtonGroupDefaults.ExpandedRatio,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            OutfitRatingLevel.entries.forEach { level ->
+                customItem(
+                    buttonGroupContent = {
+                        val isSelected = selectedRating == level
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
+                        val selectionBounce = remember { Animatable(1f) }
+
+                        LaunchedEffect(isSelected, prefersReducedMotion) {
+                            if (isSelected && !prefersReducedMotion) {
+                                selectionBounce.snapTo(1.045f)
+                                selectionBounce.animateTo(1f, FitFolioMotion.ExpressiveSpring)
+                            } else {
+                                selectionBounce.snapTo(1f)
+                            }
+                        }
+
+                        val targetCorner = when {
+                            isSelected -> 18.dp
+                            isPressed -> 12.dp
+                            else -> 6.dp
+                        }
+                        val animatedCorner by animateDpAsState(
+                            targetValue = targetCorner,
+                            animationSpec = if (prefersReducedMotion) {
+                                snap()
+                            } else {
+                                spring(
+                                    dampingRatio = FitFolioMotion.TactileSpring.dampingRatio,
+                                    stiffness = FitFolioMotion.TactileSpring.stiffness,
+                                    visibilityThreshold = Dp.VisibilityThreshold,
+                                )
+                            },
+                            label = "ratingPillCorner_${level.name}",
+                        )
+                        val shape = RoundedCornerShape(animatedCorner)
+
+                        val targetContainer = when {
+                            isSelected && level == OutfitRatingLevel.PASS ->
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+                            isSelected && level == OutfitRatingLevel.MEH ->
+                                semantic.bronzeSoft
+                            isSelected && level == OutfitRatingLevel.GOOD ->
+                                semantic.scorePositiveContainer
+                            isSelected && level == OutfitRatingLevel.LOVE ->
+                                semantic.bronzeAccent
+                            else -> semantic.cutoutStage.copy(alpha = 0.72f)
+                        }
+                        val targetContent = when {
+                            isSelected && level == OutfitRatingLevel.PASS ->
+                                MaterialTheme.colorScheme.onErrorContainer
+                            isSelected && level == OutfitRatingLevel.MEH ->
+                                MaterialTheme.colorScheme.onSurface
+                            isSelected && level == OutfitRatingLevel.GOOD ->
+                                semantic.scorePositiveContent
+                            isSelected && level == OutfitRatingLevel.LOVE ->
+                                semantic.onBronzeAccent
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        val targetBorder = when {
+                            isSelected && level == OutfitRatingLevel.PASS ->
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            isSelected && level == OutfitRatingLevel.MEH ->
+                                semantic.bronzeAccent.copy(alpha = 0.55f)
+                            isSelected && level == OutfitRatingLevel.GOOD ->
+                                semantic.scorePositiveContent.copy(alpha = 0.45f)
+                            isSelected && level == OutfitRatingLevel.LOVE ->
+                                semantic.bronzeAccent
+                            else -> semantic.cutoutBorder.copy(alpha = 0.65f)
+                        }
+
+                        val containerColor by animateColorAsState(
+                            targetValue = targetContainer,
+                            animationSpec = if (prefersReducedMotion) snap() else tween(160),
+                            label = "ratingContainer_${level.name}",
+                        )
+                        val contentColor by animateColorAsState(
+                            targetValue = targetContent,
+                            animationSpec = if (prefersReducedMotion) snap() else tween(160),
+                            label = "ratingContent_${level.name}",
+                        )
+                        val borderColor by animateColorAsState(
+                            targetValue = targetBorder,
+                            animationSpec = if (prefersReducedMotion) snap() else tween(160),
+                            label = "ratingBorder_${level.name}",
+                        )
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateWidth(interactionSource)
+                                .height(pillHeight)
+                                .graphicsLayer {
+                                    scaleX = selectionBounce.value
+                                    scaleY = selectionBounce.value
+                                }
+                                .clip(shape)
+                                .selectable(
+                                    selected = isSelected,
+                                    enabled = enabled,
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        when (level) {
+                                            OutfitRatingLevel.PASS -> AtelierHaptics.reject(view)
+                                            OutfitRatingLevel.MEH -> AtelierHaptics.segmentTick(view)
+                                            OutfitRatingLevel.GOOD -> AtelierHaptics.toggle(view, checked = true)
+                                            OutfitRatingLevel.LOVE -> AtelierHaptics.playFavoriteBloomSymphony(context, view)
+                                        }
+                                        onRate(level)
+                                    },
+                                ),
+                            shape = shape,
+                            color = containerColor,
+                            contentColor = contentColor,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.2.dp else 0.75.dp,
+                                color = borderColor,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = level.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = contentColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    menuContent = {},
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showTasteSavedCaption && selectedRating != null,
+            enter = if (prefersReducedMotion) {
+                EnterTransition.None
+            } else {
+                fadeIn(tween(180)) + expandVertically(tween(200, easing = FitFolioMotion.EditorialEase))
+            },
+            exit = if (prefersReducedMotion) {
+                ExitTransition.None
+            } else {
+                fadeOut(tween(120)) + shrinkVertically(tween(140))
+            },
+        ) {
+            Text(
+                text = "Saved to personal taste",
+                style = MaterialTheme.typography.labelSmall,
+                color = semantic.bronzeAccent,
+                modifier = Modifier.padding(start = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Vector checkmark drawn continuously via Android `PathMeasure.getSegment` with spring overshoot,
+ * giving irreversible actions ("Wore This" -> "Logged", Packing checks) physical stroke feedback.
+ */
+@Composable
+fun AtelierAnimatedCheckmark(
+    checked: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+    strokeWidth: Dp = 2.dp,
+) {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val progress = remember { Animatable(if (checked && prefersReducedMotion) 1f else 0f) }
+    LaunchedEffect(checked, prefersReducedMotion) {
+        if (!checked) {
+            progress.snapTo(0f)
+        } else if (prefersReducedMotion) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.68f,
+                    stiffness = 460f,
+                ),
+            )
+        }
+    }
+
+    val measure = remember { android.graphics.PathMeasure() }
+    val androidPath = remember { android.graphics.Path() }
+    val segmentPath = remember { android.graphics.Path() }
+
+    Canvas(modifier = modifier) {
+        val t = progress.value.coerceIn(0f, 1f)
+        if (t <= 0f) return@Canvas
+        androidPath.reset()
+        androidPath.moveTo(size.width * 0.18f, size.height * 0.54f)
+        androidPath.lineTo(size.width * 0.42f, size.height * 0.78f)
+        androidPath.lineTo(size.width * 0.84f, size.height * 0.24f)
+
+        measure.setPath(androidPath, false)
+        val totalLen = measure.length
+        segmentPath.reset()
+        measure.getSegment(0f, totalLen * t, segmentPath, true)
+
+        drawPath(
+            path = segmentPath.asComposePath(),
+            color = color,
+            style = Stroke(
+                width = strokeWidth.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+    }
+}
+
+private data class MicroBurstParticle(
+    val angleRad: Float,
+    val speedFactor: Float,
+    val radiusDp: Float,
+    val colorIndex: Int,
+)
+
+private val MICRO_BURST_PARTICLES = List(14) { index ->
+    val angle = (index.toFloat() / 14f) * (2f * Math.PI.toFloat()) + (index % 3) * 0.14f
+    val speed = 0.62f + ((index * 37) % 10) / 18f
+    val radius = 1.6f + (index % 3) * 0.75f
+    MicroBurstParticle(
+        angleRad = angle,
+        speedFactor = speed,
+        radiusDp = radius,
+        colorIndex = index,
+    )
+}
+
+/**
+ * Draw-phase particle burst that blooms outward with soft downward gravity decay whenever
+ * [triggerKey] increments above zero, costing zero layout passes.
+ */
+@Composable
+fun AtelierMicroBurst(
+    triggerKey: Int,
+    modifier: Modifier = Modifier,
+    palette: List<Color> = emptyList(),
+) {
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val semantic = FitFolioThemeTokens.semantic
+    val resolvedPalette = remember(palette, semantic) {
+        if (palette.isNotEmpty()) {
+            palette
+        } else {
+            listOf(semantic.bronzeAccent, semantic.bronzeSoft, semantic.scorePositiveContainer)
+        }
+    }
+    val progress = remember { Animatable(1f) }
+    var lastTrigger by remember { mutableIntStateOf(triggerKey) }
+
+    LaunchedEffect(triggerKey, prefersReducedMotion) {
+        if (triggerKey <= 0 || triggerKey == lastTrigger) {
+            lastTrigger = triggerKey
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        lastTrigger = triggerKey
+        if (prefersReducedMotion) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 540, easing = FitFolioMotion.EditorialEase),
+            )
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val t = progress.value
+        if (t <= 0f || t >= 0.999f) return@Canvas
+        val maxReachPx = size.minDimension.coerceAtLeast(36.dp.toPx()) * 0.68f
+        val alpha = (1f - t * t).coerceIn(0f, 1f)
+        val gravityPx = 12.dp.toPx() * (t * t)
+
+        MICRO_BURST_PARTICLES.forEach { particle ->
+            val reach = maxReachPx * particle.speedFactor * t
+            val px = center.x + cos(particle.angleRad) * reach
+            val py = center.y + sin(particle.angleRad) * reach + gravityPx
+            val color = resolvedPalette[particle.colorIndex % resolvedPalette.size]
+            drawCircle(
+                color = color.copy(alpha = alpha),
+                radius = (particle.radiusDp * (1f - t * 0.45f)).dp.toPx(),
+                center = Offset(px, py),
+            )
+        }
+    }
+}
+
+/**
+ * Subtle draw-phase diagonal specular gleam across fresh status pills (for example "Untried Match"
+ * or "Planned for Today"), automatically disabled when reduced motion is active.
+ */
+fun Modifier.editorialShimmerSweep(
+    enabled: Boolean = true,
+    shimmerColor: Color = Color.White,
+): Modifier = if (!enabled) {
+    this
+} else {
+    composed {
+        val prefersReducedMotion = rememberPrefersReducedMotion()
+        if (prefersReducedMotion) {
+            this
+        } else {
+            val infinite = rememberInfiniteTransition(label = "editorialShimmerSweep")
+            val sweepFraction by infinite.animateFloat(
+                initialValue = -0.35f,
+                targetValue = 1.45f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 2800, delayMillis = 900, easing = FitFolioMotion.SilkDrapeEase),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "shimmerFraction",
+            )
+            this.drawWithContent {
+                drawContent()
+                val w = size.width
+                val h = size.height
+                if (w > 0f && h > 0f) {
+                    val bandWidth = w * 0.36f
+                    val startX = (sweepFraction * w) - bandWidth * 0.5f
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                shimmerColor.copy(alpha = 0.24f),
+                                Color.Transparent,
+                            ),
+                            start = Offset(startX, 0f),
+                            end = Offset(startX + bandWidth, h),
+                        ),
+                        size = size,
+                    )
+                }
+            }
         }
     }
 }

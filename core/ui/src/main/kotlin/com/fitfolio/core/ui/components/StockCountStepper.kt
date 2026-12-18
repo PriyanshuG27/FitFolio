@@ -17,10 +17,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.AtelierHaptics
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
@@ -40,6 +43,7 @@ fun StockCountStepper(
 ) {
     val clamped = stockCount.coerceIn(min, max)
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
     AtelierStudioCard(
         modifier = modifier,
         containerColor = semantic.studioCard,
@@ -77,7 +81,11 @@ fun StockCountStepper(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
-                    onClick = { onStockCountChange((clamped - 1).coerceIn(min, max)) },
+                    onClick = {
+                        val next = (clamped - 1).coerceIn(min, max)
+                        if (next == min) AtelierHaptics.confirm(view) else AtelierHaptics.segmentTick(view)
+                        onStockCountChange(next)
+                    },
                     enabled = clamped > min,
                     shape = CircleShape,
                     color = semantic.cutoutStage,
@@ -102,14 +110,18 @@ fun StockCountStepper(
                         )
                     }
                 }
-                Text(
-                    text = "${clamped}x",
+                EditorialRollingCounter(
+                    value = clamped,
+                    suffix = "x",
                     style = FitFolioEditorialText.tabularSpec,
-                    textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(min = 36.dp),
                 )
                 Surface(
-                    onClick = { onStockCountChange((clamped + 1).coerceIn(min, max)) },
+                    onClick = {
+                        val next = (clamped + 1).coerceIn(min, max)
+                        if (next == max) AtelierHaptics.confirm(view) else AtelierHaptics.segmentTick(view)
+                        onStockCountChange(next)
+                    },
                     enabled = clamped < max,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,

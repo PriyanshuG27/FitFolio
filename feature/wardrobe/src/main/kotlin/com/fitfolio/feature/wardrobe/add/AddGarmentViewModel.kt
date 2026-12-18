@@ -520,6 +520,30 @@ class AddGarmentViewModel private constructor(
                         uris.size > 1 -> "Outfit Split processed the first photo (${drafts.size} item${if (drafts.size == 1) "" else "s"} detected)."
                         else -> null
                     }
+                } else if (mode == CaptureIngestionMode.AUTO) {
+                    val autoResults = ingestionGateway.processAutoBatch(uris)
+                    var failureCount = 0
+
+                    for (result in autoResults) {
+                        val autoOutcome = result.getOrNull()
+                        if (autoOutcome != null && autoOutcome.items.isNotEmpty()) {
+                            if (autoOutcome.isOutfitSplit) {
+                                isSplitResult = true
+                            }
+                            for (ingestion in autoOutcome.items) {
+                                unsavedCutoutPaths.add(ingestion.imageCutoutPath)
+                                drafts.add(DraftGarmentReview.fromIngestionResult(ingestion))
+                            }
+                        } else {
+                            failureCount++
+                        }
+                    }
+
+                    errorNotice = when {
+                        drafts.isEmpty() -> "Could not isolate a garment from the selected photo. Try even lighting or another photo."
+                        failureCount > 0 -> "$failureCount photo${if (failureCount == 1) "" else "s"} could not be processed and ${if (failureCount == 1) "was" else "were"} skipped."
+                        else -> null
+                    }
                 } else {
                     val batchResults = ingestionGateway.processBatch(uris)
                     var failureCount = 0

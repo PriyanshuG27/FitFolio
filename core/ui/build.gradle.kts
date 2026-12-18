@@ -84,6 +84,8 @@ dependencies {
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
     implementation(libs.nav3.runtime)
+    implementation(libs.haze)
+    implementation(libs.haze.glass)
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.hilt.android)

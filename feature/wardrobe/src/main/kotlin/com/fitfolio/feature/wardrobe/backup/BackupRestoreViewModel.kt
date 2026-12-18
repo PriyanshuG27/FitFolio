@@ -181,7 +181,7 @@ class BackupRestoreViewModel internal constructor(
             isRestore && error is BackupValidationException ->
                 "Selected backup archive is invalid, incomplete, or uses an unsupported format."
             isRestore ->
-                "Could not restore backup. Make sure you chose a valid FitFolio ZIP archive."
+                "Could not restore backup. Make sure you chose a valid Fitfolio ZIP archive."
             else ->
                 "Could not export backup. Please check available storage and try again."
         }

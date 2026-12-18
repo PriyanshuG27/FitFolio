@@ -53,6 +53,7 @@ import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,7 +65,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +91,7 @@ import com.fitfolio.core.ui.components.ColorDot
 import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
@@ -226,7 +230,7 @@ fun PackingScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(124.dp))
         }
     }
 }
@@ -496,6 +500,7 @@ private fun TripInputsSection(
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     EditorialSection(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         containerColor = semantic.studioCard,
@@ -543,6 +548,7 @@ private fun TripInputsSection(
                     )
                 }
                 val clampedTargetTemp = uiState.targetTempC.toFloat().coerceIn(-10f, 45f)
+                var lastTempDetent by remember { mutableIntStateOf(clampedTargetTemp.roundToInt()) }
                 val tempSliderState = rememberSliderState(
                     value = clampedTargetTemp,
                     trackRange = -10f..45f,
@@ -551,10 +557,16 @@ private fun TripInputsSection(
                     if (tempSliderState.value != clampedTargetTemp) {
                         tempSliderState.value = clampedTargetTemp
                     }
+                    lastTempDetent = clampedTargetTemp.roundToInt()
                 }
                 Slider(
                     state = tempSliderState,
                     onValueChange = { next ->
+                        val roundedTemp = next.roundToInt()
+                        if (roundedTemp != lastTempDetent) {
+                            lastTempDetent = roundedTemp
+                            AtelierHaptics.segmentTick(view)
+                        }
                         tempSliderState.value = next
                         onTargetTempChange(next.toDouble())
                     },
@@ -810,10 +822,19 @@ private fun PackingPlanSection(
     onOpenGarmentDetail: (String) -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val totalItems = plan.garments.size
     val checkedCount = plan.garments.count { it.id in checkedGarmentIds }
+    var previousAllPacked by remember(plan) { mutableStateOf(totalItems > 0 && checkedCount == totalItems) }
+    LaunchedEffect(checkedCount, totalItems) {
+        val nowAllPacked = totalItems > 0 && checkedCount == totalItems
+        if (nowAllPacked && !previousAllPacked) {
+            AtelierHaptics.playOutfitLoggedSymphony(context, view)
+        }
+        previousAllPacked = nowAllPacked
+    }
     val checkedFraction = if (totalItems > 0) checkedCount.toFloat() / totalItems.toFloat() else 0f
     val animatedCheckedFraction by animateFloatAsState(
         targetValue = checkedFraction,
@@ -865,7 +886,7 @@ private fun PackingPlanSection(
                 }
                 FilledTonalButton(
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        AtelierHaptics.confirm(view)
                         onSavePlan()
                     },
                     enabled = !isSaving && plan.garments.isNotEmpty(),
@@ -1067,7 +1088,7 @@ private fun PackingGarmentRow(
     onClick: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
 
     val toggleCompression = remember(garment.id) { Animatable(1f) }
@@ -1144,9 +1165,7 @@ private fun PackingGarmentRow(
             Checkbox(
                 checked = checked,
                 onCheckedChange = {
-                    haptics.performHapticFeedback(
-                        if (!checked) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
-                    )
+                    AtelierHaptics.toggle(view, checked = !checked)
                     onToggleChecked()
                 },
                 modifier = Modifier.testTag("packing_checkbox_${garment.id}"),
@@ -1164,6 +1183,7 @@ private fun PackingGarmentRow(
                     cornerRadius = 12.dp,
                     showFrame = false,
                     castShadow = true,
+                    autoTrim = true,
                     sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
                     modifier = Modifier.fillMaxSize(),
                 )

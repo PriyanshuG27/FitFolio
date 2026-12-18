@@ -27,6 +27,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,9 +84,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -129,6 +132,7 @@ import com.fitfolio.core.ui.components.EditorialLedgerRow
 import com.fitfolio.core.ui.components.EditorialSection
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
@@ -553,11 +557,32 @@ private fun WelcomeStepContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "FITFOLIO",
-                        style = FitFolioEditorialText.eyebrow,
-                        color = semantic.bronzeAccent,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            ),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_brand_logo),
+                                contentDescription = "Fitfolio emblem",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Text(
+                            text = "FITFOLIO",
+                            style = FitFolioEditorialText.eyebrow,
+                            color = semantic.bronzeAccent,
+                        )
+                    }
                     Text(
                         text = "01 / 03",
                         style = FitFolioEditorialText.tabularSpec,
@@ -936,7 +961,8 @@ private fun StyleQuizStepContent(
             }
 
             val prefersReducedMotion = rememberPrefersReducedMotion()
-            val haptics = LocalHapticFeedback.current
+            val context = LocalContext.current
+            val view = LocalView.current
             val scope = rememberCoroutineScope()
             val dragOffsetX = remember(card.id) { Animatable(0f) }
             var crossedThreshold by remember(card.id) { mutableStateOf(false) }
@@ -988,7 +1014,7 @@ private fun StyleQuizStepContent(
                             if (uiState.quizCurrentIndex > 0) {
                                 TextButton(
                                     onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        AtelierHaptics.segmentTick(view)
                                         onUndoCard()
                                     },
                                     shape = CircleShape,
@@ -1084,11 +1110,11 @@ private fun StyleQuizStepContent(
                                                 val offset = dragOffsetX.value
                                                 when {
                                                     offset > swipeThresholdPx -> {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        AtelierHaptics.confirm(view)
                                                         onRateCard(OutfitRatingLevel.GOOD)
                                                     }
                                                     offset < -swipeThresholdPx -> {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        AtelierHaptics.reject(view)
                                                         onRateCard(OutfitRatingLevel.PASS)
                                                     }
                                                     else -> {
@@ -1116,7 +1142,7 @@ private fun StyleQuizStepContent(
                                                 val next = dragOffsetX.value + dragAmount
                                                 if (!crossedThreshold && abs(next) >= swipeThresholdPx) {
                                                     crossedThreshold = true
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    AtelierHaptics.segmentTick(view)
                                                 } else if (crossedThreshold && abs(next) < swipeThresholdPx * 0.85f) {
                                                     crossedThreshold = false
                                                 }
@@ -1241,7 +1267,7 @@ private fun StyleQuizStepContent(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    AtelierHaptics.reject(view)
                                     onRateCard(OutfitRatingLevel.PASS)
                                 },
                                 shape = RoundedCornerShape(16.dp),
@@ -1261,7 +1287,7 @@ private fun StyleQuizStepContent(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    AtelierHaptics.segmentTick(view)
                                     onSkipCard()
                                 },
                                 shape = RoundedCornerShape(16.dp),
@@ -1280,7 +1306,7 @@ private fun StyleQuizStepContent(
                             }
                             FilledTonalButton(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    AtelierHaptics.confirm(view)
                                     onRateCard(OutfitRatingLevel.GOOD)
                                 },
                                 shape = RoundedCornerShape(16.dp),
@@ -1302,7 +1328,7 @@ private fun StyleQuizStepContent(
                             }
                             Button(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    AtelierHaptics.playOutfitLoggedSymphony(context, view)
                                     onRateCard(OutfitRatingLevel.LOVE)
                                 },
                                 shape = RoundedCornerShape(16.dp),
@@ -1506,6 +1532,8 @@ private fun StyleQuizCompletedContent(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val context = LocalContext.current
+    val view = LocalView.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1536,7 +1564,7 @@ private fun StyleQuizCompletedContent(
                         text = if (seededTasteUpdateCount > 0) {
                             "Your Personal Taste Model is Ready"
                         } else {
-                            "Ready to Explore FitFolio"
+                            "Ready to Explore Fitfolio"
                         },
                         style = MaterialTheme.typography.headlineMedium,
                     )
@@ -1545,7 +1573,7 @@ private fun StyleQuizCompletedContent(
                         text = if (seededTasteUpdateCount > 0) {
                             "Seeded from $responsesCount style choices ($seededTasteUpdateCount local LinUCB updates saved). Zero garments or wear logs were added to your closet."
                         } else {
-                            "You skipped all style cards. FitFolio will still personalize recommendations automatically as you rate daily outfits."
+                            "You skipped all style cards. Fitfolio will still personalize recommendations automatically as you rate daily outfits."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1705,7 +1733,7 @@ private fun AiModelsSetupStepContent(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Text(
-                    text = "FitFolio runs vision tagging, background cutouts, outfit splitting, face-undertone scanning, and multimodal Edge-AI 100% locally on your phone. Download all AI models once for best results (~524 MB on Wi-Fi or mobile data).",
+                    text = "Fitfolio runs vision tagging, background cutouts, outfit splitting, face-undertone scanning, and multimodal Edge-AI 100% locally on your phone. Download all AI models once for best results (~524 MB on Wi-Fi or mobile data).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1996,7 +2024,7 @@ private fun FaceScanStepContent(
                                             textAlign = TextAlign.Start,
                                         )
                                         Text(
-                                            text = "Stand facing a natural daylight window without harsh indoor yellow lights. FitFolio derives your skin depth, undertone, and value contrast in RAM, then deletes the photo.",
+                                            text = "Stand facing a natural daylight window without harsh indoor yellow lights. Fitfolio derives your skin depth, undertone, and value contrast in RAM, then deletes the photo.",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Start,
@@ -2293,6 +2321,8 @@ private fun FaceScanResultView(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val context = LocalContext.current
+    val view = LocalView.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2455,6 +2485,8 @@ private fun VisualCalibrationStepContent(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val context = LocalContext.current
+    val view = LocalView.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2592,7 +2624,10 @@ private fun VisualCalibrationStepContent(
         }
 
         Button(
-            onClick = onDoneClick,
+            onClick = {
+                AtelierHaptics.playScanLockSymphony(context, view)
+                onDoneClick()
+            },
             shape = RoundedCornerShape(16.dp),
             elevation = ButtonDefaults.buttonElevation(
                 defaultElevation = 1.5.dp,

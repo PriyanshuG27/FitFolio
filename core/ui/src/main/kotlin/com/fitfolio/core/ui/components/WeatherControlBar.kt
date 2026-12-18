@@ -1,5 +1,18 @@
 package com.fitfolio.core.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,22 +49,29 @@ import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.model.OccasionLane
 import com.fitfolio.core.model.WeatherContext
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
+import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.EditorialUnderlinedTabs
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
+import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import kotlin.math.roundToInt
 
 /**
@@ -102,6 +122,25 @@ fun WeatherPill(
         }
     }
     val semantic = FitFolioThemeTokens.semantic
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val weatherPhase: Float = if (prefersReducedMotion) {
+        0f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "weatherPillAmbient")
+        val phase by infinite.animateFloat(
+            initialValue = -1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (isRainy) 1700 else 2800,
+                    easing = FitFolioMotion.SilkDrapeEase,
+                ),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "weatherPhase",
+        )
+        phase
+    }
 
     Surface(
         onClick = onClick,
@@ -121,15 +160,40 @@ fun WeatherPill(
             Icon(
                 painter = painterResource(R.drawable.ic_fitfolio_weather),
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer {
+                        if (!prefersReducedMotion) {
+                            if (isRainy) {
+                                translationY = weatherPhase * 1.4.dp.toPx()
+                            } else {
+                                rotationZ = weatherPhase * 6.5f
+                            }
+                        }
+                    },
                 tint = semantic.bronzeAccent,
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
+            AnimatedContent(
+                targetState = label,
+                transitionSpec = {
+                    if (prefersReducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (slideInVertically(tween(190, easing = FitFolioMotion.EditorialEase)) { it / 2 } +
+                            fadeIn(tween(170))) togetherWith
+                            (slideOutVertically(tween(140)) { -it / 2 } +
+                                fadeOut(tween(120)))
+                    }
+                },
+                label = "weatherLabelFlip",
+            ) { currentLabel ->
+                Text(
+                    text = currentLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -160,16 +224,21 @@ fun WeatherOverrideSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+    val view = LocalView.current
     val clampedWeatherTemp = currentWeather.tempC.toFloat().coerceIn(5f, 38f)
     val sliderState = rememberSliderState(
         value = clampedWeatherTemp,
         trackRange = 5f..38f,
     )
+    var lastDetentDeg by remember(currentWeather) {
+        mutableIntStateOf(clampedWeatherTemp.roundToInt())
+    }
     var isRainy by remember(currentWeather) {
         mutableStateOf(currentWeather.precipProb > 50.0)
     }
     LaunchedEffect(clampedWeatherTemp) {
         sliderState.value = clampedWeatherTemp
+        lastDetentDeg = clampedWeatherTemp.roundToInt()
     }
     val tempSlider = sliderState.value
 
@@ -225,18 +294,26 @@ fun WeatherOverrideSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 WeatherPresetButton("Cool 14°C") {
+                    AtelierHaptics.segmentTick(view)
+                    lastDetentDeg = 14
                     sliderState.value = 14f
                     isRainy = false
                 }
                 WeatherPresetButton("Mild 21°C") {
+                    AtelierHaptics.segmentTick(view)
+                    lastDetentDeg = 21
                     sliderState.value = 21f
                     isRainy = false
                 }
                 WeatherPresetButton("Warm 28°C") {
+                    AtelierHaptics.segmentTick(view)
+                    lastDetentDeg = 28
                     sliderState.value = 28f
                     isRainy = false
                 }
                 WeatherPresetButton("Rainy 18°C") {
+                    AtelierHaptics.segmentTick(view)
+                    lastDetentDeg = 18
                     sliderState.value = 18f
                     isRainy = true
                 }
@@ -254,15 +331,23 @@ fun WeatherOverrideSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Temperature", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        text = "${tempSlider.roundToInt()}°C",
+                    EditorialRollingCounter(
+                        value = tempSlider.roundToInt(),
+                        suffix = "°C",
                         style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Slider(
                     state = sliderState,
-                    onValueChange = { value -> sliderState.value = value },
+                    onValueChange = { value ->
+                        sliderState.value = value
+                        val nextDeg = value.roundToInt()
+                        if (nextDeg != lastDetentDeg) {
+                            lastDetentDeg = nextDeg
+                            AtelierHaptics.segmentTick(view)
+                        }
+                    },
                 )
                 val warmthNote = when {
                     tempSlider < 16f -> "Below 16°C: requires mid/heavy top or layer"
@@ -296,13 +381,17 @@ fun WeatherOverrideSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = isRainy,
-                        onCheckedChange = { isRainy = it },
+                        onCheckedChange = { next ->
+                            AtelierHaptics.toggle(view, next)
+                            isRainy = next
+                        },
                     )
                 }
             }
 
             Button(
                 onClick = {
+                    AtelierHaptics.confirm(view)
                     onApplyWeather(tempSlider.roundToInt().toDouble(), if (isRainy) 75.0 else 10.0)
                     onDismiss()
                 },
@@ -328,7 +417,9 @@ private fun WeatherPresetButton(
         shape = androidx.compose.foundation.shape.CircleShape,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .pressableScale(pressedScale = 0.95f),
     ) {
         Text(
             text = label,

@@ -90,7 +90,7 @@ fun CameraPermissionDeniedCard(
                 text = if (isPermanentlyDenied) {
                     "You can import wardrobe flat-lays right now with the Android Photo Picker (no gallery permission required), or enable Camera in App Settings for live capture."
                 } else {
-                    "FitFolio only uses the camera when you snap a garment live. You can also batch-import photos directly via Android Photo Picker without granting storage access."
+                    "Fitfolio only uses the camera when you snap a garment live. You can also batch-import photos directly via Android Photo Picker without granting storage access."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

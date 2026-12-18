@@ -344,7 +344,7 @@ class MorningFeedScreenTest {
         composeRule.onNodeWithText("Looks Better").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Rated better than FitFolio pick — ML taste updated").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Rated better than Fitfolio pick — ML taste updated").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(1, repo.swapPreferenceCalls)
     }
@@ -578,6 +578,7 @@ class MorningFeedScreenTest {
                     onDismissNeverPair = vm::dismissNeverPairDialog,
                     onConfirmNeverPair = vm::confirmNeverPair,
                     onDismissBanner = vm::dismissBanner,
+                    mannequinEnabled = true,
                     displayStageMode = stageMode,
                     onSelectDisplayStageMode = { stageMode = it },
                     onOpenStudio = { openedStudioLooks.add(it) },
@@ -858,6 +859,12 @@ class MorningFeedScreenTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("constraint_repair_toggle").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("constraint_repair_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("constraint_repair_toggle").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithTag("constraint_repair_input").fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -1023,6 +1030,165 @@ class MorningFeedScreenTest {
         }
         assertEquals(AgentBriefingStatus.APPLIED, repo.agentBriefingsFlow.value.first { it.id == "laundry_unblock" }.status)
         assertEquals(AgentBriefingStatus.APPLIED, repo.agentBriefingsFlow.value.first { it.id == "weather_shift_$todayIso" }.status)
+    }
+
+    @Test
+    fun whenMannequinDisabledTodayHidesStageSwitcherStudioPillAndForcesFlatLay() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    mannequinEnabled = false,
+                    displayStageMode = DisplayStageMode.MANNEQUIN,
+                    onSelectDisplayStageMode = {},
+                    onOpenStudio = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("LOOK 1 OF", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("display_stage_mode_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("display_stage_mode_MANNEQUIN").assertDoesNotExist()
+        composeRule.onNodeWithText("Studio").assertDoesNotExist()
+        composeRule.onNodeWithText("Today's Outfits").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyLaneRendersEditorialPanelAndQuickSwitchCardsForReadyLanes() {
+        var selectedLane: OccasionLane? = null
+        var openClosetClicks = 0
+
+        composeRule.setContent {
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = MorningFeedUiState(
+                        selectedLane = OccasionLane.REGULAR,
+                        totalGarments = 12,
+                        outfits = emptyList(),
+                        readyOutfitsByLane = mapOf(
+                            OccasionLane.COLLEGE to 15,
+                            OccasionLane.DATE to 12,
+                        ),
+                        emptyReason = "No complete outfit (Top + Bottom or One-Piece, plus Footwear) matches this occasion lane yet.",
+                        isLoading = false,
+                    ),
+                    onAddGarment = {},
+                    onOpenWardrobe = { openClosetClicks++ },
+                    onOpenGarmentDetail = {},
+                    onSelectLane = { selectedLane = it },
+                    onOpenWeatherSheet = {},
+                    onDismissWeatherSheet = {},
+                    onApplyWeather = { _, _ -> },
+                    onWoreThis = {},
+                    onOpenSwapSheet = { _, _ -> },
+                    onDismissSwapSheet = {},
+                    onConfirmSwap = { _, _, _ -> },
+                    onOpenNeverPair = {},
+                    onDismissNeverPair = {},
+                    onConfirmNeverPair = { _, _, _ -> },
+                    onDismissBanner = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("today_empty_hero_card").assertIsDisplayed()
+        composeRule.onNodeWithText("No outfits ready for Regular").assertIsDisplayed()
+        composeRule.onNodeWithTag("today_ready_lanes_section").assertIsDisplayed()
+        composeRule.onNodeWithText("15 complete outfits ready today").assertIsDisplayed()
+        composeRule.onNodeWithText("12 complete outfits ready today").assertIsDisplayed()
+        composeRule.onNodeWithText("Open Closet").performClick()
+        assertEquals(1, openClosetClicks)
+
+        composeRule.onNodeWithTag("empty_lane_switch_COLLEGE").performScrollTo().performClick()
+        assertEquals(OccasionLane.COLLEGE, selectedLane)
+    }
+
+    @Test
+    fun fixWithAgentExpandsAnchoredConstraintRepairPanel() {
+        val repo = FakeMorningFeedRepository(initialGarments = MorningFeedFixtures.seedCloset())
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.COLLEGE,
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            FitFolioTheme(darkTheme = false) {
+                MorningFeedScreen(
+                    uiState = state,
+                    onAddGarment = {},
+                    onOpenWardrobe = {},
+                    onOpenGarmentDetail = {},
+                    onSelectLane = vm::selectLane,
+                    onOpenWeatherSheet = vm::openWeatherSheet,
+                    onDismissWeatherSheet = vm::dismissWeatherSheet,
+                    onApplyWeather = vm::updateWeather,
+                    onWoreThis = vm::onWoreThis,
+                    onOpenSwapSheet = vm::openSwapSheet,
+                    onDismissSwapSheet = vm::dismissSwapSheet,
+                    onConfirmSwap = vm::confirmSwap,
+                    onOpenNeverPair = vm::openNeverPairDialog,
+                    onDismissNeverPair = vm::dismissNeverPairDialog,
+                    onConfirmNeverPair = vm::confirmNeverPair,
+                    onDismissBanner = vm::dismissBanner,
+                    onOpenStudio = {},
+                    onConstraintRepairQueryChange = vm::updateConstraintRepairQuery,
+                    onSubmitConstraintRepair = vm::submitConstraintRepair,
+                    onAnchorConstraintRepair = vm::anchorConstraintRepairToOutfit,
+                    onDismissConstraintRepair = vm::dismissConstraintRepair,
+                    onSaveRepairRule = vm::saveRepairTasteRule,
+                    onRunLaundryUnblockCheck = vm::runLaundryUnblockCheck,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("wore_this_split_trailing").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("constraint_repair_input").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("wore_this_split_trailing").firstDisplayed().performClick()
+        composeRule.onNodeWithText("Fix with Agent").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("constraint_repair_input").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("CONSTRAINT REPAIR ·", substring = true).assertIsDisplayed()
+
+        // Tapping Tune collapses cleanly
+        composeRule.onNodeWithTag("constraint_repair_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("constraint_repair_input").assertDoesNotExist()
     }
 
     private fun SemanticsNodeInteractionCollection.firstDisplayed(): SemanticsNodeInteraction {

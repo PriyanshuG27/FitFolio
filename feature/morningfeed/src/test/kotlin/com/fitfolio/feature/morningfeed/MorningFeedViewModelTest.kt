@@ -1035,6 +1035,61 @@ class MorningFeedViewModelTest {
         assertEquals(AgentBriefingStatus.DISMISSED, repo.getAgentBriefing(extraBriefing.id)?.status)
     }
 
+    @Test
+    fun emptyInitialLaneAutoSwitchesToPopulatedLaneUntilUserSelectsEmptyLane() = runTest {
+        val collegeAndDateCloset = listOf(
+            MorningFeedFixtures.garment(
+                id = "t_col",
+                name = "College Tee",
+                slot = GarmentSlot.TOP,
+                primaryColor = ColorBucket.WHITE,
+                occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+            ),
+            MorningFeedFixtures.garment(
+                id = "t_col2",
+                name = "College Oxford",
+                slot = GarmentSlot.TOP,
+                primaryColor = ColorBucket.NAVY,
+                occasions = setOf(OccasionLane.COLLEGE),
+            ),
+            MorningFeedFixtures.garment(
+                id = "b_col",
+                name = "Relaxed Chino",
+                slot = GarmentSlot.BOTTOM,
+                primaryColor = ColorBucket.BEIGE_KHAKI,
+                occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+            ),
+            MorningFeedFixtures.garment(
+                id = "s_col",
+                name = "Court Sneaker",
+                slot = GarmentSlot.FOOTWEAR,
+                primaryColor = ColorBucket.WHITE,
+                occasions = setOf(OccasionLane.COLLEGE, OccasionLane.DATE),
+            ),
+        )
+        val repo = FakeMorningFeedRepository(initialGarments = collegeAndDateCloset)
+        val vm = MorningFeedViewModel(
+            repository = repo,
+            scoringEngine = OutfitScoringEngine.Default,
+            clockMs = { 1_000_000L },
+            initialLane = OccasionLane.REGULAR,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(OccasionLane.COLLEGE, vm.uiState.value.selectedLane)
+        assertTrue(vm.uiState.value.outfits.isNotEmpty())
+        assertTrue(vm.uiState.value.readyOutfitsByLane.isEmpty())
+
+        vm.selectLane(OccasionLane.REGULAR)
+        advanceUntilIdle()
+
+        assertEquals(OccasionLane.REGULAR, vm.uiState.value.selectedLane)
+        assertTrue(vm.uiState.value.outfits.isEmpty())
+        assertTrue((vm.uiState.value.readyOutfitsByLane[OccasionLane.COLLEGE] ?: 0) >= 2)
+        assertEquals(1, vm.uiState.value.readyOutfitsByLane[OccasionLane.DATE])
+    }
+
     private class FakeWeatherRepository(
         private val repo: FakeMorningFeedRepository,
     ) : WeatherRepository {

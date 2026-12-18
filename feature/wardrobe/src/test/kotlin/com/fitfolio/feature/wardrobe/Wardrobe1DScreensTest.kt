@@ -472,6 +472,7 @@ class Wardrobe1DScreensTest {
             }
         }
 
+        composeRule.onNodeWithText("Auto Detect").assertIsDisplayed()
         composeRule.onNodeWithText("Single Item").assertIsDisplayed()
         composeRule.onNodeWithText("Outfit Split (1-4)").performClick()
         assertTrue(selectedMode == CaptureIngestionMode.OUTFIT_PHOTO)
@@ -588,6 +589,8 @@ class Wardrobe1DScreensTest {
 
         composeRule.onNodeWithText("PREFERENCES").assertIsDisplayed()
         composeRule.onNodeWithText("APPEARANCE").assertIsDisplayed()
+        composeRule.onNodeWithText("Mannequin View (Beta)").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_mannequin_switch").assertIsDisplayed()
         composeRule.onNodeWithText("Studio Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Face Re-scan").performClick()
         assertTrue(faceClicked)
@@ -1009,6 +1012,10 @@ class Wardrobe1DScreensTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Tote Bag").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("detail_styling_toggle")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         composeRule.onNodeWithText("Versatile bridge accessory (levels 2–4)")
             .performScrollTo()
             .assertIsDisplayed()
@@ -1213,7 +1220,7 @@ class Wardrobe1DScreensTest {
             composeRule.onAllNodesWithTag("processing_scan_veil").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("processing_scan_veil").assertIsDisplayed()
-        composeRule.onNodeWithText("Removing background & snapping CIELAB colors...").assertIsDisplayed()
+        composeRule.onNodeWithText("Detecting single item or outfit & extracting tags...").assertIsDisplayed()
         composeRule.onNodeWithText("Processing locally on-device.").assertIsDisplayed()
     }
 

@@ -13,6 +13,8 @@ import com.fitfolio.core.ml.audio.SpeechCaptureClient
 import com.fitfolio.core.ml.audio.SpeechCaptureEngineKind
 import com.fitfolio.core.ml.audio.SpeechCaptureStatus
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
+import com.fitfolio.core.ml.ingestion.AutoIngestionOutcome
+import com.fitfolio.core.ml.ingestion.DetectedPhotoKind
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
 import com.fitfolio.core.ml.ingestion.IngestionResult
 import com.fitfolio.core.ml.ocr.CareTagOcrClient
@@ -43,6 +45,18 @@ interface GarmentIngestionGateway {
     fun createCameraCaptureTarget(): CameraTempFileHelper.CameraCaptureTarget
     fun deleteTempFile(file: File?)
     suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>>
+    suspend fun processAutoBatch(
+        sourceUris: List<Uri>,
+        includeAccessories: Boolean = false,
+    ): List<Result<AutoIngestionOutcome>> =
+        processBatch(sourceUris).map { result ->
+            result.map { item ->
+                AutoIngestionOutcome(
+                    detectedKind = DetectedPhotoKind.SINGLE_GARMENT,
+                    items = listOf(item),
+                )
+            }
+        }
     suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> = emptyList()
     suspend fun scanCareTag(sourceUri: Uri): CareTagInfo = CareTagInfo()
     suspend fun discardCutout(imageCutoutPath: String)
@@ -91,6 +105,12 @@ class HiltGarmentIngestionGateway(
 
     override suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>> =
         processor.processBatch(sourceUris)
+
+    override suspend fun processAutoBatch(
+        sourceUris: List<Uri>,
+        includeAccessories: Boolean,
+    ): List<Result<AutoIngestionOutcome>> =
+        processor.processBatchAuto(sourceUris, includeAccessories = includeAccessories)
 
     override suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> =
         processor.processOutfitPhoto(sourceUri)

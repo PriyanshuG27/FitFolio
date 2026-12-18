@@ -106,6 +106,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -162,6 +163,7 @@ import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.Top3ColorOverrideBar
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.openAppSettings
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierMatchScoreGauge
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
@@ -791,6 +793,7 @@ private fun ScannerTabBar(
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
 
     val wishlistLabel = if (wishlistCount > 0) "WISHLIST ($wishlistCount)" else "WISHLIST"
@@ -952,7 +955,7 @@ private fun CaptureRackStage(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = 6.dp, bottom = 104.dp),
+                            .padding(top = 6.dp, bottom = 124.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -971,7 +974,7 @@ private fun CaptureRackStage(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = 6.dp, bottom = 104.dp),
+                            .padding(top = 6.dp, bottom = 124.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -1148,6 +1151,8 @@ private fun LiveRackCameraView(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val context = LocalContext.current
+    val view = LocalView.current
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var cameraBindFailed by remember { mutableStateOf(false) }
 
@@ -1268,6 +1273,7 @@ private fun LiveRackCameraView(
                     .clickable(
                         enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed,
                     ) {
+                        AtelierHaptics.playScanLockSymphony(context, view)
                         imageCapture?.let(onCapturePhoto)
                     },
             ) {
@@ -1303,6 +1309,7 @@ private val SCAN_ANALYZING_CAPTIONS = listOf(
 @Composable
 private fun AnalyzingStage(modifier: Modifier = Modifier) {
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val captionIndex: Int = if (prefersReducedMotion) {
         0
@@ -1326,7 +1333,7 @@ private fun AnalyzingStage(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 104.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1482,6 +1489,7 @@ private fun ScannerReportStage(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val slotPresets = remember(draft.availablePresets, draft.selectedSlot) {
         draft.availablePresets.filter { it.slot == draft.selectedSlot }
@@ -1526,6 +1534,13 @@ private fun ScannerReportStage(
         FittingRoomVerdictTier.BUY -> semantic.scorePositiveContent
         FittingRoomVerdictTier.SLEEP_ON_IT -> semantic.bronzeAccent
         FittingRoomVerdictTier.SKIP -> MaterialTheme.colorScheme.error
+    }
+    LaunchedEffect(report.candidate.name, verdictTier, report.elapsedMs) {
+        when (verdictTier) {
+            FittingRoomVerdictTier.BUY -> AtelierHaptics.confirm(view)
+            FittingRoomVerdictTier.SLEEP_ON_IT -> AtelierHaptics.segmentTick(view)
+            FittingRoomVerdictTier.SKIP -> AtelierHaptics.reject(view)
+        }
     }
     val latencyText = String.format(Locale.US, "%.1f ms", report.elapsedMs)
     val confPct = (draft.subcategoryConfidence * 100f).toInt().coerceIn(0, 99)
@@ -1711,6 +1726,7 @@ private fun ScannerReportStage(
                                         slotFallback = closestEmbeddingMatch.garment.slot,
                                         cornerRadius = 18.dp,
                                         castShadow = true,
+                                        autoTrim = true,
                                         sharedKey = atelierGarmentSharedKey(closestEmbeddingMatch.garment.id, "garment_hero"),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1750,6 +1766,7 @@ private fun ScannerReportStage(
                                         slotFallback = fallbackOwned.slot,
                                         cornerRadius = 18.dp,
                                         castShadow = true,
+                                        autoTrim = true,
                                         sharedKey = atelierGarmentSharedKey(fallbackOwned.id, "garment_hero"),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -2309,7 +2326,7 @@ private fun ScannerReportStage(
             }
         }
 
-        Spacer(modifier = Modifier.height(104.dp))
+        Spacer(modifier = Modifier.height(124.dp))
     }
 }
 
@@ -2820,6 +2837,7 @@ private fun NearDuplicateMatchRow(
                 slotFallback = match.garment.slot,
                 cornerRadius = 4.dp,
                 castShadow = false,
+                autoTrim = true,
                 sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
                 modifier = Modifier.size(44.dp),
             )
@@ -2882,6 +2900,7 @@ private fun RedundantMatchRow(
                 slotFallback = match.garment.slot,
                 cornerRadius = 4.dp,
                 castShadow = false,
+                autoTrim = true,
                 sharedKey = atelierGarmentSharedKey(match.garment.id, "garment_hero"),
                 modifier = Modifier.size(48.dp),
             )
@@ -3084,6 +3103,7 @@ private fun ScannerPieceTile(
                         slotFallback = garment.slot,
                         cornerRadius = 12.dp,
                         castShadow = true,
+                        autoTrim = true,
                         sharedKey = sharedKey,
                         modifier = Modifier
                             .fillMaxWidth()

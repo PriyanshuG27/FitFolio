@@ -2,4 +2,4 @@
 <AppFunctionAppMetadata
     xmlns:appfn="http://schemas.android.com/apk/androidx.appfunctions"
     appfn:displayDescription="@string/app_functions_display_description"
-    appfn:instructions="FitFolio evaluates local wardrobe items, weather vetoes, laundry bottlenecks, trip capsules, and dormant garments completely offline. Every function returns verified read-only plans and diff rows requiring explicit user confirmation inside the app; never assume automatic database writes." />
+    appfn:instructions="Fitfolio evaluates local wardrobe items, weather vetoes, laundry bottlenecks, trip capsules, and dormant garments completely offline. Every function returns verified read-only plans and diff rows requiring explicit user confirmation inside the app; never assume automatic database writes." />

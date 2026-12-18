@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fitfolio.core.ui.R
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
@@ -75,6 +77,7 @@ fun AtelierTopHeader(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val view = LocalView.current
     val prefersReducedMotion = rememberPrefersReducedMotion()
     val headlineStyle = if (headlineScrollFraction != null) {
         MaterialTheme.typography.headlineLarge.withScrollInterpolatedWeight(headlineScrollFraction)
@@ -117,7 +120,10 @@ fun AtelierTopHeader(
                 ) {
                     if (onBackClick != null) {
                         Surface(
-                            onClick = onBackClick,
+                            onClick = {
+                                AtelierHaptics.segmentTick(view)
+                                onBackClick()
+                            },
                             enabled = backEnabled,
                             shape = CircleShape,
                             color = semantic.studioCard,

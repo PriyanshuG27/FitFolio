@@ -11,8 +11,13 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,21 +31,24 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -85,7 +93,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -119,11 +128,14 @@ import com.fitfolio.core.ml.models.ModelManager
 import com.fitfolio.core.ui.R as CoreUiR
 import com.fitfolio.core.ui.components.AtelierStudioCard
 import com.fitfolio.core.ui.theme.AtelierHaptics
+import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
+import com.fitfolio.core.ui.theme.LocalAtelierHazeState
 import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
+import com.fitfolio.core.ui.theme.StaggeredEntrance
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import com.fitfolio.feature.morningfeed.MorningFeedRoute
@@ -147,6 +159,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.GlassReducedMotionPolicy
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
@@ -158,8 +171,9 @@ private const val PREDICTIVE_EDGE_RIGHT = 1
 private const val WARDROBE_LIST_DETAIL_SCENE_KEY = "wardrobe_list_detail"
 private const val MORNING_FEED_SUPPORTING_SCENE_KEY = "morning_feed_supporting_pane"
 
-internal val DockShadowElevation = 0.dp
-internal val DockTopDividerThickness = 1.dp
+internal val DockShadowElevation = 6.dp
+internal val DockCornerRadius = 28.dp
+internal val DockHorizontalMargin = 14.dp
 
 internal fun supportsHazeGlass(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     sdkInt >= Build.VERSION_CODES.TIRAMISU
@@ -278,35 +292,45 @@ internal fun atelierForwardTransition(prefersReducedMotion: Boolean): ContentTra
     if (prefersReducedMotion) {
         EnterTransition.None togetherWith ExitTransition.None
     } else {
-        val enterOffsetSpec = tween<IntOffset>(
-            durationMillis = 300,
-            easing = FitFolioMotion.EditorialEase,
+        val enterOffsetSpec = spring<IntOffset>(
+            dampingRatio = 0.86f,
+            stiffness = 380f,
+        )
+        val enterScaleSpec = spring<Float>(
+            dampingRatio = 0.84f,
+            stiffness = 380f,
         )
         val enterAlphaSpec = tween<Float>(
-            durationMillis = 300,
+            durationMillis = 190,
             easing = FitFolioMotion.EditorialEase,
         )
-        val exitSpec = tween<Float>(
-            durationMillis = 220,
+        val exitFadeSpec = tween<Float>(
+            durationMillis = 160,
             easing = FitFolioMotion.EditorialEase,
         )
-        val exitOffsetSpec = tween<IntOffset>(
-            durationMillis = 220,
-            easing = FitFolioMotion.EditorialEase,
+        val exitScaleSpec = spring<Float>(
+            dampingRatio = 0.90f,
+            stiffness = 420f,
         )
-        (slideInHorizontally(animationSpec = enterOffsetSpec) { fullWidth ->
-            (fullWidth * 0.08f).roundToInt()
-        } + fadeIn(animationSpec = enterAlphaSpec)) togetherWith
-            (scaleOut(animationSpec = exitSpec, targetScale = 0.97f) +
+        val exitOffsetSpec = spring<IntOffset>(
+            dampingRatio = 0.90f,
+            stiffness = 420f,
+        )
+        (scaleIn(animationSpec = enterScaleSpec, initialScale = 0.97f, transformOrigin = TransformOrigin.Center) +
+            slideInHorizontally(animationSpec = enterOffsetSpec) { fullWidth ->
+                (fullWidth * 0.08f).roundToInt()
+            } +
+            fadeIn(animationSpec = enterAlphaSpec)) togetherWith
+            (scaleOut(animationSpec = exitScaleSpec, targetScale = 0.94f, transformOrigin = TransformOrigin.Center) +
                 slideOutHorizontally(animationSpec = exitOffsetSpec) { fullWidth ->
                     -(fullWidth * 0.04f).roundToInt()
                 } +
-                fadeOut(animationSpec = exitSpec))
+                fadeOut(animationSpec = exitFadeSpec))
     }
 
 /**
- * Reverse pop and predictive back route transition scaling the returning route back from 0.97f
- * while sliding the dismissed route cleanly away along the swipe direction.
+ * Reverse pop and predictive back route transition scaling the returning route back from 0.94f
+ * while scaling/sliding the dismissed route cleanly away along the predictive swipe edge.
  */
 internal fun atelierPopTransition(
     prefersReducedMotion: Boolean,
@@ -315,31 +339,40 @@ internal fun atelierPopTransition(
     if (prefersReducedMotion) {
         EnterTransition.None togetherWith ExitTransition.None
     } else {
-        val enterSpec = tween<Float>(
-            durationMillis = 300,
+        val enterFadeSpec = tween<Float>(
+            durationMillis = 180,
             easing = FitFolioMotion.EditorialEase,
         )
-        val enterOffsetSpec = tween<IntOffset>(
-            durationMillis = 300,
-            easing = FitFolioMotion.EditorialEase,
+        val enterScaleSpec = spring<Float>(
+            dampingRatio = 0.86f,
+            stiffness = 360f,
         )
-        val exitOffsetSpec = tween<IntOffset>(
-            durationMillis = 220,
-            easing = FitFolioMotion.EditorialEase,
+        val enterOffsetSpec = spring<IntOffset>(
+            dampingRatio = 0.86f,
+            stiffness = 360f,
+        )
+        val exitOffsetSpec = spring<IntOffset>(
+            dampingRatio = 0.88f,
+            stiffness = 420f,
+        )
+        val exitScaleSpec = spring<Float>(
+            dampingRatio = 0.88f,
+            stiffness = 420f,
         )
         val exitAlphaSpec = tween<Float>(
-            durationMillis = 220,
+            durationMillis = 160,
             easing = FitFolioMotion.EditorialEase,
         )
         val exitDirection = if (swipeEdge == PREDICTIVE_EDGE_RIGHT) -1 else 1
-        (scaleIn(animationSpec = enterSpec, initialScale = 0.97f) +
+        (scaleIn(animationSpec = enterScaleSpec, initialScale = 0.94f, transformOrigin = TransformOrigin.Center) +
             slideInHorizontally(animationSpec = enterOffsetSpec) { fullWidth ->
                 -(fullWidth * 0.04f * exitDirection).roundToInt()
             } +
-            fadeIn(animationSpec = enterSpec)) togetherWith
-            (slideOutHorizontally(animationSpec = exitOffsetSpec) { fullWidth ->
-                (fullWidth * 0.08f * exitDirection).roundToInt()
-            } +
+            fadeIn(animationSpec = enterFadeSpec)) togetherWith
+            (scaleOut(animationSpec = exitScaleSpec, targetScale = 0.93f, transformOrigin = TransformOrigin.Center) +
+                slideOutHorizontally(animationSpec = exitOffsetSpec) { fullWidth ->
+                    (fullWidth * 0.10f * exitDirection).roundToInt()
+                } +
                 fadeOut(animationSpec = exitAlphaSpec))
     }
 
@@ -481,12 +514,14 @@ internal fun FitFolioNavShell(
                     EnterTransition.None
                 } else {
                     fadeIn(tween(220, easing = FitFolioMotion.EditorialEase)) +
+                        scaleIn(tween(240, easing = FitFolioMotion.EditorialEase), initialScale = 0.94f) +
                         slideInVertically(tween(240, easing = FitFolioMotion.EditorialEase)) { it / 2 }
                 },
                 exit = if (prefersReducedMotion) {
                     ExitTransition.None
                 } else {
                     fadeOut(tween(160, easing = FitFolioMotion.EditorialEase)) +
+                        scaleOut(tween(180, easing = FitFolioMotion.EditorialEase), targetScale = 0.96f) +
                         slideOutVertically(tween(180, easing = FitFolioMotion.EditorialEase)) { it / 2 }
                 },
             ) {
@@ -500,12 +535,13 @@ internal fun FitFolioNavShell(
                 )
             }
         },
-    ) { innerPadding ->
+    ) { _ ->
         SharedTransitionLayout(
             modifier = Modifier.fillMaxSize(),
         ) {
             CompositionLocalProvider(
                 LocalAtelierSharedTransitionScope provides this@SharedTransitionLayout,
+                LocalAtelierHazeState provides hazeState,
             ) {
                 Box(
                     modifier = Modifier
@@ -515,10 +551,7 @@ internal fun FitFolioNavShell(
                     NavDisplay(
                         backStack = backStack,
                         onBack = { popIfPossible(backStack) },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .consumeWindowInsets(innerPadding),
+                        modifier = Modifier.fillMaxSize(),
                         sceneStrategies = sceneStrategies,
                         sharedTransitionScope = this@SharedTransitionLayout,
                         transitionSpec = { atelierForwardTransition(prefersReducedMotion) },
@@ -734,21 +767,66 @@ internal fun AtelierFloatingBottomDock(
 
     val glassHazeState = if (supportsHazeGlass()) hazeState else null
     val useGlass = glassHazeState != null
-    val dockCornerShape = remember { RoundedCornerShape(0.dp) }
-    val glassStyle = remember(semantic.studioCard, dockCornerShape) {
+    val dockCornerShape = remember { RoundedCornerShape(DockCornerRadius) }
+    val stripCornerShape = remember { RoundedCornerShape(24.dp) }
+    val dockInteractionSource = remember { MutableInteractionSource() }
+    val dockGlassStyle = remember(semantic.studioCard, dockCornerShape) {
         GlassStyle.regular.then {
             shape(dockCornerShape)
-            backgroundColor(semantic.studioCard.copy(alpha = 0.86f))
-            tint(semantic.studioCard.copy(alpha = 0.72f))
-            edgeSoftness(0.dp)
-            specularIntensity(0.22f)
+            backgroundColor(semantic.studioCard.copy(alpha = 0.78f))
+            tint(semantic.studioCard.copy(alpha = 0.62f))
+            edgeSoftness(1.dp)
+            specularIntensity(0.32f)
+            chromaticAberrationStrength(0.18f)
+            interactionLightRadiusFraction(0.45f)
+            pressed {
+                lightingIntensity(0.44f)
+                refractionMultiplier(1.14f)
+                whitePointDelta(0.06f)
+            }
         }
     }
-    val glassModifier = if (glassHazeState != null) {
+    val stripGlassStyle = remember(semantic.studioCard, stripCornerShape) {
+        GlassStyle.regular.then {
+            shape(stripCornerShape)
+            backgroundColor(semantic.studioCard.copy(alpha = 0.84f))
+            tint(semantic.studioCard.copy(alpha = 0.68f))
+            edgeSoftness(1.dp)
+            specularIntensity(0.26f)
+            chromaticAberrationStrength(0.14f)
+        }
+    }
+    val dockGlassModifier = if (glassHazeState != null) {
         Modifier.hazeGlass(
             input = HazeInput.Sources(state = glassHazeState),
-            style = glassStyle,
+            style = dockGlassStyle,
+            interactionSource = dockInteractionSource,
             interactionReducedMotionPolicy = if (prefersReducedMotion) {
+                GlassReducedMotionPolicy.Reduced
+            } else {
+                GlassReducedMotionPolicy.System
+            },
+        )
+    } else {
+        Modifier
+    }
+    val stripGlassModifier = if (glassHazeState != null) {
+        Modifier.hazeGlass(
+            input = HazeInput.Sources(state = glassHazeState),
+            style = stripGlassStyle,
+            interactionReducedMotionPolicy = if (prefersReducedMotion) {
+                GlassReducedMotionPolicy.Reduced
+            } else {
+                GlassReducedMotionPolicy.System
+            },
+        )
+    } else {
+        Modifier
+    }
+    val glassContainerModifier = if (useGlass) {
+        Modifier.hazeGlassContainer(
+            mergeDistance = 24.dp,
+            memberReducedMotionPolicy = if (prefersReducedMotion) {
                 GlassReducedMotionPolicy.Reduced
             } else {
                 GlassReducedMotionPolicy.System
@@ -789,7 +867,10 @@ internal fun AtelierFloatingBottomDock(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .imePadding(),
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = DockHorizontalMargin, vertical = 10.dp)
+            .then(glassContainerModifier),
     ) {
         AnimatedVisibility(
             visible = isCommandStripOpen,
@@ -797,181 +878,192 @@ internal fun AtelierFloatingBottomDock(
                 EnterTransition.None
             } else {
                 fadeIn(tween(180, easing = FitFolioMotion.EditorialEase)) +
+                    scaleIn(tween(200, easing = FitFolioMotion.EditorialEase), initialScale = 0.96f) +
                     expandVertically(tween(200, easing = FitFolioMotion.EditorialEase))
             },
             exit = if (prefersReducedMotion) {
                 ExitTransition.None
             } else {
                 fadeOut(tween(140, easing = FitFolioMotion.EditorialEase)) +
+                    scaleOut(tween(160, easing = FitFolioMotion.EditorialEase), targetScale = 0.96f) +
                     shrinkVertically(tween(160, easing = FitFolioMotion.EditorialEase))
             },
         ) {
-            AtelierDockedCommandStrip(
-                query = commandQuery,
-                onQueryChange = { commandQuery = it },
-                onSubmitQuery = {
-                    val trimmed = commandQuery.trim()
-                    if (trimmed.isNotEmpty()) {
-                        if (dockAgentCallbacks != null) {
-                            dockAgentCallbacks.onSubmitQuery(trimmed)
-                        } else {
-                            onCommandAction(DockCommandAction.SubmitQuery(trimmed))
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AtelierDockedCommandStrip(
+                    query = commandQuery,
+                    onQueryChange = { commandQuery = it },
+                    onSubmitQuery = {
+                        val trimmed = commandQuery.trim()
+                        if (trimmed.isNotEmpty()) {
+                            if (dockAgentCallbacks != null) {
+                                dockAgentCallbacks.onSubmitQuery(trimmed)
+                            } else {
+                                onCommandAction(DockCommandAction.SubmitQuery(trimmed))
+                                commandQuery = ""
+                                isCommandStripOpen = false
+                            }
+                        }
+                    },
+                    onQuickAction = { action ->
+                        dockAgentCallbacks?.onDismissProposal()
+                        onCommandAction(action)
+                        commandQuery = ""
+                        isCommandStripOpen = false
+                    },
+                    onClose = {
+                        dockAgentCallbacks?.onDismissProposal()
+                        isCommandStripOpen = false
+                    },
+                    useGlass = useGlass,
+                    agentState = dockAgentCallbacks?.uiState,
+                    onConfirmAgentAction = {
+                        val action = dockAgentCallbacks?.uiState?.actionKind
+                        dockAgentCallbacks?.onConfirmAction?.invoke()
+                        if (action != null && action !is DockCommandConfirmAction.MarkLaundryClean) {
                             commandQuery = ""
                             isCommandStripOpen = false
                         }
-                    }
-                },
-                onQuickAction = { action ->
-                    dockAgentCallbacks?.onDismissProposal()
-                    onCommandAction(action)
-                    commandQuery = ""
-                    isCommandStripOpen = false
-                },
-                onClose = {
-                    dockAgentCallbacks?.onDismissProposal()
-                    isCommandStripOpen = false
-                },
-                useGlass = useGlass,
-                agentState = dockAgentCallbacks?.uiState,
-                onConfirmAgentAction = {
-                    val action = dockAgentCallbacks?.uiState?.actionKind
-                    dockAgentCallbacks?.onConfirmAction?.invoke()
-                    if (action != null && action !is DockCommandConfirmAction.MarkLaundryClean) {
-                        commandQuery = ""
-                        isCommandStripOpen = false
-                    }
-                },
-                onDismissAgentProposal = {
-                    dockAgentCallbacks?.onDismissProposal?.invoke()
-                },
-                modifier = glassModifier,
-            )
+                    },
+                    onDismissAgentProposal = {
+                        dockAgentCallbacks?.onDismissProposal?.invoke()
+                    },
+                    modifier = stripGlassModifier,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
 
         Surface(
             color = if (useGlass) Color.Transparent else semantic.studioCard.copy(alpha = 0.96f),
-            border = null,
-            shadowElevation = DockShadowElevation,
-            shape = RectangleShape,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (useGlass) 0.45f else 0.78f),
+            ),
+            shadowElevation = if (useGlass) 0.dp else DockShadowElevation,
+            shape = dockCornerShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(glassModifier)
+                .clip(dockCornerShape)
+                .then(dockGlassModifier)
                 .testTag("atelier_floating_bottom_dock"),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(
-                    thickness = DockTopDividerThickness,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
-                    modifier = Modifier.testTag("dock_top_divider"),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                val activeX = if (initialized) animX.value else (targetBounds?.x ?: 0f)
+                val activeY = if (initialized) animY.value else (targetBounds?.y ?: 0f)
+                val activeW = if (initialized) animW.value else (targetBounds?.width ?: 0f)
+                val activeH = if (initialized) animH.value else (targetBounds?.height ?: 0f)
+
+                if (activeTab != null && activeW > 0f && activeH > 0f) {
+                    val glideStretch = if (prefersReducedMotion) {
+                        0f
+                    } else {
+                        (kotlin.math.abs(animX.velocity) / 2600f).coerceIn(0f, 1f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .absoluteOffset { IntOffset(activeX.roundToInt(), activeY.roundToInt()) }
+                            .size(
+                                width = with(density) { activeW.toDp() },
+                                height = with(density) { activeH.toDp() },
+                            )
+                            .graphicsLayer {
+                                scaleX = 1f + (glideStretch * 0.14f)
+                                scaleY = 1f - (glideStretch * 0.06f)
+                            }
+                            .testTag("dock_active_capsule")
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(semantic.bronzeSoft.copy(alpha = 0.88f))
+                            .border(
+                                width = 1.dp,
+                                color = semantic.bronzeAccent.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(20.dp),
+                            ),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceAround,
                 ) {
-                    val activeX = if (initialized) animX.value else (targetBounds?.x ?: 0f)
-                    val activeY = if (initialized) animY.value else (targetBounds?.y ?: 0f)
-                    val activeW = if (initialized) animW.value else (targetBounds?.width ?: 0f)
-                    val activeH = if (initialized) animH.value else (targetBounds?.height ?: 0f)
-
-                    if (activeTab != null && activeW > 0f && activeH > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .absoluteOffset { IntOffset(activeX.roundToInt(), activeY.roundToInt()) }
-                                .size(
-                                    width = with(density) { activeW.toDp() },
-                                    height = with(density) { activeH.toDp() },
-                                )
-                                .testTag("dock_active_capsule")
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(semantic.bronzeSoft)
-                                .border(
-                                    width = 1.dp,
-                                    color = semantic.bronzeAccent.copy(alpha = 0.42f),
-                                    shape = RoundedCornerShape(16.dp),
-                                ),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceAround,
-                    ) {
-                        DockTabButton(
-                            tab = TopLevelTab.MORNING_FEED,
-                            selected = currentKey == TopLevelTab.MORNING_FEED.key,
-                            prefersReducedMotion = prefersReducedMotion,
-                            onClick = { onSelectTab(TopLevelTab.MORNING_FEED.key) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .onPlaced { coords ->
-                                    val measured = coords.toDockTabBounds()
-                                    if (tabBounds[TopLevelTab.MORNING_FEED] != measured) {
-                                        tabBounds[TopLevelTab.MORNING_FEED] = measured
-                                    }
-                                },
-                        )
-                        DockTabButton(
-                            tab = TopLevelTab.WARDROBE,
-                            selected = currentKey == TopLevelTab.WARDROBE.key,
-                            prefersReducedMotion = prefersReducedMotion,
-                            onClick = { onSelectTab(TopLevelTab.WARDROBE.key) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .onPlaced { coords ->
-                                    val measured = coords.toDockTabBounds()
-                                    if (tabBounds[TopLevelTab.WARDROBE] != measured) {
-                                        tabBounds[TopLevelTab.WARDROBE] = measured
-                                    }
-                                },
-                        )
-
-                        DockCaptureButton(
-                            onClick = {
-                                isCommandStripOpen = false
-                                dockAgentCallbacks?.onDismissProposal()
-                                onQuickAddGarment()
-                            },
-                            onLongClick = {
-                                val nextOpen = !isCommandStripOpen
-                                if (!nextOpen) {
-                                    dockAgentCallbacks?.onDismissProposal()
+                    DockTabButton(
+                        tab = TopLevelTab.MORNING_FEED,
+                        selected = currentKey == TopLevelTab.MORNING_FEED.key,
+                        prefersReducedMotion = prefersReducedMotion,
+                        onClick = { onSelectTab(TopLevelTab.MORNING_FEED.key) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPlaced { coords ->
+                                val measured = coords.toDockTabBounds()
+                                if (tabBounds[TopLevelTab.MORNING_FEED] != measured) {
+                                    tabBounds[TopLevelTab.MORNING_FEED] = measured
                                 }
-                                isCommandStripOpen = nextOpen
                             },
-                        )
+                    )
+                    DockTabButton(
+                        tab = TopLevelTab.WARDROBE,
+                        selected = currentKey == TopLevelTab.WARDROBE.key,
+                        prefersReducedMotion = prefersReducedMotion,
+                        onClick = { onSelectTab(TopLevelTab.WARDROBE.key) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPlaced { coords ->
+                                val measured = coords.toDockTabBounds()
+                                if (tabBounds[TopLevelTab.WARDROBE] != measured) {
+                                    tabBounds[TopLevelTab.WARDROBE] = measured
+                                }
+                            },
+                    )
 
-                        DockTabButton(
-                            tab = TopLevelTab.CALENDAR,
-                            selected = currentKey == TopLevelTab.CALENDAR.key,
-                            prefersReducedMotion = prefersReducedMotion,
-                            onClick = { onSelectTab(TopLevelTab.CALENDAR.key) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .onPlaced { coords ->
-                                    val measured = coords.toDockTabBounds()
-                                    if (tabBounds[TopLevelTab.CALENDAR] != measured) {
-                                        tabBounds[TopLevelTab.CALENDAR] = measured
-                                    }
-                                },
-                        )
-                        DockTabButton(
-                            tab = TopLevelTab.SCANNER,
-                            selected = currentKey == TopLevelTab.SCANNER.key,
-                            prefersReducedMotion = prefersReducedMotion,
-                            onClick = { onSelectTab(TopLevelTab.SCANNER.key) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .onPlaced { coords ->
-                                    val measured = coords.toDockTabBounds()
-                                    if (tabBounds[TopLevelTab.SCANNER] != measured) {
-                                        tabBounds[TopLevelTab.SCANNER] = measured
-                                    }
-                                },
-                        )
-                    }
+                    DockCaptureButton(
+                        isCommandOpen = isCommandStripOpen,
+                        onClick = {
+                            isCommandStripOpen = false
+                            dockAgentCallbacks?.onDismissProposal()
+                            onQuickAddGarment()
+                        },
+                        onLongClick = {
+                            val nextOpen = !isCommandStripOpen
+                            if (!nextOpen) {
+                                dockAgentCallbacks?.onDismissProposal()
+                            }
+                            isCommandStripOpen = nextOpen
+                        },
+                    )
+
+                    DockTabButton(
+                        tab = TopLevelTab.CALENDAR,
+                        selected = currentKey == TopLevelTab.CALENDAR.key,
+                        prefersReducedMotion = prefersReducedMotion,
+                        onClick = { onSelectTab(TopLevelTab.CALENDAR.key) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPlaced { coords ->
+                                val measured = coords.toDockTabBounds()
+                                if (tabBounds[TopLevelTab.CALENDAR] != measured) {
+                                    tabBounds[TopLevelTab.CALENDAR] = measured
+                                }
+                            },
+                    )
+                    DockTabButton(
+                        tab = TopLevelTab.SCANNER,
+                        selected = currentKey == TopLevelTab.SCANNER.key,
+                        prefersReducedMotion = prefersReducedMotion,
+                        onClick = { onSelectTab(TopLevelTab.SCANNER.key) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPlaced { coords ->
+                                val measured = coords.toDockTabBounds()
+                                if (tabBounds[TopLevelTab.SCANNER] != measured) {
+                                    tabBounds[TopLevelTab.SCANNER] = measured
+                                }
+                            },
+                    )
                 }
             }
         }
@@ -994,20 +1086,21 @@ internal fun AtelierDockedCommandStrip(
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
 
+    val stripShape = RoundedCornerShape(24.dp)
     Surface(
-        shape = RectangleShape,
+        shape = stripShape,
         color = if (useGlass) Color.Transparent else semantic.studioCard.copy(alpha = 0.96f),
-        shadowElevation = DockShadowElevation,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (useGlass) 0.45f else 0.78f),
+        ),
+        shadowElevation = if (useGlass) 0.dp else DockShadowElevation,
         modifier = modifier
             .fillMaxWidth()
+            .clip(stripShape)
             .testTag("dock_command_strip"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = DockTopDividerThickness,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
-                modifier = Modifier.testTag("dock_command_top_divider"),
-            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1177,14 +1270,23 @@ private fun DockAgentProposalDrawer(
             modifier = Modifier.testTag("dock_command_agent_top_divider"),
         )
         if (state.isLoading) {
-            Text(
-                text = "Evaluating wardrobe constraints...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
                 modifier = Modifier
-                    .padding(vertical = 8.dp)
-                    .testTag("dock_command_agent_status"),
-            )
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AtelierLoadingIndicator(
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Evaluating wardrobe constraints...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("dock_command_agent_status"),
+                )
+            }
         } else if (state.errorMessage != null) {
             Row(
                 modifier = Modifier
@@ -1274,73 +1376,80 @@ private fun DockAgentProposalDrawer(
                 }
 
                 state.diffRows.forEachIndexed { index, diff ->
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.testTag("dock_command_agent_diff_divider_$index"),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp)
-                            .testTag("dock_command_agent_diff_row_$index"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    StaggeredEntrance(
+                        key = "${state.lastQuery}_diff_$index",
+                        index = index,
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
-                        ) {
-                            Text(
-                                text = diff.actionLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.testTag("dock_command_agent_diff_divider_$index"),
                             )
-                            val swapDetail = buildString {
-                                if (!diff.previousLabel.isNullOrBlank() && !diff.nextLabel.isNullOrBlank()) {
-                                    append(diff.previousLabel)
-                                    append(" -> ")
-                                    append(diff.nextLabel)
-                                } else if (!diff.nextLabel.isNullOrBlank()) {
-                                    append(diff.nextLabel)
-                                } else if (!diff.previousLabel.isNullOrBlank()) {
-                                    append(diff.previousLabel)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .testTag("dock_command_agent_diff_row_$index"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = diff.actionLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val swapDetail = buildString {
+                                        if (!diff.previousLabel.isNullOrBlank() && !diff.nextLabel.isNullOrBlank()) {
+                                            append(diff.previousLabel)
+                                            append(" -> ")
+                                            append(diff.nextLabel)
+                                        } else if (!diff.nextLabel.isNullOrBlank()) {
+                                            append(diff.nextLabel)
+                                        } else if (!diff.previousLabel.isNullOrBlank()) {
+                                            append(diff.previousLabel)
+                                        }
+                                        if (diff.reason.isNotBlank()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(diff.reason)
+                                        }
+                                    }
+                                    if (swapDetail.isNotBlank()) {
+                                        Text(
+                                            text = swapDetail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                                if (diff.reason.isNotBlank()) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append(diff.reason)
-                                }
-                            }
-                            if (swapDetail.isNotBlank()) {
-                                Text(
-                                    text = swapDetail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if (diff.scoreDelta != 0.0) {
-                            val formattedDelta = if (diff.scoreDelta > 0.0) {
-                                String.format(Locale.US, "+%.1f", diff.scoreDelta)
-                            } else {
-                                String.format(Locale.US, "%.1f", diff.scoreDelta)
-                            }
-                            Text(
-                                text = formattedDelta,
-                                style = FitFolioEditorialText.tabularSpec.copy(
-                                    color = if (diff.scoreDelta > 0.0) {
-                                        semantic.bronzeAccent
+                                if (diff.scoreDelta != 0.0) {
+                                    val formattedDelta = if (diff.scoreDelta > 0.0) {
+                                        String.format(Locale.US, "+%.1f", diff.scoreDelta)
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                ),
-                            )
+                                        String.format(Locale.US, "%.1f", diff.scoreDelta)
+                                    }
+                                    Text(
+                                        text = formattedDelta,
+                                        style = FitFolioEditorialText.tabularSpec.copy(
+                                            color = if (diff.scoreDelta > 0.0) {
+                                                semantic.bronzeAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1415,7 +1524,9 @@ private fun DockCommandQuickChip(
         shape = RoundedCornerShape(4.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        modifier = modifier.defaultMinSize(minHeight = 36.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .pressableScale(pressedScale = 0.95f),
     ) {
         Text(
             text = label,
@@ -1428,46 +1539,90 @@ private fun DockCommandQuickChip(
 
 @Composable
 private fun DockCaptureButton(
+    isCommandOpen: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
     val view = LocalView.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    val iconRotation by animateFloatAsState(
+        targetValue = if (isCommandOpen) 45f else 0f,
+        animationSpec = if (prefersReducedMotion) snap() else FitFolioMotion.ExpressiveSpring,
+        label = "dockOrbRotation",
+    )
+    val haloPhase: Float = if (prefersReducedMotion) {
+        0f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "dockOrbBreath")
+        val phase by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = FitFolioMotion.EditorialEase),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "orbHaloPhase",
+        )
+        phase
+    }
 
-    Surface(
-        shape = CircleShape,
-        color = semantic.bronzeAccent,
-        contentColor = semantic.onBronzeAccent,
-        border = BorderStroke(1.5.dp, semantic.bronzeSoft.copy(alpha = 0.75f)),
-        shadowElevation = DockShadowElevation,
+    Box(
         modifier = modifier
             .padding(horizontal = 4.dp)
-            .size(48.dp)
-            .clip(CircleShape)
-            .testTag("dock_add_garment_orb")
-            .combinedClickable(
-                role = Role.Button,
-                onClickLabel = "Add garment",
-                onLongClickLabel = "Toggle quick command strip",
-                onClick = {
-                    AtelierHaptics.segmentTick(view)
-                    onClick()
-                },
-                onLongClick = {
-                    AtelierHaptics.confirm(view)
-                    onLongClick()
-                },
-            )
-            .pressableScale(pressedScale = 0.92f),
+            .size(54.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                painter = painterResource(R.drawable.ic_nav_add),
-                contentDescription = "Add garment",
-                tint = semantic.onBronzeAccent,
-                modifier = Modifier.size(22.dp),
-            )
+        if (!prefersReducedMotion && haloPhase > 0.01f) {
+            val haloColor = semantic.bronzeAccent
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = (size.minDimension * 0.42f) + (haloPhase * 6.dp.toPx())
+                val a = ((1f - haloPhase) * 0.34f).coerceIn(0f, 0.34f)
+                drawCircle(
+                    color = haloColor.copy(alpha = a),
+                    radius = r,
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+            }
+        }
+        Surface(
+            shape = CircleShape,
+            color = semantic.bronzeAccent,
+            contentColor = semantic.onBronzeAccent,
+            border = BorderStroke(1.5.dp, semantic.bronzeSoft.copy(alpha = 0.75f)),
+            shadowElevation = DockShadowElevation,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .testTag("dock_add_garment_orb")
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = "Add garment",
+                    onLongClickLabel = "Toggle quick command strip",
+                    onClick = {
+                        AtelierHaptics.segmentTick(view)
+                        onClick()
+                    },
+                    onLongClick = {
+                        AtelierHaptics.confirm(view)
+                        onLongClick()
+                    },
+                )
+                .pressableScale(pressedScale = 0.92f),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_nav_add),
+                    contentDescription = "Add garment",
+                    tint = semantic.onBronzeAccent,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            rotationZ = iconRotation
+                        },
+                )
+            }
         }
     }
 }
@@ -1499,6 +1654,15 @@ private fun DockTabButton(
         animationSpec = if (prefersReducedMotion) snap() else FitFolioMotion.MagneticSpring,
         label = "dockIconScale",
     )
+    val iconHopDp = remember { Animatable(0f) }
+    LaunchedEffect(selected, prefersReducedMotion) {
+        if (selected && !prefersReducedMotion) {
+            iconHopDp.snapTo(-3.5f)
+            iconHopDp.animateTo(0f, FitFolioMotion.MagneticSpring)
+        } else {
+            iconHopDp.snapTo(0f)
+        }
+    }
 
     Surface(
         onClick = {
@@ -1530,6 +1694,7 @@ private fun DockTabButton(
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
+                        translationY = iconHopDp.value.dp.toPx()
                     },
             )
             Text(

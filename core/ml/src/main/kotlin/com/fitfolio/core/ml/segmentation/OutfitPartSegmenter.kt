@@ -26,6 +26,15 @@ data class SegformerInferenceResult(
 )
 
 /**
+ * Combined segmentation payload returning extracted outfit parts alongside any SegFormer
+ * inference computed during the pass so auto-classification avoids running SegFormer twice.
+ */
+data class OutfitSegmentationDetails(
+    val parts: List<SegmentedOutfitPart>,
+    val segformerInference: SegformerInferenceResult? = null,
+)
+
+/**
  * Abstraction for Phase 2 multi-garment outfit photo segmentation (`segformer_b0_clothes`).
  * Returns `null` when the segmentation model is not yet downloaded/verified on disk,
  * or an empty list if no clothing regions met the minimum area threshold.
@@ -74,6 +83,23 @@ interface OutfitPartSegmenter {
             letterbox = inference.letterbox,
             includeAccessories = true,
         )
+    }
+
+    /**
+     * Multi-garment outfit splitting returning both extracted parts and any SegFormer logits/letterbox
+     * computed during the pass, avoiding redundant SegFormer inference in single-garment auto-routing.
+     */
+    suspend fun segmentOutfitPartsDetailed(
+        sourceBitmap: Bitmap,
+        foregroundMask: Bitmap?,
+        includeAccessories: Boolean,
+    ): OutfitSegmentationDetails? {
+        val parts = segmentOutfitPartsWithForeground(
+            sourceBitmap = sourceBitmap,
+            foregroundMask = foregroundMask,
+            includeAccessories = includeAccessories,
+        ) ?: return null
+        return OutfitSegmentationDetails(parts = parts, segformerInference = null)
     }
 
     /**

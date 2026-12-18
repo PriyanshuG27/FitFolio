@@ -184,7 +184,18 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
         sourceBitmap: Bitmap,
         foregroundMask: Bitmap?,
         includeAccessories: Boolean,
-    ): List<SegmentedOutfitPart>? = withContext(Dispatchers.Default) {
+    ): List<SegmentedOutfitPart>? =
+        segmentOutfitPartsDetailed(
+            sourceBitmap = sourceBitmap,
+            foregroundMask = foregroundMask,
+            includeAccessories = includeAccessories,
+        )?.parts
+
+    override suspend fun segmentOutfitPartsDetailed(
+        sourceBitmap: Bitmap,
+        foregroundMask: Bitmap?,
+        includeAccessories: Boolean,
+    ): OutfitSegmentationDetails? = withContext(Dispatchers.Default) {
         val yoloFile = modelManager.resolveVerifiedModelFile(
             kind = ModelKind.YOLO_FASHION_SEG,
             verifyChecksum = true,
@@ -200,12 +211,17 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
         // If YOLO found >= 2 clothing items, return directly; otherwise cascade SegFormer-B3/B0
         // to recover any missed slots (raising recall to ~93.8%).
         if (yoloParts != null && yoloParts.size >= 2) {
-            return@withContext yoloParts
+            return@withContext OutfitSegmentationDetails(
+                parts = yoloParts,
+                segformerInference = null,
+            )
         }
 
         val inference = extractClothesInference(sourceBitmap)
         if (inference == null) {
-            return@withContext yoloParts
+            return@withContext yoloParts?.let {
+                OutfitSegmentationDetails(parts = it, segformerInference = null)
+            }
         }
         val segformerParts = SegformerPostProcessor.extractSmoothParts(
             sourceBitmap = sourceBitmap,
@@ -232,21 +248,55 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
                         "shoes=${counts[SegformerPostProcessor.LABEL_LEFT_SHOE] + counts[SegformerPostProcessor.LABEL_RIGHT_SHOE]}",
                 )
             }
-            return@withContext segformerParts
+            return@withContext OutfitSegmentationDetails(
+                parts = segformerParts,
+                segformerInference = inference,
+            )
         }
 
-        // Merge YOLO parts with any genuinely uncovered slot found by SegFormer-B3
+        // Merge YOLO parts with non-overlapping slots recovered by SegFormer-B3
         val merged = ArrayList<SegmentedOutfitPart>(yoloParts)
         val coveredSlots = yoloParts.map { it.slotHint }.toHashSet()
         for (candidate in segformerParts) {
-            if (candidate.slotHint !in coveredSlots) {
+            val overlapsYoloPart = yoloParts.any { existing ->
+                partBoxIoU(existing, candidate) >= 0.35f ||
+                    boxContainmentFraction(inner = candidate, outer = existing) >= 0.55f
+            }
+            if (candidate.slotHint !in coveredSlots && !overlapsYoloPart) {
                 merged.add(candidate)
                 coveredSlots.add(candidate.slotHint)
             } else if (!candidate.cutoutBitmap.isRecycled) {
                 candidate.cutoutBitmap.recycle()
             }
         }
-        merged
+        OutfitSegmentationDetails(
+            parts = merged,
+            segformerInference = inference,
+        )
+    }
+
+    private fun partBoxIoU(a: SegmentedOutfitPart, b: SegmentedOutfitPart): Float {
+        val interL = kotlin.math.max(a.boundingBoxLeft, b.boundingBoxLeft)
+        val interT = kotlin.math.max(a.boundingBoxTop, b.boundingBoxTop)
+        val interR = kotlin.math.min(a.boundingBoxRight, b.boundingBoxRight)
+        val interB = kotlin.math.min(a.boundingBoxBottom, b.boundingBoxBottom)
+        if (interR <= interL || interB <= interT) return 0f
+        val interArea = (interR - interL).toFloat() * (interB - interT).toFloat()
+        val areaA = kotlin.math.max(1, (a.boundingBoxRight - a.boundingBoxLeft) * (a.boundingBoxBottom - a.boundingBoxTop)).toFloat()
+        val areaB = kotlin.math.max(1, (b.boundingBoxRight - b.boundingBoxLeft) * (b.boundingBoxBottom - b.boundingBoxTop)).toFloat()
+        val union = areaA + areaB - interArea
+        return if (union > 0f) interArea / union else 0f
+    }
+
+    private fun boxContainmentFraction(inner: SegmentedOutfitPart, outer: SegmentedOutfitPart): Float {
+        val interL = kotlin.math.max(inner.boundingBoxLeft, outer.boundingBoxLeft)
+        val interT = kotlin.math.max(inner.boundingBoxTop, outer.boundingBoxTop)
+        val interR = kotlin.math.min(inner.boundingBoxRight, outer.boundingBoxRight)
+        val interB = kotlin.math.min(inner.boundingBoxBottom, outer.boundingBoxBottom)
+        if (interR <= interL || interB <= interT) return 0f
+        val interArea = (interR - interL).toFloat() * (interB - interT).toFloat()
+        val innerArea = kotlin.math.max(1, (inner.boundingBoxRight - inner.boundingBoxLeft) * (inner.boundingBoxBottom - inner.boundingBoxTop)).toFloat()
+        return interArea / innerArea
     }
 
     private fun findTensor(result: OrtSession.Result, outputName: String): OnnxTensor? {

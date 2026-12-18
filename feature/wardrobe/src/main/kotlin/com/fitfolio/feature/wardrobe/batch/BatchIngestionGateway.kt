@@ -38,6 +38,7 @@ data class BatchIngestionProgress(
     val succeededCount: Int = 0,
     val clusterCount: Int = 0,
     val deduplicatedCount: Int = 0,
+    val splitPhotoCount: Int = 0,
     val errorMessage: String? = null,
     val workId: UUID? = null,
 ) {
@@ -400,6 +401,7 @@ class HiltBatchIngestionGateway(
             )
             val clusterCount = data.getInt(BatchIngestionWorker.KEY_CLUSTER_COUNT, 0)
             val deduplicatedCount = data.getInt(BatchIngestionWorker.KEY_DEDUPLICATED_COUNT, 0)
+            val splitPhotoCount = data.getInt(BatchIngestionWorker.KEY_SPLIT_PHOTO_COUNT, 0)
             val error = data.getString(BatchIngestionWorker.KEY_ERROR_MESSAGE)
             return BatchIngestionProgress(
                 status = status,
@@ -409,6 +411,7 @@ class HiltBatchIngestionGateway(
                 succeededCount = succeeded,
                 clusterCount = clusterCount,
                 deduplicatedCount = deduplicatedCount,
+                splitPhotoCount = splitPhotoCount,
                 errorMessage = error,
                 workId = info.id,
             )

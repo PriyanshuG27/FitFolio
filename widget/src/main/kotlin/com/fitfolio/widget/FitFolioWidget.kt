@@ -270,7 +270,7 @@ private fun CompactWidgetBody(
         ) {
             if (active == null) {
                 Text(
-                    text = "Tap lane or open FitFolio",
+                    text = "Tap lane or open Fitfolio",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 11.sp,
@@ -405,7 +405,7 @@ private fun MediumWidgetBody(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = "No ${payload.selectedLane.displayName} picks ready. Tap lane or open FitFolio.",
+                    text = "No ${payload.selectedLane.displayName} picks ready. Tap lane or open Fitfolio.",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 11.sp,
@@ -416,7 +416,7 @@ private fun MediumWidgetBody(
             Spacer(modifier = GlanceModifier.height(4.dp))
             if (openAppAction != null) {
                 OpenAppButton(
-                    label = "Open FitFolio",
+                    label = "Open Fitfolio",
                     openAppAction = openAppAction,
                     height = 32.dp,
                     fontSizeSp = 11f,
@@ -502,7 +502,7 @@ private fun ExpandedWidgetBody(
         ) {
             Column(modifier = GlanceModifier.defaultWeight().then(openAppModifier)) {
                 Text(
-                    text = "FitFolio · ${formatWeatherLine(payload)}",
+                    text = "Fitfolio · ${formatWeatherLine(payload)}",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
                         fontSize = 13.sp,
@@ -528,7 +528,7 @@ private fun ExpandedWidgetBody(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "Open FitFolio",
+                        text = "Open Fitfolio",
                         style = TextStyle(
                             color = GlanceTheme.colors.onPrimaryContainer,
                             fontSize = 10.sp,
@@ -603,7 +603,7 @@ private fun ExpandedWidgetBody(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No ${payload.selectedLane.displayName} outfits ready.\nTap lane above or open FitFolio.",
+                        text = "No ${payload.selectedLane.displayName} outfits ready.\nTap lane above or open Fitfolio.",
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurfaceVariant,
                             fontSize = 12.sp,
@@ -617,7 +617,7 @@ private fun ExpandedWidgetBody(
 
             if (openAppAction != null) {
                 OpenAppButton(
-                    label = "Open FitFolio",
+                    label = "Open Fitfolio",
                     openAppAction = openAppAction,
                     height = 34.dp,
                     fontSizeSp = 11f,

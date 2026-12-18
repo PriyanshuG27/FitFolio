@@ -224,6 +224,7 @@ fun LockItemBuilderScreen(
                                     cornerRadius = 14.dp,
                                     showFrame = false,
                                     castShadow = true,
+                                    autoTrim = true,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }

@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -62,6 +65,7 @@ import com.fitfolio.core.ui.components.CameraPermissionDeniedCard
 import com.fitfolio.core.ui.components.EditorialLedgerRow
 import com.fitfolio.core.ui.components.OccasionLaneSelector
 import com.fitfolio.core.ui.components.displayName
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierLoadingIndicator
 import com.fitfolio.core.ui.theme.AtelierMatchScoreGauge
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
@@ -70,6 +74,7 @@ import com.fitfolio.core.ui.theme.AtelierShimmerSurface
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.pressableScale
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -177,9 +182,17 @@ private fun MirrorPreviewFramingView(
     modifier: Modifier = Modifier,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val context = LocalContext.current
+    val view = LocalView.current
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var cameraBindFailed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(stillness.shouldTriggerCapture) {
+        if (stillness.shouldTriggerCapture) {
+            AtelierHaptics.playScanLockSymphony(context, view)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -253,7 +266,10 @@ private fun MirrorPreviewFramingView(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
-                        onClick = { imageCapture?.let(onMirrorManualCapture) },
+                        onClick = {
+                            AtelierHaptics.playScanLockSymphony(context, view)
+                            imageCapture?.let(onMirrorManualCapture)
+                        },
                         enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed,
                         shape = RoundedCornerShape(4.dp),
                         elevation = ButtonDefaults.buttonElevation(
@@ -263,6 +279,7 @@ private fun MirrorPreviewFramingView(
                         modifier = Modifier
                             .weight(1.4f)
                             .defaultMinSize(minHeight = 46.dp)
+                            .pressableScale(enabled = !isCapturingPhoto && imageCapture != null && !cameraBindFailed)
                             .testTag("mirror_manual_capture_button"),
                     ) {
                         if (isCapturingPhoto) {
@@ -395,7 +412,7 @@ private fun MirrorPreviewFramingView(
             onClearTranscript = onClearSpeechTranscript,
         )
 
-        Spacer(modifier = Modifier.height(72.dp))
+        Spacer(modifier = Modifier.height(124.dp))
     }
 }
 
@@ -727,6 +744,7 @@ private fun MirrorResultView(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 46.dp)
+                .pressableScale()
                 .testTag("mirror_reset_button"),
         ) {
             Icon(
@@ -738,7 +756,7 @@ private fun MirrorResultView(
             Text("Check Another Outfit")
         }
 
-        Spacer(modifier = Modifier.height(72.dp))
+        Spacer(modifier = Modifier.height(124.dp))
     }
 }
 

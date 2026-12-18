@@ -29,7 +29,7 @@ internal object ModelDownloadNotifications {
             // Live Updates require importance above IMPORTANCE_MIN while keeping updates silent.
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shows download progress for FitFolio on-device AI models."
+            description = "Shows download progress for Fitfolio on-device AI models."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)

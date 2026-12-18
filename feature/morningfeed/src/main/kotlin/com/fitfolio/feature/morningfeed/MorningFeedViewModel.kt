@@ -11,6 +11,7 @@ import com.fitfolio.core.model.FavoriteOutfit
 import com.fitfolio.core.model.Garment
 import com.fitfolio.core.model.GarmentEmbedding
 import com.fitfolio.core.model.GarmentSlot
+import com.fitfolio.core.model.GenerationResult
 import com.fitfolio.core.model.GenerationStats
 import com.fitfolio.core.model.NeuralCompatibilityScorer
 import com.fitfolio.core.model.OccasionLane
@@ -71,6 +72,7 @@ data class MorningFeedUiState(
     val selectedLane: OccasionLane = OccasionLane.COLLEGE,
     val weather: WeatherContext = WeatherContext(),
     val outfits: List<OutfitCandidate> = emptyList(),
+    val readyOutfitsByLane: Map<OccasionLane, Int> = emptyMap(),
     val stats: GenerationStats? = null,
     val totalGarments: Int = 0,
     val totalWoreCount: Int = 0,
@@ -210,6 +212,12 @@ class MorningFeedViewModel internal constructor(
     )
 
     private val controls = MutableStateFlow(FeedControlsState(selectedLane = initialLane))
+
+    @Volatile
+    private var hasUserSelectedLane: Boolean = false
+
+    @Volatile
+    private var hasAutoResolvedInitialLane: Boolean = false
     private var latestSnapshot: FeedClosetSnapshot? = null
     private var latestContext: ScoringContext? = null
     private var latestPersistedRatings: Map<String, OutfitRatingLevel> = emptyMap()
@@ -314,43 +322,24 @@ class MorningFeedViewModel internal constructor(
         val now = clockMs()
         val wildcard = ctrl.activeWildcardFilter
         val effectiveWeather = applyWildcardWeather(snapshot.weather, wildcard)
-        val scoringContext = ScoringContext.fromProfiles(
-            lane = ctrl.selectedLane,
-            weather = effectiveWeather,
-            nowEpochMs = now,
-            profiles = snapshot.profiles,
-            pairEdges = snapshot.edges,
-            totalLoggedWears = snapshot.totalWoreCount,
-            embeddingsByGarmentId = snapshot.embeddingsByGarmentId,
-            preferenceFeedbackCount = maxOf(
-                TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
-                snapshot.tasteModel?.updateCount ?: 0,
-            ),
-            banditState = snapshot.tasteModel,
+        val preferenceFeedbackCount = maxOf(
+            TasteGraphEngine.estimatePreferenceFeedbackCount(snapshot.edges),
+            snapshot.tasteModel?.updateCount ?: 0,
         )
-        latestContext = scoringContext
-
         val confirmedGarments = snapshot.garments.filterNot { it.isDraft }
         val confirmedById = confirmedGarments.associateBy { it.id }
-        val ruleFilteredCloset = TasteRuleMatcher.filterExcludedGarments(
-            garments = confirmedGarments,
-            rules = snapshot.activeTasteRules,
-            lane = ctrl.selectedLane,
-        )
-        val candidateCloset = applyWildcardGarmentFilter(ruleFilteredCloset, wildcard)
         val activePendingBriefings = snapshot.pendingBriefings.filter { briefing ->
             briefing.status == AgentBriefingStatus.PENDING &&
                 (briefing.expiresAtEpochMs == null || briefing.expiresAtEpochMs!! > now)
         }
-        val hasLaundryItems = confirmedGarments.any {
-            it.isOnCooldown(now) && it.supportsLane(ctrl.selectedLane)
-        }
-        val result = scoringEngine.generateOutfits(
-            garments = candidateCloset,
-            context = scoringContext,
-            topK = 15,
-            diverse = true,
-            neuralScorer = neuralScorer,
+        val selectedEval = evaluateLane(
+            lane = ctrl.selectedLane,
+            snapshot = snapshot,
+            confirmedGarments = confirmedGarments,
+            effectiveWeather = effectiveWeather,
+            wildcard = wildcard,
+            preferenceFeedbackCount = preferenceFeedbackCount,
+            now = now,
         )
 
         val todayIso = CalendarDateUtil.epochMsToIsoDate(now, timeZone)
@@ -359,7 +348,7 @@ class MorningFeedViewModel internal constructor(
         } else {
             null
         }
-        val promotedToday = todayPlan?.let { plan ->
+        val promotedTodaySelected = todayPlan?.let { plan ->
             OutfitSlotResolver.resolveCandidateIfCleanAndPresent(
                 topId = plan.topId,
                 bottomId = plan.bottomId,
@@ -371,10 +360,99 @@ class MorningFeedViewModel internal constructor(
                 confirmedCloset = confirmedGarments,
                 confirmedById = confirmedById,
                 scoringEngine = scoringEngine,
-                scoringContext = scoringContext,
+                scoringContext = selectedEval.scoringContext,
                 neuralScorer = neuralScorer,
                 nowEpochMs = now,
             )
+        }
+
+        val activeEval: LaneEvaluation
+        val readyOutfitsByLane: Map<OccasionLane, Int>
+        if (confirmedGarments.isEmpty()) {
+            activeEval = selectedEval
+            readyOutfitsByLane = emptyMap()
+        } else if (selectedEval.result.outfits.isNotEmpty() || promotedTodaySelected != null) {
+            hasAutoResolvedInitialLane = true
+            activeEval = selectedEval
+            readyOutfitsByLane = emptyMap()
+        } else if (wildcard != null) {
+            hasAutoResolvedInitialLane = true
+            activeEval = selectedEval
+            readyOutfitsByLane = emptyMap()
+        } else {
+            val evaluatedOthers = OccasionLane.entries
+                .filter { it != ctrl.selectedLane }
+                .associateWith { candidateLane ->
+                    evaluateLane(
+                        lane = candidateLane,
+                        snapshot = snapshot,
+                        confirmedGarments = confirmedGarments,
+                        effectiveWeather = effectiveWeather,
+                        wildcard = null,
+                        preferenceFeedbackCount = preferenceFeedbackCount,
+                        now = now,
+                    )
+                }
+            val shouldAttemptFallback = !hasUserSelectedLane && !hasAutoResolvedInitialLane
+            hasAutoResolvedInitialLane = true
+            val fallbackEntry = if (shouldAttemptFallback) {
+                evaluatedOthers.entries
+                    .filter { it.value.result.outfits.isNotEmpty() }
+                    .maxWithOrNull(
+                        compareBy<Map.Entry<OccasionLane, LaneEvaluation>> { it.value.result.outfits.size }
+                            .thenBy { fallbackLanePriority(it.key) },
+                    )
+            } else {
+                null
+            }
+            if (fallbackEntry != null) {
+                val fallbackLane = fallbackEntry.key
+                controls.update { current ->
+                    if (!hasUserSelectedLane && current.selectedLane == ctrl.selectedLane) {
+                        current.copy(selectedLane = fallbackLane)
+                    } else {
+                        current
+                    }
+                }
+                activeEval = fallbackEntry.value
+                readyOutfitsByLane = emptyMap()
+            } else {
+                activeEval = selectedEval
+                readyOutfitsByLane = evaluatedOthers
+                    .mapValues { (_, eval) -> eval.result.outfits.size }
+                    .filterValues { it > 0 }
+            }
+        }
+
+        val effectiveLane = activeEval.lane
+        val scoringContext = activeEval.scoringContext
+        val candidateCloset = activeEval.candidateCloset
+        val result = activeEval.result
+        latestContext = scoringContext
+
+        val hasLaundryItems = confirmedGarments.any {
+            it.isOnCooldown(now) && it.supportsLane(effectiveLane)
+        }
+        val promotedToday = if (effectiveLane == ctrl.selectedLane) {
+            promotedTodaySelected
+        } else {
+            todayPlan?.let { plan ->
+                OutfitSlotResolver.resolveCandidateIfCleanAndPresent(
+                    topId = plan.topId,
+                    bottomId = plan.bottomId,
+                    onePieceId = plan.onePieceId,
+                    footwearId = plan.footwearId,
+                    layerId = plan.layerId,
+                    accessoryIds = plan.accessoryIds,
+                    lane = plan.lane,
+                    confirmedCloset = confirmedGarments,
+                    confirmedById = confirmedById,
+                    scoringEngine = scoringEngine,
+                    scoringContext = scoringContext,
+                    neuralScorer = neuralScorer,
+                    nowEpochMs = now,
+                )
+            }
         }
         val promotedTodayKey = promotedToday?.let(::outfitKey)
         val baseOutfits = if (promotedToday != null && promotedTodayKey != null) {
@@ -417,9 +495,10 @@ class MorningFeedViewModel internal constructor(
         }
 
         MorningFeedUiState(
-            selectedLane = ctrl.selectedLane,
+            selectedLane = effectiveLane,
             weather = snapshot.weather,
             outfits = displayedOutfits,
+            readyOutfitsByLane = readyOutfitsByLane,
             stats = result.stats,
             totalGarments = confirmedGarments.size,
             totalWoreCount = snapshot.totalWoreCount,
@@ -447,12 +526,12 @@ class MorningFeedViewModel internal constructor(
             swapComparisonsByOutfitKey = swapComparisons,
             ratedOutfitsByKey = mergedRatings,
             plannedForTodayKey = promotedTodayKey,
-            plannedForTodayLane = if (promotedToday != null) todayPlan.lane else null,
+            plannedForTodayLane = if (promotedToday != null) todayPlan?.lane else null,
             favoriteOutfitKeys = favoriteKeys,
             constraintRepairQuery = ctrl.constraintRepairQuery,
             isRepairingConstraints = ctrl.isRepairingConstraints,
             activeRepairPlan = ctrl.activeRepairPlan,
-            repairAnchorLabel = ctrl.repairAnchorOutfit?.let { LookArchetypeNamer.describe(it, ctrl.selectedLane).title },
+            repairAnchorLabel = ctrl.repairAnchorOutfit?.let { LookArchetypeNamer.describe(it, effectiveLane).title },
             isRepairRuleSaved = ctrl.isRepairRuleSaved,
             isCheckingLaundryUnblock = ctrl.isCheckingLaundryUnblock,
             hasLaundryItems = hasLaundryItems,
@@ -470,6 +549,8 @@ class MorningFeedViewModel internal constructor(
     )
 
     fun selectLane(lane: OccasionLane) {
+        hasUserSelectedLane = true
+        hasAutoResolvedInitialLane = true
         controls.update {
             it.copy(
                 selectedLane = lane,
@@ -1523,6 +1604,62 @@ class MorningFeedViewModel internal constructor(
             formalityMinOk && formalityMaxOk && warmthOk && fabricOk
         }
         return if (filtered.isEmpty()) garments else filtered
+    }
+
+    private data class LaneEvaluation(
+        val lane: OccasionLane,
+        val scoringContext: ScoringContext,
+        val candidateCloset: List<Garment>,
+        val result: GenerationResult,
+    )
+
+    private fun evaluateLane(
+        lane: OccasionLane,
+        snapshot: FeedClosetSnapshot,
+        confirmedGarments: List<Garment>,
+        effectiveWeather: WeatherContext,
+        wildcard: WildcardContextResult?,
+        preferenceFeedbackCount: Int,
+        now: Long,
+    ): LaneEvaluation {
+        val scoringContext = ScoringContext.fromProfiles(
+            lane = lane,
+            weather = effectiveWeather,
+            nowEpochMs = now,
+            profiles = snapshot.profiles,
+            pairEdges = snapshot.edges,
+            totalLoggedWears = snapshot.totalWoreCount,
+            embeddingsByGarmentId = snapshot.embeddingsByGarmentId,
+            preferenceFeedbackCount = preferenceFeedbackCount,
+            banditState = snapshot.tasteModel,
+        )
+        val ruleFilteredCloset = TasteRuleMatcher.filterExcludedGarments(
+            garments = confirmedGarments,
+            rules = snapshot.activeTasteRules,
+            lane = lane,
+        )
+        val candidateCloset = applyWildcardGarmentFilter(ruleFilteredCloset, wildcard)
+        val result = scoringEngine.generateOutfits(
+            garments = candidateCloset,
+            context = scoringContext,
+            topK = 15,
+            diverse = true,
+            neuralScorer = neuralScorer,
+        )
+        return LaneEvaluation(
+            lane = lane,
+            scoringContext = scoringContext,
+            candidateCloset = candidateCloset,
+            result = result,
+        )
+    }
+
+    private fun fallbackLanePriority(lane: OccasionLane): Int = when (lane) {
+        OccasionLane.COLLEGE -> 5
+        OccasionLane.REGULAR -> 4
+        OccasionLane.OUTING -> 3
+        OccasionLane.DATE -> 2
+        OccasionLane.GYM -> 1
     }
 
     internal companion object {

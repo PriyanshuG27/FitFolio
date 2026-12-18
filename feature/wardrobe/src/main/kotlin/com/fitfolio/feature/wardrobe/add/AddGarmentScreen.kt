@@ -739,6 +739,7 @@ private fun CaptureModeToggleRow(
 ) {
     val options = remember {
         listOf(
+            CaptureIngestionMode.AUTO to "Auto Detect",
             CaptureIngestionMode.SINGLE_GARMENT to "Single Item",
             CaptureIngestionMode.OUTFIT_PHOTO to "Outfit Split (1-4)",
         )
@@ -752,6 +753,7 @@ private fun CaptureModeToggleRow(
                 options.getOrNull(index)?.first?.let(onSelectCaptureMode)
             }
         },
+        scrollable = true,
         modifier = modifier,
     )
 }
@@ -783,6 +785,11 @@ private fun BatchImportStatusCard(
         BatchIngestionStatus.SUCCEEDED -> buildString {
             append("Imported ${batchProgress.succeededCount} draft")
             if (batchProgress.succeededCount != 1) append("s")
+            if (batchProgress.splitPhotoCount > 0) {
+                append(" · ${batchProgress.splitPhotoCount} outfit")
+                if (batchProgress.splitPhotoCount != 1) append("s")
+                append(" split")
+            }
             if (batchProgress.deduplicatedCount > 0) {
                 append(" · ${batchProgress.deduplicatedCount} duplicate")
                 if (batchProgress.deduplicatedCount != 1) append("s")
@@ -803,13 +810,13 @@ private fun BatchImportStatusCard(
     val subtitle = when (batchProgress.status) {
         BatchIngestionStatus.QUEUED,
         BatchIngestionStatus.RUNNING ->
-            "Processing sequentially on-device; drafts stay isolated until you review."
+            "Auto-detecting single items & outfits on-device; drafts stay isolated until reviewed."
         BatchIngestionStatus.SUCCEEDED ->
             "Ready to review & confirm in your Closet."
         BatchIngestionStatus.FAILED,
         BatchIngestionStatus.CANCELLED,
         BatchIngestionStatus.IDLE ->
-            "Select up to ${BatchIngestionWorker.MAX_BATCH_SIZE} photos to queue in the background as drafts."
+            "Select up to ${BatchIngestionWorker.MAX_BATCH_SIZE} photos — single pieces or full outfits, split automatically."
     }
 
     Box(modifier = modifier) {
@@ -1088,19 +1095,22 @@ private fun CaptureOrPickStage(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = if (captureMode == CaptureIngestionMode.OUTFIT_PHOTO) {
-                                "Split a full-body outfit photo"
-                            } else {
-                                "Snap as you wear or fold"
+                            text = when (captureMode) {
+                                CaptureIngestionMode.AUTO -> "Snap items or full outfits"
+                                CaptureIngestionMode.OUTFIT_PHOTO -> "Split a full-body outfit photo"
+                                CaptureIngestionMode.SINGLE_GARMENT -> "Snap as you wear or fold"
                             },
                             style = MaterialTheme.typography.headlineMedium,
                             textAlign = TextAlign.Start,
                         )
                         Text(
-                            text = if (captureMode == CaptureIngestionMode.OUTFIT_PHOTO) {
-                                "Capture or pick a full-body outfit photo to detect and tag up to 4 pieces at once."
-                            } else {
-                                "Allow Camera for live flat-lay capture, or import directly using the Android Photo Picker."
+                            text = when (captureMode) {
+                                CaptureIngestionMode.AUTO ->
+                                    "Allow Camera or pick up to 10 photos — Fitfolio auto-classifies single items vs. outfits to split."
+                                CaptureIngestionMode.OUTFIT_PHOTO ->
+                                    "Capture or pick a full-body outfit photo to detect and tag up to 4 pieces at once."
+                                CaptureIngestionMode.SINGLE_GARMENT ->
+                                    "Allow Camera for live flat-lay capture, or import directly using the Android Photo Picker."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1204,10 +1214,10 @@ private fun LiveCameraCaptureView(
                     shadowElevation = 1.dp,
                 ) {
                     Text(
-                        text = if (captureMode == CaptureIngestionMode.OUTFIT_PHOTO) {
-                            "Frame full-body outfit head to toe"
-                        } else {
-                            "Center garment in neutral light"
+                        text = when (captureMode) {
+                            CaptureIngestionMode.AUTO -> "Auto-detects single item or full outfit"
+                            CaptureIngestionMode.OUTFIT_PHOTO -> "Frame full-body outfit head to toe"
+                            CaptureIngestionMode.SINGLE_GARMENT -> "Center garment in neutral light"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -1333,6 +1343,10 @@ private fun ProcessingStage(
             text = when {
                 captureMode == CaptureIngestionMode.OUTFIT_PHOTO ->
                     "Splitting outfit photo & auto-tagging pieces..."
+                captureMode == CaptureIngestionMode.AUTO && count > 1 ->
+                    "Classifying & splitting $count photos sequentially..."
+                captureMode == CaptureIngestionMode.AUTO ->
+                    "Detecting single item or outfit & extracting tags..."
                 count > 1 ->
                     "Processing $count garments sequentially..."
                 else ->
@@ -1478,6 +1492,7 @@ private fun ReviewGarmentStage(
                         showFrame = false,
                         innerPadding = 10.dp,
                         castShadow = false,
+                        autoTrim = true,
                         modifier = Modifier.fillMaxSize(),
                     )
                     if (kotlin.math.abs(dragOffsetX) > 24f) {

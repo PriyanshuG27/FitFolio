@@ -36,6 +36,7 @@ import com.fitfolio.core.ui.components.CutoutImage
 import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.FitFolioTheme
 import com.fitfolio.core.ui.theme.LocalAtelierAnimatedVisibilityScope
+import com.fitfolio.core.ui.theme.LocalAtelierHazeState
 import com.fitfolio.core.ui.theme.LocalAtelierSharedTransitionScope
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
 import org.junit.After
@@ -84,10 +85,10 @@ class FitFolioNavChromeTest {
                 return true
             }
         }
-        var expectedDividerPx = 0f
+        var expectedMarginPx = 0f
 
         composeRule.setContent {
-            expectedDividerPx = with(LocalDensity.current) { DockTopDividerThickness.toPx() }
+            expectedMarginPx = with(LocalDensity.current) { DockHorizontalMargin.toPx() }
             CompositionLocalProvider(LocalView provides spyView) {
                 FitFolioTheme(darkTheme = false) {
                     AtelierFloatingBottomDock(
@@ -100,11 +101,9 @@ class FitFolioNavChromeTest {
         }
 
         composeRule.waitForIdle()
-        assertEquals(0.dp, DockShadowElevation)
+        assertEquals(6.dp, DockShadowElevation)
+        assertEquals(28.dp, DockCornerRadius)
         composeRule.onNodeWithTag("atelier_floating_bottom_dock").assertIsDisplayed()
-        composeRule.onNodeWithTag("dock_top_divider").assertIsDisplayed()
-        val dividerBounds = composeRule.onNodeWithTag("dock_top_divider").fetchSemanticsNode().boundsInRoot
-        assertEquals(expectedDividerPx, dividerBounds.height, 0.5f)
         composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
         composeRule.onNodeWithText("Today").assertIsDisplayed()
         composeRule.onNodeWithText("Closet").assertIsDisplayed()
@@ -120,7 +119,7 @@ class FitFolioNavChromeTest {
         composeRule.onNodeWithTag("dock_tab_SCANNER").assertIsNotSelected()
 
         val dockBounds = composeRule.onNodeWithTag("atelier_floating_bottom_dock").fetchSemanticsNode().boundsInRoot
-        assertEquals(0f, dockBounds.left, 0.5f)
+        assertEquals(expectedMarginPx, dockBounds.left, 1.5f)
 
         val morningBounds = composeRule.onNodeWithTag("dock_tab_MORNING_FEED").fetchSemanticsNode().boundsInRoot
         val morningCapsule = composeRule.onNodeWithTag("dock_active_capsule").fetchSemanticsNode().boundsInRoot
@@ -204,18 +203,17 @@ class FitFolioNavChromeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dock_command_strip").assertDoesNotExist()
 
-        // Long-pressing capture orb emits confirm haptic and expands flush inline command strip
+        // Long-pressing capture orb emits confirm haptic and expands floating glass command strip
         composeRule.onNodeWithTag("dock_add_garment_orb").performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals(0, addGarmentClicks)
         assertEquals(listOf(AtelierHaptics.resolveConfirmConstant()), performedHaptics)
         composeRule.onNodeWithTag("dock_command_strip").assertIsDisplayed()
-        composeRule.onNodeWithTag("dock_command_top_divider").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_command_submit").assertIsNotEnabled()
 
         val stripBounds = composeRule.onNodeWithTag("dock_command_strip").fetchSemanticsNode().boundsInRoot
         val dockBounds = composeRule.onNodeWithTag("atelier_floating_bottom_dock").fetchSemanticsNode().boundsInRoot
-        assertEquals(0f, stripBounds.left, 0.5f)
+        assertEquals(dockBounds.left, stripBounds.left, 1.5f)
         assertTrue(stripBounds.bottom <= dockBounds.top + 1f)
 
         // Submitting typed command dispatches query and dismisses the strip
@@ -275,7 +273,8 @@ class FitFolioNavChromeTest {
                             AtelierNavEntryScope {
                                 val shared = LocalAtelierSharedTransitionScope.current
                                 val animated = LocalAtelierAnimatedVisibilityScope.current
-                                observedScopes["feed"] = (shared != null && animated != null)
+                                val haze = LocalAtelierHazeState.current
+                                observedScopes["feed"] = (shared != null && animated != null && haze != null)
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CutoutImage(
                                         imageCutoutPath = "",
@@ -468,7 +467,6 @@ class FitFolioNavChromeTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("atelier_floating_bottom_dock").assertIsDisplayed()
-        composeRule.onNodeWithTag("dock_top_divider").assertIsDisplayed()
 
         composeRule.onNodeWithText("Closet").performClick()
         composeRule.waitForIdle()

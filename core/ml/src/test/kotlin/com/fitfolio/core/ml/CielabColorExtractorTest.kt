@@ -96,4 +96,103 @@ class CielabColorExtractorTest {
             CielabColorExtractor.extractColors(transparent, 20, 20)
         }
     }
+
+    @Test
+    fun `ciede2000 matches reference benchmark and folded olive khaki burgundy avoid charcoal or dusty pink`() {
+        // Sharma-Wu-Dalal (2005) reference test pair #1: expected dE00 = 2.0425
+        val refDeltaE = CielabColorExtractor.deltaE2000(
+            CielabColorExtractor.LabColor(50.0, 2.6772, -79.7751),
+            CielabColorExtractor.LabColor(50.0, 0.0, -82.7485),
+        )
+        assertEquals(2.0425, refDeltaE, 0.002)
+
+        // Shaded cotton olive jacket (#5C6450 body with dark crease folds & bright highlight)
+        val w = 64
+        val h = 64
+        val oliveFolded = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                val argb = when {
+                    x < 12 -> 0xFF3E4436.toInt() // deep crease shadow
+                    x > 52 -> 0xFF727C64.toInt() // stitch highlight
+                    else -> 0xFF5C6450.toInt()   // main olive twill
+                }
+                oliveFolded[y * w + x] = argb
+            }
+        }
+        val oliveSummary = CielabColorExtractor.extractColors(oliveFolded, w, h)
+        assertEquals(ColorBucket.OLIVE, oliveSummary.primaryColor)
+        assertNull(oliveSummary.secondaryColor)
+
+        // Shaded beige/khaki chinos (#C2B295 with 14% exposed skin at pockets & shadow folds)
+        val khakiPixels = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                val argb = when {
+                    y < 12 && x in 8..24 -> 0xFFE0A88A.toInt() // exposed pocket hand skin
+                    x > 48 -> 0xFF9E8F74.toInt()               // trouser crease shadow
+                    else -> 0xFFC2B295.toInt()                 // stone khaki
+                }
+                khakiPixels[y * w + x] = argb
+            }
+        }
+        val khakiSummary = CielabColorExtractor.extractColors(khakiPixels, w, h)
+        assertEquals(ColorBucket.BEIGE_KHAKI, khakiSummary.primaryColor)
+        assertNull(khakiSummary.secondaryColor)
+
+        // Burgundy knit sweater (#571C25 with darker rib shadow #361016)
+        val burgundyPixels = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                burgundyPixels[y * w + x] = if (x % 5 == 0) 0xFF361016.toInt() else 0xFF571C25.toInt()
+            }
+        }
+        val burgundySummary = CielabColorExtractor.extractColors(burgundyPixels, w, h)
+        assertEquals(ColorBucket.MAROON_BURGUNDY, burgundySummary.primaryColor)
+        assertNull(burgundySummary.secondaryColor)
+    }
+
+    @Test
+    fun `dark indigo jeans classify as dark denim instead of black and shaded khaki avoids tan secondary`() {
+        val w = 64
+        val h = 64
+        // Streetwear dark indigo jeans (deep indigo shadow RGB(19,27,38) + mid RGB(28,40,56) + lit thigh RGB(40,54,75))
+        val indigoJeans = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                indigoJeans[y * w + x] = when {
+                    x < 22 -> 0xFF131B26.toInt()
+                    x < 44 -> 0xFF1C2838.toInt()
+                    else -> 0xFF28364B.toInt()
+                }
+            }
+        }
+        val denimSummary = CielabColorExtractor.extractColors(indigoJeans, w, h)
+        assertEquals(ColorBucket.DARK_DENIM, denimSummary.primaryColor)
+        assertNull(denimSummary.secondaryColor)
+
+        // Solid khaki chinos with heavy crease shadow (#706149) and lit twill (#B7A58D)
+        val heavyFoldedKhaki = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                heavyFoldedKhaki[y * w + x] = when {
+                    x < 26 -> 0xFF706149.toInt()
+                    else -> 0xFFB7A58D.toInt()
+                }
+            }
+        }
+        val khakiSummary = CielabColorExtractor.extractColors(heavyFoldedKhaki, w, h)
+        assertEquals(ColorBucket.BEIGE_KHAKI, khakiSummary.primaryColor)
+        assertNull(khakiSummary.secondaryColor)
+
+        // Genuine achromatic Black + White two-tone piece still keeps White/Black secondary
+        val monochromeTwoTone = solidGridWithTransparentBg(
+            fgArgb = 0xFF141414.toInt(),
+            secondaryArgb = 0xFFF4F4F4.toInt(),
+            secondaryFraction = 0.25,
+        )
+        val pandaSummary = CielabColorExtractor.extractColors(monochromeTwoTone, 40, 40)
+        assertEquals(ColorBucket.BLACK, pandaSummary.primaryColor)
+        assertEquals(ColorBucket.WHITE, pandaSummary.secondaryColor)
+    }
 }

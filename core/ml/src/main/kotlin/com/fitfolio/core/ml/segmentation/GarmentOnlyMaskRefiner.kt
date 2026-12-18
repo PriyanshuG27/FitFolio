@@ -62,6 +62,7 @@ class GarmentOnlyMaskRefiner internal constructor(
     suspend fun refineCutout(
         uprightBitmap: Bitmap,
         foregroundBitmap: Bitmap,
+        precomputedClothesInference: SegformerInferenceResult? = null,
     ): Bitmap? {
         val w = foregroundBitmap.width
         val h = foregroundBitmap.height
@@ -70,7 +71,7 @@ class GarmentOnlyMaskRefiner internal constructor(
         val pixels = IntArray(w * h)
         foregroundBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val inference = try {
+        val inference = precomputedClothesInference ?: try {
             outfitPartSegmenter?.extractClothesInference(uprightBitmap)
         } catch (ce: CancellationException) {
             throw ce

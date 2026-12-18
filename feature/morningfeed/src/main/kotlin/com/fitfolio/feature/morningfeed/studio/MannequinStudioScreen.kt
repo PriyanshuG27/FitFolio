@@ -1,6 +1,9 @@
 package com.fitfolio.feature.morningfeed.studio
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -8,6 +11,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,16 +44,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -78,6 +85,7 @@ import com.fitfolio.core.ui.components.OutfitActionHelper
 import com.fitfolio.core.ui.components.WeatherOverrideSheet
 import com.fitfolio.core.ui.components.WeatherPill
 import com.fitfolio.core.ui.components.deriveMannequinSkinToneTint
+import com.fitfolio.core.ui.theme.AtelierExpressiveRatingBar
 import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierMatchScoreGauge
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
@@ -85,7 +93,12 @@ import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.ProvideAtelierHazeState
+import com.fitfolio.core.ui.theme.atelierGlassContentSource
+import com.fitfolio.core.ui.theme.atelierGlassSurface
+import com.fitfolio.core.ui.theme.editorialBottomEdgeFade
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberAtelierScreenHazeState
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import com.fitfolio.feature.morningfeed.agent.ConstraintRepairPanel
 import kotlin.math.roundToInt
@@ -202,6 +215,9 @@ fun MannequinStudioScreen(
     val hasOnePieceReady = uiState.onePieceItems.isNotEmpty()
     val hasRequiredItems = (hasTwoPieceReady || hasOnePieceReady) && uiState.footwearItems.isNotEmpty()
     val showBottomUtilityBar = !uiState.isLoading && hasRequiredItems
+    val studioHazeState = rememberAtelierScreenHazeState()
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    var randomizeSequence by remember { mutableIntStateOf(0) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -227,20 +243,27 @@ fun MannequinStudioScreen(
         },
         bottomBar = {
             if (showBottomUtilityBar) {
-                StudioBottomUtilityBar(
-                    uiState = uiState,
-                    onRandomizeClean = onRandomizeClean,
-                    onRateOutfit = onRateOutfit,
-                    onWoreThis = onWoreThis,
-                    onOpenNeverPair = onOpenNeverPair,
-                )
+                ProvideAtelierHazeState(studioHazeState) {
+                    StudioBottomUtilityBar(
+                        uiState = uiState,
+                        onRandomizeClean = {
+                            randomizeSequence++
+                            onRandomizeClean()
+                        },
+                        onRateOutfit = onRateOutfit,
+                        onWoreThis = onWoreThis,
+                        onOpenNeverPair = onOpenNeverPair,
+                    )
+                }
             }
         },
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .atelierGlassContentSource(studioHazeState)
+                .padding(top = innerPadding.calculateTopPadding())
+                .editorialBottomEdgeFade(enabled = showBottomUtilityBar)
                 .then(if (showBottomUtilityBar) Modifier else Modifier.navigationBarsPadding()),
         ) {
             Row(
@@ -346,6 +369,9 @@ fun MannequinStudioScreen(
                         pagerState = layerPagerState,
                         vmPageIndex = uiState.layerPageIndex,
                         itemCount = uiState.layerItems.size,
+                        randomizeSequence = randomizeSequence,
+                        cascadeDelayMs = 0L,
+                        prefersReducedMotion = prefersReducedMotion,
                         onSlotPageSettled = onSlotPageSettled,
                     )
                     SyncSlotPagerEffect(
@@ -353,6 +379,9 @@ fun MannequinStudioScreen(
                         pagerState = topPagerState,
                         vmPageIndex = uiState.topPageIndex,
                         itemCount = uiState.topItems.size,
+                        randomizeSequence = randomizeSequence,
+                        cascadeDelayMs = 45L,
+                        prefersReducedMotion = prefersReducedMotion,
                         onSlotPageSettled = onSlotPageSettled,
                     )
                     SyncSlotPagerEffect(
@@ -360,6 +389,9 @@ fun MannequinStudioScreen(
                         pagerState = bottomPagerState,
                         vmPageIndex = uiState.bottomPageIndex,
                         itemCount = uiState.bottomItems.size,
+                        randomizeSequence = randomizeSequence,
+                        cascadeDelayMs = 90L,
+                        prefersReducedMotion = prefersReducedMotion,
                         onSlotPageSettled = onSlotPageSettled,
                     )
                     SyncSlotPagerEffect(
@@ -367,6 +399,9 @@ fun MannequinStudioScreen(
                         pagerState = onePiecePagerState,
                         vmPageIndex = uiState.onePiecePageIndex,
                         itemCount = uiState.onePieceItems.size,
+                        randomizeSequence = randomizeSequence,
+                        cascadeDelayMs = 45L,
+                        prefersReducedMotion = prefersReducedMotion,
                         onSlotPageSettled = onSlotPageSettled,
                     )
                     SyncSlotPagerEffect(
@@ -374,6 +409,9 @@ fun MannequinStudioScreen(
                         pagerState = footwearPagerState,
                         vmPageIndex = uiState.footwearPageIndex,
                         itemCount = uiState.footwearItems.size,
+                        randomizeSequence = randomizeSequence,
+                        cascadeDelayMs = 135L,
+                        prefersReducedMotion = prefersReducedMotion,
                         onSlotPageSettled = onSlotPageSettled,
                     )
                     SyncSlotPagerEffect(
@@ -381,6 +419,9 @@ fun MannequinStudioScreen(
                         pagerState = accessoryPagerState,
                         vmPageIndex = uiState.accessoryPageIndex,
                         itemCount = uiState.accessoryItems.size,
+                        randomizeSequence = randomizeSequence,
+                        cascadeDelayMs = 180L,
+                        prefersReducedMotion = prefersReducedMotion,
                         onSlotPageSettled = onSlotPageSettled,
                     )
 
@@ -388,7 +429,10 @@ fun MannequinStudioScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = 4.dp, bottom = 24.dp),
+                            .padding(
+                                top = 4.dp,
+                                bottom = if (showBottomUtilityBar) innerPadding.calculateBottomPadding() + 24.dp else 24.dp,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         // Interactive 2:3 Layered Mannequin Stage (lush inset fitting-room card)
@@ -644,7 +688,16 @@ private fun StudioBottomUtilityBar(
     onOpenNeverPair: () -> Unit,
 ) {
     val semantic = FitFolioThemeTokens.semantic
+    val context = LocalContext.current
     val view = LocalView.current
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    var justLoggedFeedback by remember { mutableStateOf(false) }
+    LaunchedEffect(justLoggedFeedback) {
+        if (justLoggedFeedback) {
+            delay(1100)
+            justLoggedFeedback = false
+        }
+    }
     val activeSummary = remember(
         uiState.selectedLayer,
         uiState.selectedOnePiece,
@@ -667,23 +720,27 @@ private fun StudioBottomUtilityBar(
         uiState.ratedOutfitsByKey[OutfitActionHelper.outfitKey(outfit)]
     }
 
-    Surface(
-        shape = RectangleShape,
-        color = semantic.studioCard,
-        shadowElevation = 0.dp,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("studio_utility_bar"),
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-            )
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .atelierGlassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    tintColor = semantic.studioCard.copy(alpha = 0.78f),
+                )
+                .testTag("studio_utility_bar"),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -698,15 +755,10 @@ private fun StudioBottomUtilityBar(
                         .testTag("studio_active_summary"),
                 )
 
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                )
-
-                StudioOutfitRatingBar(
-                    currentRating = activeRating,
+                AtelierExpressiveRatingBar(
+                    selectedRating = activeRating,
+                    onRate = onRateOutfit,
                     enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback,
-                    onRateOutfit = onRateOutfit,
                 )
 
                 Row(
@@ -716,14 +768,14 @@ private fun StudioBottomUtilityBar(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            AtelierHaptics.segmentTick(view)
+                            AtelierHaptics.playWardrobeShuffleSymphony(context, view)
                             onRandomizeClean()
                         },
                         enabled = !uiState.isSubmittingFeedback,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
                             1.dp,
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier
@@ -746,7 +798,10 @@ private fun StudioBottomUtilityBar(
 
                     Button(
                         onClick = {
-                            AtelierHaptics.confirm(view)
+                            AtelierHaptics.playOutfitLoggedSymphony(context, view)
+                            if (!prefersReducedMotion) {
+                                justLoggedFeedback = true
+                            }
                             onWoreThis()
                         },
                         enabled = uiState.activeOutfit != null && !uiState.isSubmittingFeedback,
@@ -771,11 +826,23 @@ private fun StudioBottomUtilityBar(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Wore This",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        AnimatedContent(
+                            targetState = justLoggedFeedback,
+                            transitionSpec = {
+                                if (prefersReducedMotion) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                                }
+                            },
+                            label = "studioWoreThisMorph",
+                        ) { logged ->
+                            Text(
+                                text = if (logged) "Logged" else "Wore This",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     Surface(
@@ -823,6 +890,9 @@ private fun SyncSlotPagerEffect(
     pagerState: PagerState,
     vmPageIndex: Int,
     itemCount: Int,
+    randomizeSequence: Int,
+    cascadeDelayMs: Long,
+    prefersReducedMotion: Boolean,
     onSlotPageSettled: (GarmentSlot, Int) -> Unit,
 ) {
     val currentVmPage by rememberUpdatedState(vmPageIndex)
@@ -833,7 +903,15 @@ private fun SyncSlotPagerEffect(
         if (itemCount > 0) {
             val target = vmPageIndex.coerceIn(0, itemCount - 1)
             if (pagerState.currentPage != target) {
-                pagerState.scrollToPage(target)
+                if (randomizeSequence > 0 && !prefersReducedMotion) {
+                    if (cascadeDelayMs > 0L) delay(cascadeDelayMs)
+                    pagerState.animateScrollToPage(
+                        page = target,
+                        animationSpec = FitFolioMotion.ExpressiveSpring,
+                    )
+                } else {
+                    pagerState.scrollToPage(target)
+                }
             }
         }
     }
@@ -1001,149 +1079,6 @@ private fun StudioMatchScoreBadge(
                 style = FitFolioEditorialText.tabularSpec.copy(fontWeight = FontWeight.SemiBold),
                 color = contentColor,
             )
-        }
-    }
-}
-
-@Composable
-private fun StudioOutfitRatingBar(
-    currentRating: OutfitRatingLevel?,
-    enabled: Boolean,
-    onRateOutfit: (OutfitRatingLevel) -> Unit,
-) {
-    val semantic = FitFolioThemeTokens.semantic
-    val view = LocalView.current
-    val prefersReducedMotion = rememberPrefersReducedMotion()
-    val colorSpec = if (prefersReducedMotion) {
-        snap<Color>()
-    } else {
-        tween<Color>(durationMillis = 160, easing = FitFolioMotion.EditorialEase)
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalAlignment = Alignment.Start,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            shadowElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutfitRatingLevel.entries.forEach { level ->
-                    val isSelected = level == currentRating
-                    val (activeContainer, activeContent, activeBorder) = when (level) {
-                        OutfitRatingLevel.PASS -> Triple(
-                            MaterialTheme.colorScheme.errorContainer,
-                            MaterialTheme.colorScheme.onErrorContainer,
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
-                        )
-                        OutfitRatingLevel.MEH -> Triple(
-                            semantic.bronzeSoft,
-                            MaterialTheme.colorScheme.onTertiaryContainer,
-                            semantic.bronzeAccent.copy(alpha = 0.35f),
-                        )
-                        OutfitRatingLevel.GOOD -> Triple(
-                            semantic.scorePositiveContainer,
-                            semantic.scorePositiveContent,
-                            semantic.scorePositiveContent.copy(alpha = 0.28f),
-                        )
-                        OutfitRatingLevel.LOVE -> Triple(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.onPrimary,
-                            MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    val containerColor by animateColorAsState(
-                        targetValue = if (isSelected) activeContainer else Color.Transparent,
-                        animationSpec = colorSpec,
-                        label = "ratingBg_${level.name}",
-                    )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = colorSpec,
-                        label = "ratingFg_${level.name}",
-                    )
-                    val borderColor by animateColorAsState(
-                        targetValue = if (isSelected) activeBorder else Color.Transparent,
-                        animationSpec = colorSpec,
-                        label = "ratingBorder_${level.name}",
-                    )
-
-                    Surface(
-                        selected = isSelected,
-                        onClick = {
-                            if (level == OutfitRatingLevel.LOVE) {
-                                AtelierHaptics.confirm(view)
-                            } else {
-                                AtelierHaptics.segmentTick(view)
-                            }
-                            onRateOutfit(level)
-                        },
-                        enabled = enabled,
-                        shape = RoundedCornerShape(12.dp),
-                        color = containerColor,
-                        contentColor = contentColor,
-                        border = BorderStroke(1.dp, borderColor),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 36.dp)
-                            .pressableScale(enabled = enabled, pressedScale = 0.95f),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = level.label,
-                                style = if (isSelected) {
-                                    MaterialTheme.typography.labelLarge
-                                } else {
-                                    MaterialTheme.typography.labelMedium
-                                },
-                                color = if (enabled) contentColor else contentColor.copy(alpha = 0.5f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = currentRating != null,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                    contentDescription = null,
-                    tint = semantic.scorePositiveContent,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = "Saved to personal taste",
-                    style = FitFolioEditorialText.tabularSpec,
-                    color = semantic.scorePositiveContent,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }

@@ -300,7 +300,7 @@ class OutfitCandidateCardTest {
 
         composeRule.onNodeWithText("Looks Better").performClick()
         assertEquals(true, swapPreferenceChoice)
-        composeRule.onNodeWithText("Rated better than FitFolio pick — ML taste updated").assertIsDisplayed()
+        composeRule.onNodeWithText("Rated better than Fitfolio pick — ML taste updated").assertIsDisplayed()
     }
 
     @Test

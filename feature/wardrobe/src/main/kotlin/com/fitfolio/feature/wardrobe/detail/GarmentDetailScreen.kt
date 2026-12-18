@@ -17,6 +17,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +52,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -65,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,14 +80,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -109,13 +121,21 @@ import com.fitfolio.core.ui.components.StockCountStepper
 import com.fitfolio.core.ui.components.displayName
 import com.fitfolio.core.ui.components.mannequinSlotAnchorFor
 import com.fitfolio.core.ui.components.rememberCutoutRotationVariants
+import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.AtelierPulseIndicator
 import com.fitfolio.core.ui.theme.EditorialRollingCounter
 import com.fitfolio.core.ui.theme.FitFolioEditorialText
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
+import com.fitfolio.core.ui.theme.ProvideAtelierHazeState
+import com.fitfolio.core.ui.theme.atelierContainerBounds
+import com.fitfolio.core.ui.theme.atelierGarmentCardSharedKey
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.atelierGlassContentSource
+import com.fitfolio.core.ui.theme.atelierGlassSurface
+import com.fitfolio.core.ui.theme.editorialBottomEdgeFade
 import com.fitfolio.core.ui.theme.pressableScale
+import com.fitfolio.core.ui.theme.rememberAtelierScreenHazeState
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
 import com.fitfolio.feature.wardrobe.components.EditorialChoiceButton
 import java.util.Locale
@@ -207,6 +227,8 @@ fun GarmentDetailScreen(
     var paletteTarget by remember { mutableStateOf<DetailPaletteTarget?>(null) }
     val semantic = FitFolioThemeTokens.semantic
     val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
+    val detailHazeState = rememberAtelierScreenHazeState()
     val prefersReducedMotion = rememberPrefersReducedMotion()
 
     BackHandler(enabled = uiState.isSaving) {}
@@ -251,58 +273,76 @@ fun GarmentDetailScreen(
         },
         bottomBar = {
             if (uiState.garment != null) {
-                Surface(
-                    color = semantic.studioCard,
-                    shadowElevation = 8.dp,
-                ) {
-                    Row(
+                ProvideAtelierHazeState(detailHazeState) {
+                    val bottomBarShape = RoundedCornerShape(24.dp)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
-                        OutlinedButton(
-                            onClick = onBuildOutfitWithThis,
-                            enabled = !uiState.isSaving,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .pressableScale(enabled = !uiState.isSaving),
+                                .fillMaxWidth()
+                                .shadow(6.dp, bottomBarShape, clip = false)
+                                .atelierGlassSurface(
+                                    shape = bottomBarShape,
+                                    tintColor = semantic.studioCard.copy(alpha = 0.72f),
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                ),
                         ) {
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_lock),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Lock & Build", maxLines = 1)
-                        }
-                        Button(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onSaveChanges()
-                            },
-                            enabled = !uiState.isSaving,
-                            shape = RoundedCornerShape(14.dp),
-                            elevation = ButtonDefaults.buttonElevation(
-                                defaultElevation = 1.dp,
-                                pressedElevation = 0.dp,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .pressableScale(enabled = !uiState.isSaving),
-                        ) {
-                            Icon(
-                                painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save Changes", maxLines = 1)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        AtelierHaptics.segmentTick(view)
+                                        onBuildOutfitWithThis()
+                                    },
+                                    enabled = !uiState.isSaving,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .pressableScale(enabled = !uiState.isSaving),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_lock),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Lock & Build", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        AtelierHaptics.confirm(view)
+                                        onSaveChanges()
+                                    },
+                                    enabled = !uiState.isSaving,
+                                    shape = RoundedCornerShape(14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(
+                                        defaultElevation = 1.dp,
+                                        pressedElevation = 0.dp,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .pressableScale(enabled = !uiState.isSaving),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreUiR.drawable.ic_fitfolio_check),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Save Changes", maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -347,12 +387,23 @@ fun GarmentDetailScreen(
 
             else -> {
                 val garment: Garment = uiState.garment
+                var loupeScale by remember(garment.id) { mutableFloatStateOf(1f) }
+                var loupeOffset by remember(garment.id) { mutableStateOf(Offset.Zero) }
+                val animatedLoupeScale by animateFloatAsState(
+                    targetValue = loupeScale,
+                    animationSpec = if (prefersReducedMotion) snap() else FitFolioMotion.ExpressiveSpring,
+                    label = "detailLoupeScale",
+                )
+                var stylingExpanded by remember(garment.id) { mutableStateOf(false) }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .atelierGlassContentSource(detailHazeState)
+                        .editorialBottomEdgeFade(fadeHeight = 32.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 12.dp),
+                        .padding(top = 12.dp, bottom = innerPadding.calculateBottomPadding() + 24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     AtelierNoticeBanner(
@@ -360,9 +411,14 @@ fun GarmentDetailScreen(
                         onDismiss = onDismissStatus,
                     )
 
-                    // 1. Hero Studio Showcase
+                    // 1. Hero Studio Showcase + Interactive Fabric Loupe
                     AtelierStudioCard(
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .atelierContainerBounds(
+                                sharedKey = atelierGarmentCardSharedKey(garment.id),
+                                clipCornerRadius = 24.dp,
+                            ),
                         containerColor = semantic.studioCard,
                         cornerRadius = 24.dp,
                         shadowElevation = 2.dp,
@@ -378,7 +434,46 @@ fun GarmentDetailScreen(
                                     1.dp,
                                     semantic.cutoutBorder.copy(alpha = 0.65f),
                                     RoundedCornerShape(18.dp),
-                                ),
+                                )
+                                .pointerInput(garment.id) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            AtelierHaptics.gestureStart(view)
+                                            if (loupeScale > 1.05f) {
+                                                loupeScale = 1f
+                                                loupeOffset = Offset.Zero
+                                            } else {
+                                                loupeScale = 2.35f
+                                            }
+                                        },
+                                    )
+                                }
+                                .pointerInput(garment.id) {
+                                    awaitEachGesture {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pointerCount = event.changes.count { it.pressed }
+                                            if (pointerCount == 0) break
+                                            val zoom = event.calculateZoom()
+                                            val pan = event.calculatePan()
+                                            if (pointerCount >= 2 || loupeScale > 1.05f) {
+                                                val nextScale = (loupeScale * zoom).coerceIn(1f, 3.2f)
+                                                loupeScale = nextScale
+                                                if (nextScale <= 1.05f) {
+                                                    loupeOffset = Offset.Zero
+                                                } else {
+                                                    val maxX = size.width * (nextScale - 1f) * 0.45f
+                                                    val maxY = size.height * (nextScale - 1f) * 0.45f
+                                                    loupeOffset = Offset(
+                                                        x = (loupeOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                                        y = (loupeOffset.y + pan.y).coerceIn(-maxY, maxY),
+                                                    )
+                                                }
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    }
+                                },
                         ) {
                             CutoutImage(
                                 imageCutoutPath = garment.imageCutoutPath,
@@ -388,9 +483,44 @@ fun GarmentDetailScreen(
                                 showFrame = false,
                                 innerPadding = 14.dp,
                                 castShadow = true,
+                                autoTrim = true,
                                 sharedKey = atelierGarmentSharedKey(garment.id, "garment_hero"),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = animatedLoupeScale
+                                        scaleY = animatedLoupeScale
+                                        translationX = loupeOffset.x
+                                        translationY = loupeOffset.y
+                                    },
                             )
+
+                            if (loupeScale > 1.05f) {
+                                Surface(
+                                    onClick = {
+                                        AtelierHaptics.segmentTick(view)
+                                        loupeScale = 1f
+                                        loupeOffset = Offset.Zero
+                                    },
+                                    shape = CircleShape,
+                                    color = semantic.studioCard.copy(alpha = 0.90f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        semantic.bronzeAccent.copy(alpha = 0.45f),
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(12.dp)
+                                        .testTag("detail_loupe_reset"),
+                                ) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1fx Loupe · Reset", loupeScale),
+                                        style = FitFolioEditorialText.tabularSpec,
+                                        color = semantic.bronzeAccent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
 
                             Surface(
                                 onClick = onOpenMannequinFitModal,
@@ -687,15 +817,15 @@ fun GarmentDetailScreen(
                         }
                     }
 
-                    // 3. Name & Stock Controls
-                    AtelierStudioCard(
+                    // 3. Consolidated Editorial Specification Sheet (Identity + Color Profile + Styling Accordion)
+                    EditorialSection(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         containerColor = semantic.studioCard,
-                        cornerRadius = 20.dp,
-                        shadowElevation = 1.5.dp,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                        showTopDivider = false,
+                        showBottomDivider = false,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text(
                                 text = "IDENTITY",
                                 style = FitFolioEditorialText.eyebrow,
@@ -709,6 +839,37 @@ fun GarmentDetailScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             )
+
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            )
+
+                            Text(
+                                text = "COLOR PROFILE",
+                                style = FitFolioEditorialText.eyebrow,
+                                color = semantic.bronzeAccent,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                EditorialChoiceButton(
+                                    label = "Primary · ${garment.primaryColor.displayName()}",
+                                    selected = true,
+                                    onClick = { paletteTarget = DetailPaletteTarget.PRIMARY },
+                                    leadingIcon = { ColorDot(garment.primaryColor, size = 14.dp) },
+                                )
+                                EditorialChoiceButton(
+                                    label = "Secondary · ${garment.secondaryColor?.displayName() ?: "None"}",
+                                    selected = garment.secondaryColor != null,
+                                    onClick = { paletteTarget = DetailPaletteTarget.SECONDARY },
+                                    leadingIcon = garment.secondaryColor?.let {
+                                        { ColorDot(it, size = 14.dp) }
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -726,51 +887,85 @@ fun GarmentDetailScreen(
                         containerColor = semantic.studioCard,
                         showTopDivider = false,
                         showBottomDivider = false,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = "COLOR PROFILE",
-                                style = FitFolioEditorialText.eyebrow,
-                                color = semantic.bronzeAccent,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                EditorialChoiceButton(
-                                    label = "Primary: ${garment.primaryColor.displayName()}",
-                                    selected = true,
-                                    onClick = { paletteTarget = DetailPaletteTarget.PRIMARY },
-                                    leadingIcon = { ColorDot(garment.primaryColor, size = 14.dp) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                EditorialChoiceButton(
-                                    label = "2nd: ${garment.secondaryColor?.displayName() ?: "None"}",
-                                    selected = garment.secondaryColor != null,
-                                    onClick = { paletteTarget = DetailPaletteTarget.SECONDARY },
-                                    leadingIcon = garment.secondaryColor?.let {
-                                        { ColorDot(it, size = 14.dp) }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(
+                                    animationSpec = if (prefersReducedMotion) {
+                                        snap()
+                                    } else {
+                                        spring(
+                                            dampingRatio = FitFolioMotion.WeightedSpring.dampingRatio,
+                                            stiffness = FitFolioMotion.WeightedSpring.stiffness,
+                                        )
                                     },
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(role = Role.Button) {
+                                        val nextExpanded = !stylingExpanded
+                                        AtelierHaptics.toggle(view, checked = nextExpanded)
+                                        stylingExpanded = nextExpanded
+                                    }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("detail_styling_toggle"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
                                     modifier = Modifier.weight(1f),
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = "STYLING ATTRIBUTES",
+                                        style = FitFolioEditorialText.eyebrow,
+                                        color = semantic.bronzeAccent,
+                                    )
+                                    Text(
+                                        text = "${garment.slot.displayName()} · ${garment.fit.displayName()} · ${garment.warmth.displayName()} · F${garment.formality}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = semantic.cutoutStage,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        semantic.cutoutBorder.copy(alpha = 0.7f),
+                                    ),
+                                ) {
+                                    Text(
+                                        text = if (stylingExpanded) "Hide" else "Edit",
+                                        style = FitFolioEditorialText.tabularSpec,
+                                        color = semantic.bronzeAccent,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    )
+                                }
                             }
-                        }
-                    }
 
-                    EditorialSection(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        containerColor = semantic.studioCard,
-                        showTopDivider = false,
-                        showBottomDivider = false,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = "STYLING ATTRIBUTES",
-                                style = FitFolioEditorialText.eyebrow,
-                                color = semantic.bronzeAccent,
-                            )
+                            AnimatedVisibility(
+                                visible = stylingExpanded,
+                                enter = if (prefersReducedMotion) {
+                                    EnterTransition.None
+                                } else {
+                                    fadeIn(tween(200, easing = FitFolioMotion.EditorialEase)) + expandVertically()
+                                },
+                                exit = if (prefersReducedMotion) {
+                                    ExitTransition.None
+                                } else {
+                                    fadeOut(tween(150)) + shrinkVertically()
+                                },
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
                             if (onUpdateSlot != null) {
                                 Text("Slot", style = MaterialTheme.typography.labelLarge)
@@ -885,7 +1080,10 @@ fun GarmentDetailScreen(
                                     )
                                     Switch(
                                         checked = garment.isVersatileBridge,
-                                        onCheckedChange = { onToggleVersatileBridge() },
+                                        onCheckedChange = { checked ->
+                                            AtelierHaptics.toggle(view, checked)
+                                            onToggleVersatileBridge()
+                                        },
                                     )
                                 }
                                 Row(
@@ -900,7 +1098,10 @@ fun GarmentDetailScreen(
                                     )
                                     Switch(
                                         checked = garment.rainSensitive,
-                                        onCheckedChange = { onToggleRainSensitive() },
+                                        onCheckedChange = { checked ->
+                                            AtelierHaptics.toggle(view, checked)
+                                            onToggleRainSensitive()
+                                        },
                                     )
                                 }
                             } else if (garment.slot == GarmentSlot.ACCESSORY) {
@@ -916,8 +1117,13 @@ fun GarmentDetailScreen(
                                     )
                                     Switch(
                                         checked = garment.isVersatileBridge,
-                                        onCheckedChange = { onToggleVersatileBridge() },
+                                        onCheckedChange = { checked ->
+                                            AtelierHaptics.toggle(view, checked)
+                                            onToggleVersatileBridge()
+                                        },
                                     )
+                                }
+                            }
                                 }
                             }
                         }
@@ -1360,7 +1566,12 @@ private fun MannequinFitSliderRow(
     sliderTestTag: String,
     onValueChange: (Float) -> Unit,
 ) {
+    val view = LocalView.current
     val clampedValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val sliderSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-4f)
+    var lastDetentBucket by remember(sliderTestTag) {
+        mutableIntStateOf(((clampedValue - valueRange.start) / sliderSpan * 40f).roundToInt())
+    }
     val sliderState = rememberSliderState(
         value = clampedValue,
         trackRange = valueRange,
@@ -1369,6 +1580,7 @@ private fun MannequinFitSliderRow(
         if (sliderState.value != clampedValue) {
             sliderState.value = clampedValue
         }
+        lastDetentBucket = ((clampedValue - valueRange.start) / sliderSpan * 40f).roundToInt()
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1391,6 +1603,11 @@ private fun MannequinFitSliderRow(
         Slider(
             state = sliderState,
             onValueChange = { next ->
+                val bucket = ((next - valueRange.start) / sliderSpan * 40f).roundToInt()
+                if (bucket != lastDetentBucket) {
+                    lastDetentBucket = bucket
+                    AtelierHaptics.segmentTick(view)
+                }
                 sliderState.value = next
                 onValueChange(next)
             },

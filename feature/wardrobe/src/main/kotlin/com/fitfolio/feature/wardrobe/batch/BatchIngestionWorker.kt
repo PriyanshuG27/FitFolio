@@ -39,10 +39,10 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Sequential WorkManager worker for importing up to [MAX_BATCH_SIZE] gallery photos.
  *
- * Enforces the single-model-in-RAM invariant via [GarmentIngestionProcessor.processBatch]
+ * Enforces the single-model-in-RAM invariant via [GarmentIngestionProcessor.processBatchAuto]
  * (`pipelineMutex`, `<= 1024 px` decode downscaling, deterministic `Bitmap.recycle()`),
- * persists successfully segmented items with `isDraft = true` so drafts stay isolated
- * from Morning Feed scoring until confirmed, isolates per-URI failures, and reports
+ * automatically classifying single-garment vs. full-outfit photos, splitting outfits into
+ * individual draft garments (`isDraft = true`), isolating per-URI failures, and reporting
  * live WorkManager progress.
  */
 @HiltWorker
@@ -133,6 +133,7 @@ class BatchIngestionWorker @AssistedInject constructor(
         var succeededCount = 0
         var deduplicatedCount = 0
         var failedCount = 0
+        var splitPhotoCount = 0
         var foregroundPromoted = false
 
         foregroundPromoted = tryPromoteToForeground(completedCount = 0, totalCount = totalCount)
@@ -146,82 +147,110 @@ class BatchIngestionWorker @AssistedInject constructor(
         )
 
         try {
-            ingestionProcessor.processBatch(uris) { processedIndex, _, sourceUri, outcome ->
+            ingestionProcessor.processBatchAuto(uris) { processedIndex, _, sourceUri, outcome ->
                 if (isStopped || !currentCoroutineContext().isActive) {
-                    outcome.getOrNull()?.let { created ->
+                    outcome.getOrNull()?.items?.let { createdItems ->
                         withContext(NonCancellable) {
-                            runCatching { ingestionProcessor.discardCutout(created.imageCutoutPath) }
+                            for (created in createdItems) {
+                                runCatching { ingestionProcessor.discardCutout(created.imageCutoutPath) }
+                            }
                         }
                     }
                     throw CancellationException("Batch ingestion cancelled")
                 }
 
-                val ingestion = outcome.getOrNull()
-                if (ingestion != null) {
-                    try {
-                        val candidateVec = if (deduplicateClusters) {
-                            decodeNormalizedEmbedding(ingestion.embeddingFp16)
-                        } else {
-                            null
-                        }
-                        val matchedCluster = if (deduplicateClusters && candidateVec != null) {
-                            findMatchingCluster(
-                                clusters = activeClusters,
-                                slot = ingestion.suggestedSlot,
-                                primaryColor = ingestion.primaryColor,
-                                candidateVec = candidateVec,
-                            )
-                        } else {
-                            null
-                        }
-
-                        if (matchedCluster != null) {
-                            val (cluster, cosine) = matchedCluster
-                            cluster.addMember(sourceUri, cosine)
-                            deduplicatedCount++
+                val autoOutcome = outcome.getOrNull()
+                if (autoOutcome != null && autoOutcome.items.isNotEmpty()) {
+                    val items = autoOutcome.items
+                    if (autoOutcome.isOutfitSplit) {
+                        splitPhotoCount++
+                    }
+                    var photoSucceededOrDeduped = false
+                    for (itemIndex in items.indices) {
+                        val ingestion = items[itemIndex]
+                        if (isStopped || !currentCoroutineContext().isActive) {
                             withContext(NonCancellable) {
-                                runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
+                                for (remIdx in itemIndex until items.size) {
+                                    runCatching {
+                                        ingestionProcessor.discardCutout(items[remIdx].imageCutoutPath)
+                                    }
+                                }
                             }
-                        } else {
-                            val draftGarment = ingestion.toDraftGarment(
-                                isDraft = true,
-                                nowEpochMs = clockMs(),
-                            )
-                            wardrobeRepository.upsertGarment(
-                                garment = draftGarment,
-                                embeddingFp16 = ingestion.embeddingFp16,
-                            )
-                            succeededCount++
-                            if (deduplicateClusters && candidateVec != null) {
-                                val ownedTwin = findMatchingOwnedGarment(
-                                    ownedRefs = ownedRefs,
+                            throw CancellationException("Batch ingestion cancelled")
+                        }
+                        try {
+                            val candidateVec = if (deduplicateClusters) {
+                                decodeNormalizedEmbedding(ingestion.embeddingFp16)
+                            } else {
+                                null
+                            }
+                            val matchedCluster = if (deduplicateClusters && candidateVec != null) {
+                                findMatchingCluster(
+                                    clusters = activeClusters,
                                     slot = ingestion.suggestedSlot,
                                     primaryColor = ingestion.primaryColor,
                                     candidateVec = candidateVec,
                                 )
-                                activeClusters.add(
-                                    MutableCluster(
-                                        clusterId = "cluster_${draftGarment.id}",
-                                        representativeUri = sourceUri,
+                            } else {
+                                null
+                            }
+
+                            if (matchedCluster != null) {
+                                val (cluster, cosine) = matchedCluster
+                                cluster.addMember(sourceUri, cosine)
+                                deduplicatedCount++
+                                photoSucceededOrDeduped = true
+                                withContext(NonCancellable) {
+                                    runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
+                                }
+                            } else {
+                                val draftGarment = ingestion.toDraftGarment(
+                                    isDraft = true,
+                                    nowEpochMs = clockMs(),
+                                )
+                                wardrobeRepository.upsertGarment(
+                                    garment = draftGarment,
+                                    embeddingFp16 = ingestion.embeddingFp16,
+                                )
+                                succeededCount++
+                                photoSucceededOrDeduped = true
+                                if (deduplicateClusters && candidateVec != null) {
+                                    val ownedTwin = findMatchingOwnedGarment(
+                                        ownedRefs = ownedRefs,
                                         slot = ingestion.suggestedSlot,
                                         primaryColor = ingestion.primaryColor,
-                                        subCategory = ingestion.suggestedPreset.subCategory,
-                                        repVec = candidateVec,
-                                        matchedOwnedGarmentId = ownedTwin?.first,
-                                        matchedOwnedCosine = ownedTwin?.second,
-                                    ),
-                                )
+                                        candidateVec = candidateVec,
+                                    )
+                                    activeClusters.add(
+                                        MutableCluster(
+                                            clusterId = "cluster_${draftGarment.id}",
+                                            representativeUri = sourceUri,
+                                            slot = ingestion.suggestedSlot,
+                                            primaryColor = ingestion.primaryColor,
+                                            subCategory = ingestion.suggestedPreset.subCategory,
+                                            repVec = candidateVec,
+                                            matchedOwnedGarmentId = ownedTwin?.first,
+                                            matchedOwnedCosine = ownedTwin?.second,
+                                        ),
+                                    )
+                                }
+                            }
+                        } catch (ce: CancellationException) {
+                            withContext(NonCancellable) {
+                                for (remIdx in itemIndex until items.size) {
+                                    runCatching {
+                                        ingestionProcessor.discardCutout(items[remIdx].imageCutoutPath)
+                                    }
+                                }
+                            }
+                            throw ce
+                        } catch (_: Throwable) {
+                            withContext(NonCancellable) {
+                                runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
                             }
                         }
-                    } catch (ce: CancellationException) {
-                        withContext(NonCancellable) {
-                            runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
-                        }
-                        throw ce
-                    } catch (_: Throwable) {
-                        withContext(NonCancellable) {
-                            runCatching { ingestionProcessor.discardCutout(ingestion.imageCutoutPath) }
-                        }
+                    }
+                    if (!photoSucceededOrDeduped) {
                         failedCount++
                     }
                 } else {
@@ -241,6 +270,7 @@ class BatchIngestionWorker @AssistedInject constructor(
                         succeededCount = succeededCount,
                         clusterCount = activeClusters.size,
                         deduplicatedCount = deduplicatedCount,
+                        splitPhotoCount = splitPhotoCount,
                     ),
                 )
 
@@ -266,6 +296,7 @@ class BatchIngestionWorker @AssistedInject constructor(
                     succeededCount = succeededCount,
                     clusterCount = activeClusters.size,
                     deduplicatedCount = deduplicatedCount,
+                    splitPhotoCount = splitPhotoCount,
                     errorMessage = "Batch import stopped unexpectedly.",
                 ),
             )
@@ -282,6 +313,7 @@ class BatchIngestionWorker @AssistedInject constructor(
                     succeededCount = 0,
                     clusterCount = activeClusters.size,
                     deduplicatedCount = deduplicatedCount,
+                    splitPhotoCount = splitPhotoCount,
                     errorMessage = "Could not isolate garments from any selected photos.",
                 ),
             )
@@ -294,6 +326,7 @@ class BatchIngestionWorker @AssistedInject constructor(
                     succeededCount = succeededCount,
                     clusterCount = activeClusters.size,
                     deduplicatedCount = deduplicatedCount,
+                    splitPhotoCount = splitPhotoCount,
                 ),
             )
         }
@@ -432,7 +465,7 @@ class BatchIngestionWorker @AssistedInject constructor(
             "Wardrobe Batch Import",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shows progress while importing photos into FitFolio drafts."
+            description = "Shows progress while importing photos into Fitfolio drafts."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -514,6 +547,7 @@ class BatchIngestionWorker @AssistedInject constructor(
         succeededCount: Int,
         clusterCount: Int = 0,
         deduplicatedCount: Int = 0,
+        splitPhotoCount: Int = 0,
         errorMessage: String? = null,
     ): Data = Data.Builder()
         .putInt(KEY_COMPLETED_COUNT, completedCount)
@@ -522,6 +556,7 @@ class BatchIngestionWorker @AssistedInject constructor(
         .putInt(KEY_SUCCEEDED_COUNT, succeededCount)
         .putInt(KEY_CLUSTER_COUNT, clusterCount)
         .putInt(KEY_DEDUPLICATED_COUNT, deduplicatedCount)
+        .putInt(KEY_SPLIT_PHOTO_COUNT, splitPhotoCount)
         .apply {
             if (!errorMessage.isNullOrBlank()) {
                 putString(KEY_ERROR_MESSAGE, errorMessage)
@@ -543,6 +578,7 @@ class BatchIngestionWorker @AssistedInject constructor(
         const val KEY_SUCCEEDED_COUNT = "succeeded_count"
         const val KEY_CLUSTER_COUNT = "cluster_count"
         const val KEY_DEDUPLICATED_COUNT = "deduplicated_count"
+        const val KEY_SPLIT_PHOTO_COUNT = "split_photo_count"
         const val KEY_ERROR_MESSAGE = "error_message"
         const val UNIQUE_WORK_NAME = "fitfolio_batch_garment_ingestion"
         const val WORK_TAG = "fitfolio_batch_ingestion"

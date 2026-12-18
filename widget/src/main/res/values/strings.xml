@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="fitfolio_widget_name">FitFolio Today\'s Outfit</string>
+    <string name="fitfolio_widget_name">Fitfolio Today\'s Outfit</string>
     <string name="fitfolio_widget_description">Shows today\'s planned or weather-filtered outfit with Prev/Next looks, lane cycling, and 1-tap Wore logging.</string>
 </resources>

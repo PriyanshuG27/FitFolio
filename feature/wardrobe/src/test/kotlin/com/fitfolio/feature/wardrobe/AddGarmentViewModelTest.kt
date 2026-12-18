@@ -4,6 +4,8 @@ import android.net.Uri
 import com.fitfolio.core.database.repository.WardrobeRepository
 import com.fitfolio.core.database.util.Float16Codec
 import com.fitfolio.core.ml.capture.CameraTempFileHelper
+import com.fitfolio.core.ml.ingestion.AutoIngestionOutcome
+import com.fitfolio.core.ml.ingestion.DetectedPhotoKind
 import com.fitfolio.core.ml.ingestion.GarmentIngestionException
 import com.fitfolio.core.ml.ingestion.IngestionResult
 import com.fitfolio.core.ml.ingestion.MlModelAvailability
@@ -830,6 +832,84 @@ class AddGarmentViewModelTest {
         assertTrue(vm.uiState.value.batchNotice!!.contains("Skipped 1"))
     }
 
+    @Test
+    fun `default Auto mode classifies mixed gallery selection into single and split review drafts`() = runTest {
+        assertEquals(CaptureIngestionMode.AUTO, viewModel.uiState.value.captureMode)
+
+        val singleUri = Uri.parse("content://picker/single_hoodie")
+        val outfitUri = Uri.parse("content://picker/full_outfit")
+        val topPreset = CategoryDefaults.findBySubCategory("Oversized/Boxy Tee")!!
+        val jeansPreset = CategoryDefaults.findBySubCategory("Baggy Jeans")!!
+        val shoePreset = CategoryDefaults.findBySubCategory("Minimalist / Two-Tone Sneaker")!!
+
+        fakeGateway.autoBatchResults[singleUri] = Result.success(
+            AutoIngestionOutcome(
+                detectedKind = DetectedPhotoKind.SINGLE_GARMENT,
+                items = listOf(
+                    IngestionResult(
+                        garmentId = "auto_single",
+                        imageCutoutPath = "auto_single.webp",
+                        primaryColor = ColorBucket.BLACK,
+                        secondaryColor = null,
+                        top3ColorCandidates = listOf(ColorBucket.BLACK, ColorBucket.CHARCOAL, ColorBucket.NAVY),
+                        lightnessTier = LightnessTier.DARK,
+                        suggestedPreset = topPreset,
+                        suggestedSlot = GarmentSlot.TOP,
+                    ),
+                ),
+            ),
+        )
+        fakeGateway.autoBatchResults[outfitUri] = Result.success(
+            AutoIngestionOutcome(
+                detectedKind = DetectedPhotoKind.OUTFIT_PHOTO,
+                items = listOf(
+                    IngestionResult(
+                        garmentId = "auto_top",
+                        imageCutoutPath = "auto_top.webp",
+                        primaryColor = ColorBucket.WHITE,
+                        secondaryColor = null,
+                        top3ColorCandidates = listOf(ColorBucket.WHITE, ColorBucket.OFF_WHITE_CREAM, ColorBucket.LIGHT_GRAY),
+                        lightnessTier = LightnessTier.LIGHT,
+                        suggestedPreset = topPreset,
+                        suggestedSlot = GarmentSlot.TOP,
+                    ),
+                    IngestionResult(
+                        garmentId = "auto_bottom",
+                        imageCutoutPath = "auto_bottom.webp",
+                        primaryColor = ColorBucket.DARK_DENIM,
+                        secondaryColor = null,
+                        top3ColorCandidates = listOf(ColorBucket.DARK_DENIM, ColorBucket.MID_DENIM, ColorBucket.NAVY),
+                        lightnessTier = LightnessTier.DARK,
+                        suggestedPreset = jeansPreset,
+                        suggestedSlot = GarmentSlot.BOTTOM,
+                    ),
+                    IngestionResult(
+                        garmentId = "auto_shoes",
+                        imageCutoutPath = "auto_shoes.webp",
+                        primaryColor = ColorBucket.OFF_WHITE_CREAM,
+                        secondaryColor = null,
+                        top3ColorCandidates = listOf(ColorBucket.OFF_WHITE_CREAM, ColorBucket.WHITE, ColorBucket.BEIGE_KHAKI),
+                        lightnessTier = LightnessTier.LIGHT,
+                        suggestedPreset = shoePreset,
+                        suggestedSlot = GarmentSlot.FOOTWEAR,
+                    ),
+                ),
+            ),
+        )
+
+        viewModel.onImagesSelected(listOf(singleUri, outfitUri))
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(AddGarmentStage.REVIEW, state.stage)
+        assertTrue(state.isOutfitSplitResult)
+        assertEquals(4, state.reviewQueue.size)
+        assertEquals(
+            listOf("auto_single", "auto_top", "auto_bottom", "auto_shoes"),
+            state.reviewQueue.map { it.garmentId },
+        )
+    }
+
     private class FakeBatchIngestionGateway : BatchIngestionGateway {
         val progressFlow = MutableStateFlow(BatchIngestionProgress())
         var lastEnqueuedUris: List<Uri> = emptyList()
@@ -882,6 +962,7 @@ class AddGarmentViewModelTest {
 
     private class FakeIngestionGateway : GarmentIngestionGateway {
         val resultsByUri = LinkedHashMap<Uri, Result<IngestionResult>>()
+        val autoBatchResults = LinkedHashMap<Uri, Result<AutoIngestionOutcome>>()
         val careTagResultsByUri = LinkedHashMap<Uri, Result<CareTagInfo>>()
         val outfitSplitResults = LinkedHashMap<Uri, List<IngestionResult>>()
         var outfitSplitException: Throwable? = null
@@ -899,6 +980,21 @@ class AddGarmentViewModelTest {
 
         override suspend fun processBatch(sourceUris: List<Uri>): List<Result<IngestionResult>> =
             sourceUris.map { uri -> resultsByUri[uri] ?: Result.failure(IllegalArgumentException("Missing stub for $uri")) }
+
+        override suspend fun processAutoBatch(
+            sourceUris: List<Uri>,
+            includeAccessories: Boolean,
+        ): List<Result<AutoIngestionOutcome>> =
+            sourceUris.map { uri ->
+                autoBatchResults[uri]
+                    ?: resultsByUri[uri]?.map { single ->
+                        AutoIngestionOutcome(
+                            detectedKind = DetectedPhotoKind.SINGLE_GARMENT,
+                            items = listOf(single),
+                        )
+                    }
+                    ?: Result.failure(IllegalArgumentException("Missing stub for $uri"))
+            }
 
         override suspend fun processOutfitPhoto(sourceUri: Uri): List<IngestionResult> {
             outfitSplitException?.let { throw it }

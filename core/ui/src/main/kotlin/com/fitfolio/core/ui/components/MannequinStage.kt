@@ -4,6 +4,9 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
@@ -14,7 +17,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,14 +30,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,8 +47,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +70,8 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -87,6 +98,8 @@ import com.fitfolio.core.ui.theme.AtelierHaptics
 import com.fitfolio.core.ui.theme.FitFolioMotion
 import com.fitfolio.core.ui.theme.FitFolioThemeTokens
 import com.fitfolio.core.ui.theme.atelierGarmentSharedKey
+import com.fitfolio.core.ui.theme.atelierStageMorphElement
+import com.fitfolio.core.ui.theme.atelierStageMorphKey
 import com.fitfolio.core.ui.theme.pressableScale
 import com.fitfolio.core.ui.theme.rememberGyroParallaxOffset
 import com.fitfolio.core.ui.theme.rememberPrefersReducedMotion
@@ -105,6 +118,8 @@ uniform float4 uBaseColor;
 uniform float4 uSheenColor;
 uniform float2 uTiltOffset;
 uniform float uDragHighlight;
+uniform float2 uTouchPoint;
+uniform float uTouchIntensity;
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(uResolution, float2(1.0));
     float2 tilt = clamp(uTiltOffset, float2(-1.0), float2(1.0));
@@ -112,9 +127,12 @@ half4 main(float2 fragCoord) {
     float2 delta = (uv - center) * float2(1.85, 1.30);
     float dist = clamp(length(delta), 0.0, 1.0);
     float glow = smoothstep(0.92, 0.0, dist);
+    float2 touchCenter = clamp(uTouchPoint, float2(0.0), float2(1.0));
+    float2 touchDelta = (uv - touchCenter) * float2(1.50, 1.05);
+    float touchGlow = smoothstep(0.45, 0.0, length(touchDelta)) * clamp(uTouchIntensity, 0.0, 1.0) * 0.22;
     float tiltStrength = clamp(length(tilt) * 0.06, 0.0, 0.06);
     float dragStrength = clamp(uDragHighlight, 0.0, 1.0) * 0.16;
-    float sheenMix = glow * (uSheenColor.a + tiltStrength + dragStrength);
+    float sheenMix = glow * (uSheenColor.a + tiltStrength + dragStrength) + touchGlow;
     float grain = (fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.02;
     half3 mixed = mix(half3(uBaseColor.rgb), half3(uSheenColor.rgb), half(clamp(sheenMix, 0.0, 0.45)));
     half3 finalRgb = clamp(mixed + half3(half(grain)), half3(0.0), half3(1.0));
@@ -144,6 +162,8 @@ private fun updateMannequinSheenUniforms(
     sheenColor: Color,
     tiltOffset: Offset,
     dragHighlight: Float,
+    touchPoint: Offset = Offset(0.5f, 0.44f),
+    touchIntensity: Float = 0f,
 ) {
     runtimeShader.setFloatUniform(
         "uResolution",
@@ -172,6 +192,15 @@ private fun updateMannequinSheenUniforms(
     runtimeShader.setFloatUniform(
         "uDragHighlight",
         dragHighlight.coerceIn(0f, 1f),
+    )
+    runtimeShader.setFloatUniform(
+        "uTouchPoint",
+        touchPoint.x.coerceIn(0f, 1f),
+        touchPoint.y.coerceIn(0f, 1f),
+    )
+    runtimeShader.setFloatUniform(
+        "uTouchIntensity",
+        touchIntensity.coerceIn(0f, 1f),
     )
 }
 
@@ -375,6 +404,8 @@ fun MannequinSilhouetteCanvas(
     fadeFootTipsForFootwear: Boolean = false,
     tiltOffset: Offset = Offset.Zero,
     dragHighlight: Float = 0f,
+    touchPoint: Offset = Offset(0.5f, 0.44f),
+    touchIntensity: Float = 0f,
     showStudioBackdrop: Boolean = false,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -425,6 +456,8 @@ fun MannequinSilhouetteCanvas(
                             sheenColor = sheenColor,
                             tiltOffset = tiltOffset,
                             dragHighlight = dragHighlight,
+                            touchPoint = touchPoint,
+                            touchIntensity = touchIntensity,
                         )
                         drawRect(brush = shaderBrush)
                     }.isSuccess
@@ -475,6 +508,7 @@ fun MannequinSilhouetteCanvas(
  * (`Mannequin Base z=0 < Footwear z=1 < Bottom z=2 < Top z=3 < Layer z=4`) with weighted
  * layer-switch animations and optional shared-element hero transitions.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MannequinStage(
     outfit: OutfitCandidate,
@@ -485,15 +519,55 @@ fun MannequinStage(
     enableSharedGarments: Boolean = false,
     sharedKeyPrefix: String? = null,
     dragHighlight: Float = 0f,
+    stageSharedScope: SharedTransitionScope? = null,
+    stageAnimatedScope: AnimatedVisibilityScope? = null,
+    stageMorphKeyPrefix: String? = null,
 ) {
     val shouldShare = enableSharedGarments || !sharedKeyPrefix.isNullOrBlank()
     fun sharedKeyFor(garment: Garment): String? =
         if (shouldShare) atelierGarmentSharedKey(garment.id, sharedKeyPrefix) else null
+    fun stageMorphKeyFor(garment: Garment): String? =
+        if (!stageMorphKeyPrefix.isNullOrBlank()) {
+            atelierStageMorphKey(stageMorphKeyPrefix, garment.slot.name, garment.id)
+        } else {
+            null
+        }
+
+    val prefersReducedMotion = rememberPrefersReducedMotion()
+    var touchPoint by remember { mutableStateOf(Offset(0.5f, 0.44f)) }
+    var isTouchActive by remember { mutableStateOf(false) }
+    val touchIntensity by animateFloatAsState(
+        targetValue = if (isTouchActive && !prefersReducedMotion) 1f else 0f,
+        animationSpec = if (prefersReducedMotion) snap() else tween(durationMillis = 200),
+        label = "mannequinStageTouchGlow",
+    )
 
     BoxWithConstraints(
         modifier = modifier
             .aspectRatio(STAGE_ASPECT_RATIO)
-            .clipToBounds(),
+            .clipToBounds()
+            .pointerInput(prefersReducedMotion) {
+                if (prefersReducedMotion) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val w = size.width.coerceAtLeast(1).toFloat()
+                    val h = size.height.coerceAtLeast(1).toFloat()
+                    touchPoint = Offset((down.position.x / w).coerceIn(0f, 1f), (down.position.y / h).coerceIn(0f, 1f))
+                    isTouchActive = true
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val active = event.changes.firstOrNull { it.pressed } ?: break
+                            touchPoint = Offset(
+                                (active.position.x / w).coerceIn(0f, 1f),
+                                (active.position.y / h).coerceIn(0f, 1f),
+                            )
+                        }
+                    } finally {
+                        isTouchActive = false
+                    }
+                }
+            },
     ) {
         val density = LocalDensity.current
         val parallaxNorm by rememberGyroParallaxOffset()
@@ -512,6 +586,8 @@ fun MannequinStage(
             fadeFootTipsForFootwear = true,
             tiltOffset = parallaxNorm,
             dragHighlight = dragHighlight,
+            touchPoint = touchPoint,
+            touchIntensity = touchIntensity,
             showStudioBackdrop = true,
             modifier = Modifier
                 .fillMaxSize()
@@ -534,6 +610,9 @@ fun MannequinStage(
             exposeContentDescription = true,
             onClick = onGarmentClick?.let { cb -> { cb(outfit.footwear) } },
             sharedKey = sharedKeyFor(outfit.footwear),
+            stageSharedScope = stageSharedScope,
+            stageAnimatedScope = stageAnimatedScope,
+            stageMorphKey = stageMorphKeyFor(outfit.footwear),
             animateSlotEntrance = true,
         )
 
@@ -551,6 +630,9 @@ fun MannequinStage(
                 exposeContentDescription = true,
                 onClick = onGarmentClick?.let { cb -> { cb(onePiece) } },
                 sharedKey = sharedKeyFor(onePiece),
+                stageSharedScope = stageSharedScope,
+                stageAnimatedScope = stageAnimatedScope,
+                stageMorphKey = stageMorphKeyFor(onePiece),
                 animateSlotEntrance = true,
             )
         } else {
@@ -567,6 +649,9 @@ fun MannequinStage(
                     exposeContentDescription = true,
                     onClick = onGarmentClick?.let { cb -> { cb(bottom) } },
                     sharedKey = sharedKeyFor(bottom),
+                    stageSharedScope = stageSharedScope,
+                    stageAnimatedScope = stageAnimatedScope,
+                    stageMorphKey = stageMorphKeyFor(bottom),
                     animateSlotEntrance = true,
                 )
             }
@@ -584,6 +669,9 @@ fun MannequinStage(
                     exposeContentDescription = true,
                     onClick = onGarmentClick?.let { cb -> { cb(top) } },
                     sharedKey = sharedKeyFor(top),
+                    stageSharedScope = stageSharedScope,
+                    stageAnimatedScope = stageAnimatedScope,
+                    stageMorphKey = stageMorphKeyFor(top),
                     animateSlotEntrance = true,
                 )
             }
@@ -602,6 +690,9 @@ fun MannequinStage(
                 exposeContentDescription = true,
                 onClick = onGarmentClick?.let { cb -> { cb(layer) } },
                 sharedKey = sharedKeyFor(layer),
+                stageSharedScope = stageSharedScope,
+                stageAnimatedScope = stageAnimatedScope,
+                stageMorphKey = stageMorphKeyFor(layer),
                 animateSlotEntrance = true,
             )
         }
@@ -619,6 +710,9 @@ fun MannequinStage(
                 exposeContentDescription = true,
                 onClick = onGarmentClick?.let { cb -> { cb(accessory) } },
                 sharedKey = sharedKeyFor(accessory),
+                stageSharedScope = stageSharedScope,
+                stageAnimatedScope = stageAnimatedScope,
+                stageMorphKey = stageMorphKeyFor(accessory),
                 animateSlotEntrance = true,
             )
         }
@@ -815,7 +909,6 @@ fun MannequinStudioStage(
                     .fillMaxWidth()
                     .weight(0.22f),
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             if (isOnePieceMode && onePiecePagerState != null && onToggleOnePieceLock != null) {
                 StudioPagerBand(
                     slot = GarmentSlot.ONE_PIECE,
@@ -842,7 +935,6 @@ fun MannequinStudioStage(
                         .fillMaxWidth()
                         .weight(0.26f),
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 StudioPagerBand(
                     slot = GarmentSlot.BOTTOM,
                     items = bottomItems,
@@ -856,7 +948,6 @@ fun MannequinStudioStage(
                         .weight(0.32f),
                 )
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             StudioPagerBand(
                 slot = GarmentSlot.FOOTWEAR,
                 items = footwearItems,
@@ -910,8 +1001,10 @@ private fun StudioSyncedCutoutsForSlot(
             stageWPx = stageWPx,
             stageHPx = stageHPx,
             openLayerOverlay = openLayerOverlay,
-            dragTranslationXProvider = { -pagerState.currentPageOffsetFraction * stageWPx },
-            dragAlphaProvider = { (1f - abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
+            dragTranslationXProvider = { -pagerState.currentPageOffsetFraction * stageWPx * 0.92f },
+            dragAlphaProvider = { (1f - abs(pagerState.currentPageOffsetFraction) * 0.38f).coerceIn(0.45f, 1f) },
+            dragRotationYProvider = { (-pagerState.currentPageOffsetFraction * 14f).coerceIn(-16f, 16f) },
+            dragScaleProvider = { (1f - abs(pagerState.currentPageOffsetFraction) * 0.08f).coerceIn(0.90f, 1f) },
             exposeContentDescription = exposeContentDescription,
             layerTestTag = layerTestTag,
             zIndexOverride = zIndexOverride,
@@ -929,8 +1022,10 @@ private fun StudioSyncedCutoutsForSlot(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
-                dragTranslationXProvider = { (1f - pagerState.currentPageOffsetFraction) * stageWPx },
+                dragTranslationXProvider = { (1f - pagerState.currentPageOffsetFraction) * stageWPx * 0.92f },
                 dragAlphaProvider = { (0.65f + abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
+                dragRotationYProvider = { ((1f - pagerState.currentPageOffsetFraction) * 14f).coerceIn(-16f, 16f) },
+                dragScaleProvider = { (1f - abs(1f - pagerState.currentPageOffsetFraction) * 0.08f).coerceIn(0.90f, 1f) },
                 exposeContentDescription = false,
                 onClick = null,
             )
@@ -945,8 +1040,10 @@ private fun StudioSyncedCutoutsForSlot(
                 stageWPx = stageWPx,
                 stageHPx = stageHPx,
                 openLayerOverlay = openLayerOverlay,
-                dragTranslationXProvider = { (-1f - pagerState.currentPageOffsetFraction) * stageWPx },
+                dragTranslationXProvider = { (-1f - pagerState.currentPageOffsetFraction) * stageWPx * 0.92f },
                 dragAlphaProvider = { (0.65f + abs(pagerState.currentPageOffsetFraction) * 0.35f).coerceIn(0.45f, 1f) },
+                dragRotationYProvider = { ((-1f - pagerState.currentPageOffsetFraction) * 14f).coerceIn(-16f, 16f) },
+                dragScaleProvider = { (1f - abs(-1f - pagerState.currentPageOffsetFraction) * 0.08f).coerceIn(0.90f, 1f) },
                 exposeContentDescription = false,
                 onClick = null,
             )
@@ -958,6 +1055,7 @@ private fun StudioSyncedCutoutsForSlot(
  * Renders a single [garment] inside its anatomical slot box on a 2:3 stage, combining off-main-thread
  * auto-trim/spine/rotation alignment with any explicit user [manualOverrideOffset] (or [Garment.mannequinOffset]).
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MannequinGarmentLayer(
     garment: Garment,
@@ -968,6 +1066,8 @@ fun MannequinGarmentLayer(
     openLayerOverlay: Boolean,
     dragTranslationXProvider: () -> Float = { 0f },
     dragAlphaProvider: () -> Float = { 1f },
+    dragRotationYProvider: () -> Float = { 0f },
+    dragScaleProvider: () -> Float = { 1f },
     parallaxOffsetProvider: () -> Offset = { Offset.Zero },
     exposeContentDescription: Boolean = true,
     manualOverrideOffset: MannequinAnchorOffset? = null,
@@ -976,6 +1076,9 @@ fun MannequinGarmentLayer(
     zIndexOverride: Float? = null,
     onClick: (() -> Unit)? = null,
     sharedKey: String? = null,
+    stageSharedScope: SharedTransitionScope? = null,
+    stageAnimatedScope: AnimatedVisibilityScope? = null,
+    stageMorphKey: String? = null,
     animateSlotEntrance: Boolean = false,
 ) {
     val prefersReducedMotion = rememberPrefersReducedMotion()
@@ -1038,6 +1141,18 @@ fun MannequinGarmentLayer(
             .offset(x = xStart, y = yTop)
             .size(width = slotWidth, height = slotHeight)
             .then(if (layerTestTag != null) Modifier.testTag(layerTestTag) else Modifier)
+            .then(
+                if (!stageMorphKey.isNullOrBlank()) {
+                    Modifier.atelierStageMorphElement(
+                        sharedKey = stageMorphKey,
+                        sharedTransitionScope = stageSharedScope,
+                        animatedVisibilityScope = stageAnimatedScope,
+                        clipCornerRadius = 12.dp,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .graphicsLayer {
                 transformOrigin = TransformOrigin.Center
                 val parallaxDepth = when {
@@ -1056,10 +1171,15 @@ fun MannequinGarmentLayer(
                 translationY = (resolved.slotOffsetY * slotHeightPx) +
                     (resolved.stageOffsetY * stageHPx) +
                     (gyroPx.y * parallaxDepth)
-                val finalScale = resolved.scale * slotEntranceScale.value
+                val finalScale = resolved.scale * slotEntranceScale.value * dragScaleProvider()
                 scaleX = finalScale
                 scaleY = finalScale
                 rotationZ = resolved.rotationDegrees
+                val railRotY = if (prefersReducedMotion) 0f else dragRotationYProvider()
+                rotationY = railRotY
+                if (abs(railRotY) > 0.01f) {
+                    cameraDistance = 14f * density.density
+                }
                 alpha = (layerAlpha * dragAlphaProvider()).coerceIn(0f, 1f)
             }
             .then(
@@ -1133,6 +1253,42 @@ private fun StudioPagerBand(
     val canStepNext = !locked && safeIndex >= 0 && safeIndex < items.lastIndex
 
     Box(modifier = modifier) {
+        val railIndicatorAlpha by animateFloatAsState(
+            targetValue = if (pagerState.isScrollInProgress || abs(pagerState.currentPageOffsetFraction) > 0.01f) {
+                0.78f
+            } else {
+                0.24f
+            },
+            animationSpec = tween(durationMillis = 160),
+            label = "railIndicatorAlpha_${slot.name}",
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height(14.dp)
+                    .background(
+                        color = semantic.bronzeAccent.copy(alpha = railIndicatorAlpha),
+                        shape = CircleShape,
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height(14.dp)
+                    .background(
+                        color = semantic.bronzeAccent.copy(alpha = railIndicatorAlpha),
+                        shape = CircleShape,
+                    ),
+            )
+        }
+
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = !locked,

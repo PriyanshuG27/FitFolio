@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,6 +81,8 @@ fun CutoutImage(
     innerPadding: Dp = if (showFrame) 8.dp else 4.dp,
     sharedKey: String? = null,
     castShadow: Boolean = false,
+    autoTrim: Boolean = false,
+    crossfadeDurationMs: Int = 180,
 ) {
     val context = LocalContext.current
     val cutoutsDir = rememberCutoutsDirCompat()
@@ -105,11 +108,15 @@ fun CutoutImage(
         sharedModifier.clip(shape)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = containerModifier,
         contentAlignment = alignment,
     ) {
         if (safeFile != null) {
+            val opaqueBounds = rememberCutoutOpaqueBounds(
+                imageCutoutPath = imageCutoutPath,
+                enabled = autoTrim,
+            )
             var imageSettled by remember(safeFile, prefersReducedMotion) {
                 mutableStateOf(prefersReducedMotion)
             }
@@ -122,10 +129,43 @@ fun CutoutImage(
                 },
                 label = "cutoutSettleScale",
             )
-            val request = remember(context, safeFile, prefersReducedMotion) {
+            val animatedTrimScale by animateFloatAsState(
+                targetValue = if (autoTrim) opaqueBounds.trimScale else 1f,
+                animationSpec = if (prefersReducedMotion) {
+                    snap()
+                } else {
+                    tween(durationMillis = 240, easing = FitFolioMotion.EditorialEase)
+                },
+                label = "cutoutTrimScale",
+            )
+            val animatedTrimOffsetX by animateFloatAsState(
+                targetValue = if (autoTrim) opaqueBounds.offsetXFraction else 0f,
+                animationSpec = if (prefersReducedMotion) {
+                    snap()
+                } else {
+                    tween(durationMillis = 240, easing = FitFolioMotion.EditorialEase)
+                },
+                label = "cutoutTrimOffsetX",
+            )
+            val animatedTrimOffsetY by animateFloatAsState(
+                targetValue = if (autoTrim) opaqueBounds.offsetYFraction else 0f,
+                animationSpec = if (prefersReducedMotion) {
+                    snap()
+                } else {
+                    tween(durationMillis = 240, easing = FitFolioMotion.EditorialEase)
+                },
+                label = "cutoutTrimOffsetY",
+            )
+            val density = LocalDensity.current
+            val trimShiftXPx = with(density) { (maxWidth - innerPadding * 2).coerceAtLeast(1.dp).toPx() } *
+                animatedTrimOffsetX * animatedTrimScale
+            val trimShiftYPx = with(density) { (maxHeight - innerPadding * 2).coerceAtLeast(1.dp).toPx() } *
+                animatedTrimOffsetY * animatedTrimScale
+            val resolvedCrossfadeMs = if (prefersReducedMotion) 0 else crossfadeDurationMs.coerceAtLeast(0)
+            val request = remember(context, safeFile, resolvedCrossfadeMs) {
                 ImageRequest.Builder(context)
                     .data(safeFile)
-                    .crossfade(if (prefersReducedMotion) 0 else 220)
+                    .crossfade(resolvedCrossfadeMs)
                     .build()
             }
             if (castShadow) {
@@ -137,7 +177,6 @@ fun CutoutImage(
                     supportsBlur -> 0.20f
                     else -> 0.16f
                 }
-                val density = LocalDensity.current
                 val offsetXPx = with(density) { 1.5.dp.toPx() }
                 val offsetYPx = with(density) { 4.dp.toPx() }
                 val shadowBlurModifier = if (supportsBlur) {
@@ -158,10 +197,10 @@ fun CutoutImage(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .graphicsLayer {
-                            translationX = offsetXPx
-                            translationY = offsetYPx
-                            scaleX = settleScale * 1.015f
-                            scaleY = settleScale * 1.015f
+                            translationX = trimShiftXPx + offsetXPx
+                            translationY = trimShiftYPx + offsetYPx
+                            scaleX = settleScale * animatedTrimScale * 1.015f
+                            scaleY = settleScale * animatedTrimScale * 1.015f
                             alpha = shadowAlpha
                         }
                         .then(shadowBlurModifier),
@@ -177,8 +216,10 @@ fun CutoutImage(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .graphicsLayer {
-                        scaleX = settleScale
-                        scaleY = settleScale
+                        translationX = trimShiftXPx
+                        translationY = trimShiftYPx
+                        scaleX = settleScale * animatedTrimScale
+                        scaleY = settleScale * animatedTrimScale
                     },
             )
         } else {

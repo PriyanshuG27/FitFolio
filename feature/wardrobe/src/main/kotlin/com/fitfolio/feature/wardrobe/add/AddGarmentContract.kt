@@ -32,6 +32,7 @@ enum class AddGarmentStage {
 }
 
 enum class CaptureIngestionMode {
+    AUTO,
     SINGLE_GARMENT,
     OUTFIT_PHOTO,
 }
@@ -221,7 +222,7 @@ data class DraftGarmentReview(
 
 data class AddGarmentUiState(
     val stage: AddGarmentStage = AddGarmentStage.CAPTURE_OR_PICK,
-    val captureMode: CaptureIngestionMode = CaptureIngestionMode.SINGLE_GARMENT,
+    val captureMode: CaptureIngestionMode = CaptureIngestionMode.AUTO,
     val cameraPermission: CameraPermissionState = CameraPermissionState.NOT_REQUESTED,
     val isCapturingPhoto: Boolean = false,
     val processingCount: Int = 0,

@@ -22,11 +22,14 @@ object StudioLightingNormalizer {
     private const val FOREGROUND_ALPHA_THRESHOLD = CielabColorExtractor.FOREGROUND_ALPHA_THRESHOLD
     private const val SAMPLE_GRID_TARGET = 128
     private const val MIN_VALID_CHANNEL = 0.03
-    private const val MAX_CHROMA_RATIO = 0.72
+    private const val MAX_CHROMA_RATIO = 0.68
+    private const val ADAPT_MIN_P95_L = 78
+    private const val ADAPT_MIN_P50_L = 42
+    private const val ADAPT_MIN_HIGHLIGHT_MAX_CH = 0.42
     private const val FLAT_SOLID_BRIGHT_CHROMA_MAX = 0.42
     private const val FLAT_SOLID_MIN_L_SPAN = 5.0
-    private const val MIN_GAIN_CLAMP = 0.82
-    private const val MAX_GAIN_CLAMP = 1.18
+    private const val MIN_GAIN_CLAMP = 0.85
+    private const val MAX_GAIN_CLAMP = 1.15
     private const val SHADOW_LIFT_MIN_SPAN = 8
     private const val SHADOW_LIFT_MIN_P95 = 35
     private const val SHADOW_LIFT_MAX_P5 = 38
@@ -191,8 +194,13 @@ object StudioLightingNormalizer {
         val maxCh = max(eR, max(eG, eB))
         val chromaRatio = if (maxCh > 1e-6) (maxCh - minCh) / maxCh else 1.0
 
-        val adaptCandidate = maxCh > 1e-4 &&
+        // Only adapt white balance when the cutout contains genuine high-luminance highlights
+        // (p95 L* >= 78, e.g. warm tungsten light on white/cream), so mid-value chromatic garments
+        // like Olive, Navy, Denim, Burgundy, or shaded Khaki are never neutralized toward charcoal/gray.
+        val adaptCandidate = maxCh >= ADAPT_MIN_HIGHLIGHT_MAX_CH &&
             minCh > MIN_VALID_CHANNEL &&
+            p95L >= ADAPT_MIN_P95_L &&
+            p50L >= ADAPT_MIN_P50_L &&
             chromaRatio <= MAX_CHROMA_RATIO &&
             (lSpan >= FLAT_SOLID_MIN_L_SPAN || (p50L >= 82 && chromaRatio <= FLAT_SOLID_BRIGHT_CHROMA_MAX))
 

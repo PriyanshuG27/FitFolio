@@ -32,6 +32,8 @@ import com.fitfolio.core.ml.classifier.FashionClassification
 import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.ingestion.GarmentIngestionProcessor
 import com.fitfolio.core.ml.segmentation.ForegroundSegmenter
+import com.fitfolio.core.ml.segmentation.OutfitPartSegmenter
+import com.fitfolio.core.ml.segmentation.SegmentedOutfitPart
 import com.fitfolio.core.ml.vision.GarmentVisionTagger
 import com.fitfolio.core.ml.vision.VisionBatchOutcome
 import com.fitfolio.core.ml.vision.VisionTagPrediction
@@ -716,5 +718,131 @@ class BatchIngestionWorkerTest {
             .first { it != null && it.state.isFinished }!!
         assertEquals(WorkInfo.State.SUCCEEDED, info.state)
         assertEquals(1, repository.observeDraftGarments().first().size)
+    }
+
+    @Test
+    fun batchWorkerAutoClassifiesMixedBatchSplittingOutfitPhotosAndDeduplicating() = runBlocking {
+        val topPreset = CategoryDefaults.forSlot(GarmentSlot.TOP).first()
+        val bottomPreset = CategoryDefaults.forSlot(GarmentSlot.BOTTOM).first()
+        val footwearPreset = CategoryDefaults.forSlot(GarmentSlot.FOOTWEAR).first()
+
+        val hoodieVec = Float16Codec.l2Normalize(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 0) 1f else 0f })
+        val teeVec = Float16Codec.l2Normalize(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 1) 1f else 0f })
+        val jeansVec = Float16Codec.l2Normalize(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 2) 1f else 0f })
+        val shoeVec = Float16Codec.l2Normalize(FloatArray(Float16Codec.EMBEDDING_DIMENSIONS) { if (it == 3) 1f else 0f })
+
+        fun prediction(slot: GarmentSlot, preset: com.fitfolio.core.model.CategoryDefault, vec: FloatArray) =
+            VisionTagPrediction(
+                embeddingFp16 = Float16Codec.encodeEmbedding(vec),
+                normalizedEmbedding = vec,
+                classification = FashionClassification(
+                    suggestedPreset = preset,
+                    predictedSubCategory = preset.subCategory,
+                    predictedSlot = slot,
+                    predictedPattern = GarmentPattern.SOLID,
+                    predictedFabric = preset.fabric,
+                    predictedFit = preset.fit,
+                    formality = preset.formality,
+                    warmth = preset.warmth,
+                    occasions = preset.occasions,
+                    isVersatileBridge = preset.isVersatileBridge,
+                    rainSensitive = preset.rainSensitive,
+                    wearLimit = preset.wearLimit,
+                    subcategoryConfidence = 0.92f,
+                    subcategoryMargin = 0.45f,
+                ),
+            )
+
+        val stubTagger = object : GarmentVisionTagger {
+            override suspend fun tagCutouts(
+                cutoutBitmaps: List<Bitmap>,
+                allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+            ): VisionBatchOutcome {
+                val preds = cutoutBitmaps.mapIndexed { idx, _ ->
+                    when {
+                        cutoutBitmaps.size == 1 -> prediction(GarmentSlot.TOP, topPreset, hoodieVec)
+                        idx == 0 -> prediction(GarmentSlot.TOP, topPreset, teeVec)
+                        idx == 1 -> prediction(GarmentSlot.BOTTOM, bottomPreset, jeansVec)
+                        else -> prediction(GarmentSlot.FOOTWEAR, footwearPreset, shoeVec)
+                    }
+                }
+                return VisionBatchOutcome.Success(preds)
+            }
+
+            override suspend fun tagCutoutsWithHints(
+                cutoutBitmaps: List<Bitmap>,
+                allowedSlotsPerCutout: List<Set<GarmentSlot>?>,
+                visualHintsPerCutout: List<VisualClassificationHints?>,
+            ): VisionBatchOutcome = tagCutouts(cutoutBitmaps, allowedSlotsPerCutout)
+        }
+
+        fun partBitmap(color: Int): Bitmap =
+            Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { Canvas(this).drawColor(color) }
+
+        val outfitPartSegmenter = object : OutfitPartSegmenter {
+            override suspend fun segmentOutfitParts(sourceBitmap: Bitmap): List<SegmentedOutfitPart> {
+                val center = sourceBitmap.getPixel(sourceBitmap.width / 2, sourceBitmap.height / 2)
+                val isOutfit = Color.green(center) > Color.blue(center) && Color.green(center) > 120
+                return if (isOutfit) {
+                    listOf(
+                        SegmentedOutfitPart(GarmentSlot.TOP, partBitmap(Color.rgb(0xF2, 0xF2, 0xF2)), 20, 20, 220, 220, 12_000),
+                        SegmentedOutfitPart(GarmentSlot.BOTTOM, partBitmap(Color.rgb(0x1B, 0x2A, 0x4A)), 30, 225, 210, 420, 14_000),
+                        SegmentedOutfitPart(GarmentSlot.FOOTWEAR, partBitmap(Color.rgb(0xC8, 0xB8, 0x9A)), 40, 425, 200, 490, 3_000),
+                    )
+                } else {
+                    listOf(
+                        SegmentedOutfitPart(GarmentSlot.TOP, partBitmap(Color.rgb(0x14, 0x14, 0x14)), 10, 10, 118, 118, 9_000),
+                    )
+                }
+            }
+        }
+
+        val processor = GarmentIngestionProcessor(
+            context = context,
+            storagePaths = storagePaths,
+            foregroundSegmenter = object : ForegroundSegmenter {
+                override suspend fun segmentForeground(sourceBitmap: Bitmap): Bitmap = Bitmap.createBitmap(sourceBitmap)
+            },
+            cameraTempFileHelper = tempHelper,
+            visionTagger = stubTagger,
+            outfitPartSegmenter = outfitPartSegmenter,
+        )
+        val repository = FakeWardrobe1DRepository()
+
+        val singleUri = Uri.fromFile(createExifJpeg(File(storagePaths.cameraTempDir, "single.jpg"), 128, 128, Color.rgb(0x14, 0x14, 0x14)))
+        val outfitUri1 = Uri.fromFile(createExifJpeg(File(storagePaths.cameraTempDir, "outfit1.jpg"), 256, 512, Color.rgb(0x20, 0xA0, 0x20)))
+        val missingUri = Uri.fromFile(File(storagePaths.cameraTempDir, "missing.jpg"))
+        val outfitUri2 = Uri.fromFile(createExifJpeg(File(storagePaths.cameraTempDir, "outfit2.jpg"), 256, 512, Color.rgb(0x20, 0xA0, 0x20)))
+
+        val factory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker = BatchIngestionWorker(
+                appContext = appContext,
+                workerParams = workerParameters,
+                ingestionProcessor = processor,
+                wardrobeRepository = repository,
+            )
+        }
+        val worker = TestListenableWorkerBuilder.from(context, BatchIngestionWorker::class.java)
+            .setWorkerFactory(factory)
+            .setInputData(BatchIngestionWorker.buildInputData(listOf(singleUri, outfitUri1, missingUri, outfitUri2), deduplicate = true))
+            .build()
+
+        val result = worker.startWork().await()
+        assertTrue(result is ListenableWorker.Result.Success)
+        val out = (result as ListenableWorker.Result.Success).outputData
+        assertEquals(4, out.getInt(BatchIngestionWorker.KEY_COMPLETED_COUNT, -1))
+        assertEquals(4, out.getInt(BatchIngestionWorker.KEY_TOTAL_COUNT, -1))
+        assertEquals(1, out.getInt(BatchIngestionWorker.KEY_FAILED_COUNT, -1))
+        assertEquals(2, out.getInt(BatchIngestionWorker.KEY_SPLIT_PHOTO_COUNT, -1))
+        assertEquals(4, out.getInt(BatchIngestionWorker.KEY_SUCCEEDED_COUNT, -1)) // 1 single hoodie + 3 distinct outfit pieces
+        assertEquals(3, out.getInt(BatchIngestionWorker.KEY_DEDUPLICATED_COUNT, -1)) // outfit2 collapsed across all 3 slots
+
+        val savedDrafts = repository.observeDraftGarments().first()
+        assertEquals(4, savedDrafts.size)
+        assertTrue(savedDrafts.all { it.isDraft })
     }
 }

@@ -65,6 +65,32 @@ data class ResolvedMannequinSlotTransform(
     val isAutoRotationApplied: Boolean,
 )
 
+/**
+ * Normalized opaque silhouette bounds and center-trim transform for standalone garment frames.
+ */
+@Immutable
+data class CutoutOpaqueBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val trimScale: Float,
+    val offsetXFraction: Float,
+    val offsetYFraction: Float,
+) {
+    companion object {
+        val IDENTITY = CutoutOpaqueBounds(
+            left = 0f,
+            top = 0f,
+            right = 1f,
+            bottom = 1f,
+            trimScale = 1f,
+            offsetXFraction = 0f,
+            offsetYFraction = 0f,
+        )
+    }
+}
+
 private data class SampledCutoutAlphaMask(
     val alphas: IntArray,
     val width: Int,
@@ -592,4 +618,158 @@ fun rememberCutoutRotationVariants(
         }
     }
     return variants
+}
+
+/**
+ * Computes normalized opaque silhouette bounds and a clean center-framing transform (`1f..1.85f`)
+ * from packed ARGB pixels while trimming isolated `< 1%` edge noise/slivers safely.
+ */
+fun computeCutoutOpaqueBoundsFromArgb(
+    argbPixels: IntArray,
+    width: Int,
+    height: Int,
+    targetFillFraction: Float = 0.80f,
+    alphaThreshold: Int = DEFAULT_ALPHA_THRESHOLD,
+): CutoutOpaqueBounds {
+    val alphas = IntArray(argbPixels.size) { idx -> (argbPixels[idx] ushr 24) and 0xFF }
+    return computeCutoutOpaqueBoundsFromAlpha(
+        alphas = alphas,
+        width = width,
+        height = height,
+        targetFillFraction = targetFillFraction,
+        alphaThreshold = alphaThreshold,
+    )
+}
+
+/**
+ * Computes normalized opaque silhouette bounds and a clean center-framing transform (`1f..1.85f`)
+ * from an alpha raster (`width x height`), ignoring sparse corner artifacts cleanly.
+ */
+fun computeCutoutOpaqueBoundsFromAlpha(
+    alphas: IntArray,
+    width: Int,
+    height: Int,
+    targetFillFraction: Float = 0.80f,
+    alphaThreshold: Int = DEFAULT_ALPHA_THRESHOLD,
+): CutoutOpaqueBounds {
+    if (width <= 0 || height <= 0 || alphas.isEmpty()) return CutoutOpaqueBounds.IDENTITY
+    val limit = min(alphas.size, width * height)
+    val colCounts = IntArray(width)
+    val rowCounts = IntArray(height)
+    var opaqueCount = 0
+    var x = 0
+    var y = 0
+    for (i in 0 until limit) {
+        if (alphas[i] > alphaThreshold) {
+            colCounts[x]++
+            rowCounts[y]++
+            opaqueCount++
+        }
+        x++
+        if (x == width) {
+            x = 0
+            y++
+        }
+    }
+    if (opaqueCount < 16) return CutoutOpaqueBounds.IDENTITY
+
+    val lowCut = (opaqueCount * 0.015f).toInt().coerceAtLeast(1)
+    val highCut = (opaqueCount - lowCut).coerceAtLeast(lowCut + 1)
+
+    var minCol = 0
+    var colAcc = 0
+    while (minCol < width - 1) {
+        colAcc += colCounts[minCol]
+        if (colAcc >= lowCut) break
+        minCol++
+    }
+    var maxCol = width - 1
+    var colRightAcc = 0
+    while (maxCol > minCol) {
+        colRightAcc += colCounts[maxCol]
+        if (colRightAcc >= lowCut) break
+        maxCol--
+    }
+
+    var minRow = 0
+    var rowAcc = 0
+    while (minRow < height - 1) {
+        rowAcc += rowCounts[minRow]
+        if (rowAcc >= lowCut) break
+        minRow++
+    }
+    var maxRow = height - 1
+    var rowBottomAcc = 0
+    while (maxRow > minRow) {
+        rowBottomAcc += rowCounts[maxRow]
+        if (rowBottomAcc >= lowCut) break
+        maxRow--
+    }
+    if (colAcc + colRightAcc > highCut && maxCol <= minCol) {
+        minCol = 0
+        maxCol = width - 1
+    }
+    if (rowAcc + rowBottomAcc > highCut && maxRow <= minRow) {
+        minRow = 0
+        maxRow = height - 1
+    }
+
+    val left = (minCol.toFloat() / width.toFloat()).coerceIn(0f, 0.9f)
+    val right = ((maxCol + 1).toFloat() / width.toFloat()).coerceIn(left + 0.05f, 1f)
+    val top = (minRow.toFloat() / height.toFloat()).coerceIn(0f, 0.9f)
+    val bottom = ((maxRow + 1).toFloat() / height.toFloat()).coerceIn(top + 0.05f, 1f)
+
+    val spanX = (right - left).coerceAtLeast(0.18f)
+    val spanY = (bottom - top).coerceAtLeast(0.18f)
+    val safeFill = targetFillFraction.coerceIn(0.60f, 0.90f)
+    val rawScale = min(safeFill / spanX, safeFill / spanY)
+    val trimScale = rawScale.coerceIn(1f, 1.85f)
+
+    val centerX = (left + right) * 0.5f
+    val centerY = (top + bottom) * 0.5f
+    val maxAllowedShift = ((trimScale - 1f) / (2f * trimScale)).coerceAtLeast(0f)
+    val offsetX = (0.5f - centerX).coerceIn(-maxAllowedShift, maxAllowedShift)
+    val offsetY = (0.5f - centerY).coerceIn(-maxAllowedShift, maxAllowedShift)
+
+    return CutoutOpaqueBounds(
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+        trimScale = trimScale,
+        offsetXFraction = offsetX,
+        offsetYFraction = offsetY,
+    )
+}
+
+/**
+ * Resolves [CutoutOpaqueBounds] off the main thread for standalone cutout stage framing.
+ */
+@Composable
+fun rememberCutoutOpaqueBounds(
+    imageCutoutPath: String,
+    enabled: Boolean = true,
+): CutoutOpaqueBounds {
+    val cutoutsDir = rememberCutoutsDir()
+    val safeFile = if (enabled) resolveSafeCutoutFile(cutoutsDir, imageCutoutPath) else null
+    val bounds by produceState(
+        initialValue = CutoutOpaqueBounds.IDENTITY,
+        key1 = safeFile?.absolutePath,
+        key2 = enabled,
+    ) {
+        value = if (!enabled || safeFile == null) {
+            CutoutOpaqueBounds.IDENTITY
+        } else {
+            withContext(Dispatchers.Default) {
+                val mask = CutoutAlphaSampleCache.getOrLoad(safeFile)
+                    ?: return@withContext CutoutOpaqueBounds.IDENTITY
+                computeCutoutOpaqueBoundsFromAlpha(
+                    alphas = mask.alphas,
+                    width = mask.width,
+                    height = mask.height,
+                )
+            }
+        }
+    }
+    return bounds
 }
