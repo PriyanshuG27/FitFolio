@@ -195,4 +195,47 @@ class CielabColorExtractorTest {
         assertEquals(ColorBucket.BLACK, pandaSummary.primaryColor)
         assertEquals(ColorBucket.WHITE, pandaSummary.secondaryColor)
     }
+
+    @Test
+    fun `dark espresso brown jacket stonewash mid denim olive overshirt and burgundy loafers classify accurately`() {
+        val w = 48
+        val h = 48
+        // Dark espresso brown denim jacket percentiles observed on layered outfit test: [33,25,21] / [50,37,34] / [64,50,45]
+        val espressoBrownJacket = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                espressoBrownJacket[y * w + x] = when {
+                    x < 18 -> 0xFF211915.toInt()
+                    x < 34 -> 0xFF322522.toInt()
+                    else -> 0xFF40322D.toInt()
+                }
+            }
+        }
+        val jacketSummary = CielabColorExtractor.extractColors(espressoBrownJacket, w, h)
+        assertEquals(ColorBucket.BROWN_TAN, jacketSummary.primaryColor)
+
+        // Stonewashed medium-blue wide jeans: [71,78,95] / [91,99,117] / [111,119,136]
+        val midWashJeans = IntArray(w * h)
+        for (y in 4 until h - 4) {
+            for (x in 4 until w - 4) {
+                midWashJeans[y * w + x] = when {
+                    x < 18 -> 0xFF474E5F.toInt()
+                    x < 34 -> 0xFF5B6375.toInt()
+                    else -> 0xFF6F7788.toInt()
+                }
+            }
+        }
+        val jeansSummary = CielabColorExtractor.extractColors(midWashJeans, w, h)
+        assertEquals(ColorBucket.MID_DENIM, jeansSummary.primaryColor)
+
+        // Dark olive linen overshirt & cargo pants stay Olive without slipping into Brown/Tan
+        val darkOlive = solidGridWithTransparentBg(width = w, height = h, fgArgb = 0xFF3B392C.toInt())
+        val oliveSummary = CielabColorExtractor.extractColors(darkOlive, w, h)
+        assertEquals(ColorBucket.OLIVE, oliveSummary.primaryColor)
+
+        // Oxblood burgundy leather loafers stay Maroon / Burgundy without slipping into Brown/Tan
+        val burgundyLoafers = solidGridWithTransparentBg(width = w, height = h, fgArgb = 0xFF472727.toInt())
+        val burgundySummary = CielabColorExtractor.extractColors(burgundyLoafers, w, h)
+        assertEquals(ColorBucket.MAROON_BURGUNDY, burgundySummary.primaryColor)
+    }
 }

@@ -46,6 +46,8 @@ object SegformerPostProcessor {
     const val LABEL_RIGHT_ARM = 15
     const val LABEL_BAG = 16
     const val LABEL_SCARF = 17
+    const val LABEL_LAYER = 18
+    const val LAYER_NUM_LABELS = 19
 
     const val MIN_MASK_PIXELS_128 = 96
     const val MIN_ACCESSORY_MASK_PIXELS_128 = 48
@@ -137,7 +139,8 @@ object SegformerPostProcessor {
         LABEL_BELT,
         LABEL_LEFT_SHOE,
         LABEL_RIGHT_SHOE,
-        LABEL_SCARF -> true
+        LABEL_SCARF,
+        LABEL_LAYER -> true
         else -> false
     }
 
@@ -169,7 +172,28 @@ object SegformerPostProcessor {
         SlotLabelSpec(GarmentSlot.FOOTWEAR, intArrayOf(LABEL_LEFT_SHOE, LABEL_RIGHT_SHOE)),
     )
 
+    private val LAYER_SLOT_SPECS = listOf(
+        SlotLabelSpec(GarmentSlot.LAYER, intArrayOf(LABEL_LAYER)),
+        SlotLabelSpec(GarmentSlot.TOP, intArrayOf(LABEL_UPPER_CLOTHES)),
+        SlotLabelSpec(GarmentSlot.ONE_PIECE, intArrayOf(LABEL_DRESS)),
+        SlotLabelSpec(GarmentSlot.BOTTOM, intArrayOf(LABEL_SKIRT, LABEL_PANTS)),
+        SlotLabelSpec(GarmentSlot.FOOTWEAR, intArrayOf(LABEL_LEFT_SHOE, LABEL_RIGHT_SHOE)),
+    )
+
     private val ACCESSORY_AWARE_SLOT_SPECS = listOf(
+        SlotLabelSpec(GarmentSlot.TOP, intArrayOf(LABEL_UPPER_CLOTHES)),
+        SlotLabelSpec(GarmentSlot.ONE_PIECE, intArrayOf(LABEL_DRESS)),
+        SlotLabelSpec(GarmentSlot.BOTTOM, intArrayOf(LABEL_SKIRT, LABEL_PANTS)),
+        SlotLabelSpec(GarmentSlot.FOOTWEAR, intArrayOf(LABEL_LEFT_SHOE, LABEL_RIGHT_SHOE)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_BAG)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_SCARF)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_BELT)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_HAT)),
+        SlotLabelSpec(GarmentSlot.ACCESSORY, intArrayOf(LABEL_SUNGLASSES)),
+    )
+
+    private val LAYER_AND_ACCESSORY_SLOT_SPECS = listOf(
+        SlotLabelSpec(GarmentSlot.LAYER, intArrayOf(LABEL_LAYER)),
         SlotLabelSpec(GarmentSlot.TOP, intArrayOf(LABEL_UPPER_CLOTHES)),
         SlotLabelSpec(GarmentSlot.ONE_PIECE, intArrayOf(LABEL_DRESS)),
         SlotLabelSpec(GarmentSlot.BOTTOM, intArrayOf(LABEL_SKIRT, LABEL_PANTS)),
@@ -270,16 +294,20 @@ object SegformerPostProcessor {
     fun toNormalizedNchw(sourceBitmap: Bitmap): FloatArray =
         toLetterboxedNchw(sourceBitmap, preserveAspect = false).first
 
+    private fun resolveChannelCount(logitsSize: Int, spatial: Int): Int =
+        if (logitsSize >= LAYER_NUM_LABELS * spatial) LAYER_NUM_LABELS else NUM_LABELS
+
     fun computeArgmaxLabels(logitsNchw: FloatArray): IntArray {
         val spatial = LOGIT_SIZE * LOGIT_SIZE
         require(logitsNchw.size >= NUM_LABELS * spatial) {
             "Expected ${NUM_LABELS * spatial} logits, got ${logitsNchw.size}"
         }
+        val numClasses = resolveChannelCount(logitsNchw.size, spatial)
         val labels = IntArray(spatial)
         for (pos in 0 until spatial) {
             var bestClass = 0
             var bestScore = logitsNchw[pos]
-            for (c in 1 until NUM_LABELS) {
+            for (c in 1 until numClasses) {
                 val score = logitsNchw[c * spatial + pos]
                 if (score > bestScore) {
                     bestScore = score
@@ -302,10 +330,12 @@ object SegformerPostProcessor {
         require(labelMap128.size == spatial) {
             "Expected ${LOGIT_SIZE}x$LOGIT_SIZE label map, got ${labelMap128.size}"
         }
-        val softmaxProbs = FloatArray(NUM_LABELS * spatial)
+        val supportsLayer = labelMap128.any { it == LABEL_LAYER }
+        val numClasses = if (supportsLayer) LAYER_NUM_LABELS else NUM_LABELS
+        val softmaxProbs = FloatArray(numClasses * spatial)
         for (i in 0 until spatial) {
             val c = labelMap128[i]
-            if (c in 0 until NUM_LABELS) {
+            if (c in 0 until numClasses) {
                 softmaxProbs[c * spatial + i] = 1f
             } else {
                 softmaxProbs[i] = 1f
@@ -319,6 +349,7 @@ object SegformerPostProcessor {
             minMaskPixels = minMaskPixels,
             letterbox = letterbox,
             includeAccessories = includeAccessories,
+            supportsLayer = supportsLayer,
         )
     }
 
@@ -329,17 +360,19 @@ object SegformerPostProcessor {
         minMaskPixels: Int = MIN_MASK_PIXELS_128,
         letterbox: LetterboxSpec = LetterboxSpec.FULL_FRAME,
         includeAccessories: Boolean = false,
+        extraBagExcl128: FloatArray? = null,
     ): List<SegmentedOutfitPart> {
         val spatial = LOGIT_SIZE * LOGIT_SIZE
         require(logitsNchw.size >= NUM_LABELS * spatial) {
             "Expected ${NUM_LABELS * spatial} logits, got ${logitsNchw.size}"
         }
-        val softmaxProbs = FloatArray(NUM_LABELS * spatial)
+        val numClasses = resolveChannelCount(logitsNchw.size, spatial)
+        val softmaxProbs = FloatArray(numClasses * spatial)
         val argmax = IntArray(spatial)
         for (pos in 0 until spatial) {
             var maxLogit = logitsNchw[pos]
             var bestClass = 0
-            for (c in 1 until NUM_LABELS) {
+            for (c in 1 until numClasses) {
                 val v = logitsNchw[c * spatial + pos]
                 if (v > maxLogit) {
                     maxLogit = v
@@ -348,13 +381,13 @@ object SegformerPostProcessor {
             }
             argmax[pos] = bestClass
             var expSum = 0f
-            for (c in 0 until NUM_LABELS) {
+            for (c in 0 until numClasses) {
                 val e = kotlin.math.exp((logitsNchw[c * spatial + pos] - maxLogit).coerceIn(-30f, 0f))
                 softmaxProbs[c * spatial + pos] = e
                 expSum += e
             }
             val invSum = if (expSum > 1e-6f) 1f / expSum else 1f
-            for (c in 0 until NUM_LABELS) {
+            for (c in 0 until numClasses) {
                 softmaxProbs[c * spatial + pos] *= invSum
             }
         }
@@ -366,6 +399,8 @@ object SegformerPostProcessor {
             minMaskPixels = minMaskPixels,
             letterbox = letterbox,
             includeAccessories = includeAccessories,
+            supportsLayer = numClasses == LAYER_NUM_LABELS,
+            extraBagExcl128 = extraBagExcl128,
         )
     }
 
@@ -377,12 +412,20 @@ object SegformerPostProcessor {
         minMaskPixels: Int,
         letterbox: LetterboxSpec,
         includeAccessories: Boolean,
+        supportsLayer: Boolean,
+        extraBagExcl128: FloatArray? = null,
     ): List<SegmentedOutfitPart> {
         val srcW = sourceBitmap.width
         val srcH = sourceBitmap.height
         if (srcW <= 0 || srcH <= 0) return emptyList()
 
-        val slotSpecs = if (includeAccessories) ACCESSORY_AWARE_SLOT_SPECS else BASE_SLOT_SPECS
+        val slotSpecs = when {
+            supportsLayer && includeAccessories -> LAYER_AND_ACCESSORY_SLOT_SPECS
+            supportsLayer -> LAYER_SLOT_SPECS
+            includeAccessories -> ACCESSORY_AWARE_SLOT_SPECS
+            else -> BASE_SLOT_SPECS
+        }
+        val layerIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.LAYER }
         val topIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.TOP }
         val bottomIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.BOTTOM }
         val footwearIdx = slotSpecs.indexOfFirst { it.slotHint == GarmentSlot.FOOTWEAR }
@@ -402,6 +445,7 @@ object SegformerPostProcessor {
         val validY1 = grid.validY1
 
         val rawExcl128 = FloatArray(spatial)
+        val rawBag128 = FloatArray(spatial)
         val slotFields = Array(slotSpecs.size) { FloatArray(spatial) }
         val hardSlot128 = IntArray(spatial) { -1 }
 
@@ -409,6 +453,11 @@ object SegformerPostProcessor {
             val row = y * LOGIT_SIZE
             for (x in validX0..validX1) {
                 val i = row + x
+                val segBag = softmaxProbs[LABEL_BAG * spatial + i]
+                val yoloBag = extraBagExcl128?.getOrNull(i) ?: 0f
+                val bagProb = max(segBag, yoloBag)
+                rawBag128[i] = bagProb
+
                 val bodyExcl = softmaxProbs[LABEL_HAIR * spatial + i] +
                     softmaxProbs[LABEL_FACE * spatial + i] +
                     softmaxProbs[LABEL_LEFT_LEG * spatial + i] +
@@ -416,12 +465,12 @@ object SegformerPostProcessor {
                     softmaxProbs[LABEL_LEFT_ARM * spatial + i] +
                     softmaxProbs[LABEL_RIGHT_ARM * spatial + i]
                 rawExcl128[i] = if (includeAccessories) {
-                    bodyExcl
+                    bodyExcl + yoloBag
                 } else {
                     bodyExcl +
                         softmaxProbs[LABEL_HAT * spatial + i] +
                         softmaxProbs[LABEL_SUNGLASSES * spatial + i] +
-                        softmaxProbs[LABEL_BAG * spatial + i] +
+                        bagProb +
                         softmaxProbs[LABEL_SCARF * spatial + i]
                 }
 
@@ -488,6 +537,16 @@ object SegformerPostProcessor {
             totalCloth128[i] = total
         }
         val smoothExcl128 = gaussianSmooth128(rawExcl128)
+        val layerProtoLab = if (supportsLayer && layerIdx >= 0) {
+            estimateSlotMedianLab128(slotFields[layerIdx], guideRgb128, minProb = 0.62f, minCount = 24)
+        } else {
+            null
+        }
+        val topProtoLab = if (supportsLayer && topIdx >= 0) {
+            estimateSlotMedianLab128(slotFields[topIdx], guideRgb128, minProb = 0.56f, minCount = 14)
+        } else {
+            null
+        }
 
         val parts = ArrayList<SegmentedOutfitPart>(slotSpecs.size)
         val contentScaleX = grid.contentScaleX
@@ -521,10 +580,12 @@ object SegformerPostProcessor {
                 }
             }
 
-            val effectiveMinPixels = if (spec.slotHint == GarmentSlot.ACCESSORY) {
-                min(minMaskPixels, max(MIN_ACCESSORY_MASK_PIXELS_128, minMaskPixels / 2))
-            } else {
-                minMaskPixels
+            val effectiveMinPixels = when {
+                spec.slotHint == GarmentSlot.ACCESSORY ->
+                    min(minMaskPixels, max(MIN_ACCESSORY_MASK_PIXELS_128, minMaskPixels / 2))
+                supportsLayer && spec.slotHint == GarmentSlot.TOP ->
+                    min(minMaskPixels, max(MIN_ACCESSORY_MASK_PIXELS_128, minMaskPixels / 2))
+                else -> minMaskPixels
             }
             if (count < effectiveMinPixels) continue
             if ((maxX - minX + 1) < MIN_MASK_SPAN_128 || (maxY - minY + 1) < MIN_MASK_SPAN_128) continue
@@ -554,6 +615,9 @@ object SegformerPostProcessor {
 
             // 1. 3x3 Color-guided Joint Bilateral Upsampling + Foreground Mask edge snapping
             val rawAlphas = FloatArray(cropW * cropH)
+            val jbuSlotBuf = FloatArray(cropW * cropH)
+            val jbuOtherBuf = FloatArray(cropW * cropH)
+            val jbuBagBuf = FloatArray(cropW * cropH)
             for (cy in 0 until cropH) {
                 val sy = top + cy
                 val gy = (contentOffY128 + ((sy.toFloat() + 0.5f) / srcH.toFloat()) * contentScaleY - 0.5f)
@@ -580,6 +644,7 @@ object SegformerPostProcessor {
                     var wSlot = 0f
                     var wExcl = 0f
                     var wOther = 0f
+                    var wBag = 0f
 
                     val nyStart = max(validY0, cy128 - 1)
                     val nyEnd = min(validY1, cy128 + 1)
@@ -605,6 +670,7 @@ object SegformerPostProcessor {
                             wSlot += w * smoothSlot128[nIdx]
                             wExcl += w * smoothExcl128[nIdx]
                             wOther += w * smoothOther128[nIdx]
+                            wBag += w * rawBag128[nIdx]
                         }
                     }
 
@@ -612,6 +678,10 @@ object SegformerPostProcessor {
                     val gSlot = wSlot * invW
                     val gExcl = wExcl * invW
                     val gOther = wOther * invW
+                    val gBag = wBag * invW
+                    jbuSlotBuf[dstRow + cx] = gSlot
+                    jbuOtherBuf[dstRow + cx] = gOther
+                    jbuBagBuf[dstRow + cx] = gBag
 
                     rawAlphas[dstRow + cx] = if (hasFg) {
                         val totalSubject = gSlot + gExcl * 1.15f + gOther * 0.90f
@@ -646,6 +716,26 @@ object SegformerPostProcessor {
                         outBuffer[dstRow + cx] = (alpha shl 24) or rgb
                     }
                 }
+            }
+
+            // Stage B0: High-resolution semantic color/chroma boundary refinement,
+            // bag strap rim & small matching-color hole repair, and center necklace bib cleanup.
+            if (supportsLayer || rawBag128.any { it >= 0.25f }) {
+                refineCutoutSemanticColors(
+                    argbPixels = outBuffer,
+                    srcPixels = srcPixels,
+                    srcW = srcW,
+                    cropLeft = left,
+                    cropTop = top,
+                    cropW = cropW,
+                    cropH = cropH,
+                    slotHint = spec.slotHint,
+                    jbuSlot = jbuSlotBuf,
+                    jbuOther = jbuOtherBuf,
+                    jbuBag = jbuBagBuf,
+                    layerProtoLab = layerProtoLab,
+                    topProtoLab = topProtoLab,
+                )
             }
 
             // Stage B: Post-JBU 8-CC denoising + slot-aware & CIELAB coherence island cleanup
@@ -995,11 +1085,16 @@ object SegformerPostProcessor {
                 else -> {
                     val overlapFrac = verticalOverlapFraction(main, comp)
                     val deltaESq = comp.toLab().squaredDistanceTo(mainLab)
-                    // Keep open-front jackets/lapels (high vertical overlap + matching CIELAB), drop stray mismatched islands
-                    val sameGarmentPanel = comp.area >= (main.area * 0.25f) &&
-                        overlapFrac >= 0.35f &&
-                        deltaESq <= POST_JBU_COLOR_OUTLIER_DELTA_E_SQ
-                    !sameGarmentPanel && (overlapFrac < 0.25f || deltaESq > POST_JBU_COLOR_OUTLIER_DELTA_E_SQ)
+                    val minAreaRatio = if (slotHint == GarmentSlot.LAYER) 0.12f else 0.25f
+                    val minOverlap = if (slotHint == GarmentSlot.LAYER) 0.22f else 0.35f
+                    val maxColorDistSq = if (slotHint == GarmentSlot.LAYER) 780.0 else POST_JBU_COLOR_OUTLIER_DELTA_E_SQ
+                    val keepOverlapThresh = if (slotHint == GarmentSlot.LAYER) 0.18f else 0.25f
+                    // Keep open-front jackets/lapels (vertical overlap + matching CIELAB) even when split by bag straps or inner layers
+                    val sameGarmentPanel = comp.area >= (main.area * minAreaRatio) &&
+                        overlapFrac >= minOverlap &&
+                        deltaESq <= maxColorDistSq
+                    val floatingPendant = comp.area < (main.area * 0.042f).toInt() && !sameGarmentPanel
+                    floatingPendant || (!sameGarmentPanel && (overlapFrac < keepOverlapThresh || deltaESq > maxColorDistSq))
                 }
             }
             if (shouldDrop) {
@@ -1035,7 +1130,7 @@ object SegformerPostProcessor {
         for (i in 0 until spatial) {
             val c = labelMap128[i]
             when (c) {
-                LABEL_UPPER_CLOTHES, LABEL_SCARF -> upperCount++
+                LABEL_UPPER_CLOTHES, LABEL_LAYER, LABEL_SCARF -> upperCount++
                 LABEL_DRESS -> dressCount++
                 LABEL_SKIRT, LABEL_PANTS -> lowerCount++
                 LABEL_LEFT_SHOE, LABEL_RIGHT_SHOE -> shoesCount++
@@ -1067,7 +1162,7 @@ object SegformerPostProcessor {
             if (hasClothingMask) {
                 val allowed = when (dominantGroup) {
                     LABEL_DRESS -> c == LABEL_DRESS || c == LABEL_BELT || c == LABEL_SCARF
-                    LABEL_UPPER_CLOTHES -> c == LABEL_UPPER_CLOTHES || c == LABEL_BELT || c == LABEL_SCARF
+                    LABEL_UPPER_CLOTHES -> c == LABEL_UPPER_CLOTHES || c == LABEL_LAYER || c == LABEL_BELT || c == LABEL_SCARF
                     LABEL_PANTS -> c == LABEL_PANTS || c == LABEL_SKIRT || c == LABEL_BELT
                     LABEL_LEFT_SHOE -> c == LABEL_LEFT_SHOE || c == LABEL_RIGHT_SHOE
                     else -> isClothingLabel(c)
@@ -1165,7 +1260,355 @@ object SegformerPostProcessor {
         return hasClothingMask
     }
 
-    private fun buildGuideRgb128FromBitmap(
+    private fun estimateSlotMedianLab128(
+        probField: FloatArray,
+        guideRgb128: IntArray,
+        minProb: Float,
+        minCount: Int,
+    ): CielabColorExtractor.LabColor? {
+        val ls = ArrayList<Double>(256)
+        val as_ = ArrayList<Double>(256)
+        val bs = ArrayList<Double>(256)
+        for (i in probField.indices) {
+            if (probField[i] >= minProb) {
+                val rgb = guideRgb128[i]
+                val lab = CielabColorExtractor.rgbToLab(
+                    ((rgb ushr 16) and 0xFF).toDouble(),
+                    ((rgb ushr 8) and 0xFF).toDouble(),
+                    (rgb and 0xFF).toDouble(),
+                )
+                ls.add(lab.l)
+                as_.add(lab.a)
+                bs.add(lab.b)
+            }
+        }
+        if (ls.size < minCount) return null
+        ls.sort()
+        as_.sort()
+        bs.sort()
+        val mid = ls.size / 2
+        return CielabColorExtractor.LabColor(ls[mid], as_[mid], bs[mid])
+    }
+
+    private fun refineCutoutSemanticColors(
+        argbPixels: IntArray,
+        srcPixels: IntArray,
+        srcW: Int,
+        cropLeft: Int,
+        cropTop: Int,
+        cropW: Int,
+        cropH: Int,
+        slotHint: GarmentSlot,
+        jbuSlot: FloatArray,
+        jbuOther: FloatArray,
+        jbuBag: FloatArray,
+        layerProtoLab: CielabColorExtractor.LabColor?,
+        topProtoLab: CielabColorExtractor.LabColor?,
+    ) {
+        if (cropW <= 4 || cropH <= 4 || slotHint == GarmentSlot.ACCESSORY) return
+        val total = cropW * cropH
+        val labL = DoubleArray(total)
+        val labA = DoubleArray(total)
+        val labB = DoubleArray(total)
+        val coreIndices = IntArray(total)
+        var coreCount = 0
+
+        for (i in 0 until total) {
+            val a = (argbPixels[i] ushr 24) and 0xFF
+            if (a <= 24) continue
+            val lab = CielabColorExtractor.rgbToLab(
+                ((argbPixels[i] ushr 16) and 0xFF).toDouble(),
+                ((argbPixels[i] ushr 8) and 0xFF).toDouble(),
+                (argbPixels[i] and 0xFF).toDouble(),
+            )
+            labL[i] = lab.l
+            labA[i] = lab.a
+            labB[i] = lab.b
+            if (a >= 165 && jbuSlot[i] >= 0.64f && jbuBag[i] < 0.16f && jbuOther[i] < 0.18f) {
+                coreIndices[coreCount++] = i
+            }
+        }
+        if (coreCount < 48) return
+
+        val coreLs = DoubleArray(coreCount) { labL[coreIndices[it]] }
+        val coreAs = DoubleArray(coreCount) { labA[coreIndices[it]] }
+        val coreBs = DoubleArray(coreCount) { labB[coreIndices[it]] }
+        coreLs.sort(); coreAs.sort(); coreBs.sort()
+        val gLab = CielabColorExtractor.LabColor(coreLs[coreCount / 2], coreAs[coreCount / 2], coreBs[coreCount / 2])
+
+        val coreDeSq = DoubleArray(coreCount)
+        val coreAbSq = DoubleArray(coreCount)
+        var minCoreX = cropW; var maxCoreX = -1
+        var minCoreY = cropH; var maxCoreY = -1
+        for (k in 0 until coreCount) {
+            val idx = coreIndices[k]
+            val dl = labL[idx] - gLab.l
+            val da = labA[idx] - gLab.a
+            val db = labB[idx] - gLab.b
+            coreDeSq[k] = dl * dl + da * da + db * db
+            coreAbSq[k] = da * da + db * db
+            val cx = idx % cropW
+            val cy = idx / cropW
+            if (cx < minCoreX) minCoreX = cx
+            if (cx > maxCoreX) maxCoreX = cx
+            if (cy < minCoreY) minCoreY = cy
+            if (cy > maxCoreY) maxCoreY = cy
+        }
+        coreDeSq.sort(); coreAbSq.sort()
+        val coreSpread = kotlin.math.sqrt(coreDeSq[((coreCount - 1) * 85) / 100])
+        val coreAbSpread = kotlin.math.sqrt(coreAbSq[((coreCount - 1) * 85) / 100])
+        val colorLimit = max(22.0, coreSpread * 2.0)
+        val colorLimitSq = colorLimit * colorLimit
+
+        val bagDilateR = max(2, min(cropW, cropH) / 210)
+        val bagStrict = BooleanArray(total)
+        for (y in 0 until cropH) {
+            val rowOff = y * cropW
+            for (x in 0 until cropW) {
+                val i = rowOff + x
+                val b = jbuBag[i]
+                if (b >= 0.24f) bagStrict[i] = true
+                if (b >= 0.40f) {
+                    val y0 = max(0, y - bagDilateR); val y1 = min(cropH - 1, y + bagDilateR)
+                    val x0 = max(0, x - bagDilateR); val x1 = min(cropW - 1, x + bagDilateR)
+                    for (ny in y0..y1) {
+                        val nRow = ny * cropW
+                        for (nx in x0..x1) bagStrict[nRow + nx] = true
+                    }
+                }
+            }
+        }
+
+        val checkLayerVsTop = slotHint == GarmentSlot.LAYER &&
+            topProtoLab != null &&
+            gLab.squaredDistanceTo(topProtoLab) >= 400.0
+        val checkLayerChroma = slotHint == GarmentSlot.LAYER &&
+            topProtoLab != null &&
+            chromaSq(gLab.a, gLab.b, topProtoLab.a, topProtoLab.b) >= 144.0
+        val chromaLimit = max(6.5, coreAbSpread * 1.2)
+        val checkTopVsLayer = slotHint == GarmentSlot.TOP &&
+            layerProtoLab != null &&
+            gLab.squaredDistanceTo(layerProtoLab) >= 400.0
+        val strapLimitSq = max(28.0, coreSpread * 2.35).let { it * it }
+        val innerBibLimitSq = max(30.0, coreSpread * 2.6).let { it * it }
+
+        for (i in 0 until total) {
+            val a = (argbPixels[i] ushr 24) and 0xFF
+            if (a <= 24) continue
+            val dl = labL[i] - gLab.l
+            val da = labA[i] - gLab.a
+            val db = labB[i] - gLab.b
+            val dGarmSq = dl * dl + da * da + db * db
+            val dAbGarmSq = da * da + db * db
+
+            var erase = bagStrict[i] || (jbuBag[i] > 0.04f && dGarmSq > colorLimitSq)
+            if (!erase) {
+                when (slotHint) {
+                    GarmentSlot.LAYER -> {
+                        if (checkLayerVsTop) {
+                            val dtSq = distSq(labL[i], labA[i], labB[i], topProtoLab)
+                            if (dtSq * 3.24 < dGarmSq && dtSq <= 576.0 && dGarmSq >= 324.0) erase = true
+                        }
+                        if (!erase && checkLayerChroma) {
+                            val dtAbSq = chromaSq(labA[i], labB[i], topProtoLab.a, topProtoLab.b)
+                            if (dtAbSq * 3.24 < dAbGarmSq && dtAbSq <= chromaLimit * chromaLimit && dAbGarmSq >= 72.25) {
+                                erase = true
+                            }
+                        }
+                        if (!erase && coreSpread < 20.0 && dGarmSq > strapLimitSq && (dAbGarmSq >= 196.0 || dl > 18.0)) {
+                            erase = true
+                        }
+                    }
+                    GarmentSlot.TOP -> {
+                        if (checkTopVsLayer) {
+                            val dlSq = distSq(labL[i], labA[i], labB[i], layerProtoLab)
+                            if (dlSq * 3.24 < dGarmSq && dlSq <= 484.0 && dGarmSq >= 324.0) erase = true
+                        }
+                        if (!erase && coreSpread < 14.0 && dGarmSq > innerBibLimitSq) {
+                            erase = true
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            if (erase) argbPixels[i] = Color.TRANSPARENT
+        }
+
+        if (slotHint != GarmentSlot.FOOTWEAR) {
+            fillSmallMatchingHoles(
+                argbPixels = argbPixels,
+                srcPixels = srcPixels,
+                srcW = srcW,
+                cropLeft = cropLeft,
+                cropTop = cropTop,
+                cropW = cropW,
+                cropH = cropH,
+                bagStrict = bagStrict,
+                gLab = gLab,
+                colorLimitSq = colorLimitSq,
+            )
+        }
+        if (slotHint == GarmentSlot.LAYER && maxCoreX > minCoreX && maxCoreY > minCoreY) {
+            stripOpenFrontCenterNeckJewelry(
+                argbPixels = argbPixels,
+                cropW = cropW,
+                cropH = cropH,
+                x0 = minCoreX,
+                y0 = minCoreY,
+                x1 = maxCoreX,
+                y1 = maxCoreY,
+            )
+        }
+    }
+
+    private fun fillSmallMatchingHoles(
+        argbPixels: IntArray,
+        srcPixels: IntArray,
+        srcW: Int,
+        cropLeft: Int,
+        cropTop: Int,
+        cropW: Int,
+        cropH: Int,
+        bagStrict: BooleanArray,
+        gLab: CielabColorExtractor.LabColor,
+        colorLimitSq: Double,
+    ) {
+        val total = cropW * cropH
+        val exterior = BooleanArray(total)
+        val queue = IntArray(total)
+        var qh = 0; var qt = 0
+        fun enqueueIfOpen(idx: Int) {
+            if (((argbPixels[idx] ushr 24) and 0xFF) <= 24 && !exterior[idx]) {
+                exterior[idx] = true
+                queue[qt++] = idx
+            }
+        }
+        for (x in 0 until cropW) {
+            enqueueIfOpen(x)
+            enqueueIfOpen((cropH - 1) * cropW + x)
+        }
+        for (y in 1 until cropH - 1) {
+            enqueueIfOpen(y * cropW)
+            enqueueIfOpen(y * cropW + (cropW - 1))
+        }
+        while (qh < qt) {
+            val cur = queue[qh++]
+            val x = cur % cropW
+            val y = cur / cropW
+            if (x > 0) enqueueIfOpen(cur - 1)
+            if (x + 1 < cropW) enqueueIfOpen(cur + 1)
+            if (y > 0) enqueueIfOpen(cur - cropW)
+            if (y + 1 < cropH) enqueueIfOpen(cur + cropW)
+        }
+        var fgCount = 0
+        for (p in argbPixels) if (((p ushr 24) and 0xFF) > 24) fgCount++
+        val maxHole = max(25, (fgCount * 0.006f).toInt())
+        val visited = BooleanArray(total)
+        val holeQueue = IntArray(total)
+        for (start in 0 until total) {
+            if (exterior[start] || visited[start] || ((argbPixels[start] ushr 24) and 0xFF) > 24 || bagStrict[start]) continue
+            var hq = 0; var ht = 0
+            visited[start] = true
+            holeQueue[ht++] = start
+            var touchesBag = false
+            var sumDeSq = 0.0
+            while (hq < ht) {
+                val cur = holeQueue[hq++]
+                if (bagStrict[cur]) touchesBag = true
+                val sx = cropLeft + (cur % cropW)
+                val sy = cropTop + (cur / cropW)
+                val rgb = srcPixels[sy * srcW + sx]
+                val lab = CielabColorExtractor.rgbToLab(
+                    ((rgb ushr 16) and 0xFF).toDouble(),
+                    ((rgb ushr 8) and 0xFF).toDouble(),
+                    (rgb and 0xFF).toDouble(),
+                )
+                sumDeSq += distSq(lab.l, lab.a, lab.b, gLab)
+                val x = cur % cropW; val y = cur / cropW
+                if (x > 0) { val n = cur - 1; if (!exterior[n] && !visited[n] && ((argbPixels[n] ushr 24) and 0xFF) <= 24) { visited[n] = true; holeQueue[ht++] = n } }
+                if (x + 1 < cropW) { val n = cur + 1; if (!exterior[n] && !visited[n] && ((argbPixels[n] ushr 24) and 0xFF) <= 24) { visited[n] = true; holeQueue[ht++] = n } }
+                if (y > 0) { val n = cur - cropW; if (!exterior[n] && !visited[n] && ((argbPixels[n] ushr 24) and 0xFF) <= 24) { visited[n] = true; holeQueue[ht++] = n } }
+                if (y + 1 < cropH) { val n = cur + cropW; if (!exterior[n] && !visited[n] && ((argbPixels[n] ushr 24) and 0xFF) <= 24) { visited[n] = true; holeQueue[ht++] = n } }
+            }
+            if (!touchesBag && ht <= maxHole && (sumDeSq / ht) <= minOf(400.0, colorLimitSq)) {
+                for (k in 0 until ht) {
+                    val idx = holeQueue[k]
+                    val sx = cropLeft + (idx % cropW)
+                    val sy = cropTop + (idx / cropW)
+                    argbPixels[idx] = (0xFF shl 24) or (srcPixels[sy * srcW + sx] and 0x00FFFFFF)
+                }
+            }
+        }
+    }
+
+    private fun stripOpenFrontCenterNeckJewelry(
+        argbPixels: IntArray,
+        cropW: Int,
+        cropH: Int,
+        x0: Int,
+        y0: Int,
+        x1: Int,
+        y1: Int,
+    ) {
+        val gw = x1 - x0 + 1
+        val gh = y1 - y0 + 1
+        val midX0 = (x0 + (gw * 0.42f).toInt()).coerceIn(0, cropW - 1)
+        val midX1 = (x0 + (gw * 0.58f).toInt()).coerceIn(midX0, cropW - 1)
+        val midY0 = (y0 + (gh * 0.40f).toInt()).coerceIn(0, cropH - 1)
+        val midY1 = (y0 + (gh * 0.78f).toInt()).coerceIn(midY0, cropH - 1)
+        var midHits = 0
+        var midTotal = 0
+        for (y in midY0..midY1) {
+            val row = y * cropW
+            for (x in midX0..midX1) {
+                midTotal++
+                if (((argbPixels[row + x] ushr 24) and 0xFF) > 24) midHits++
+            }
+        }
+        if (midTotal <= 0 || midHits.toFloat() / midTotal >= 0.20f) return
+
+        val cutY = (y0 + max(8, (gh * 0.08f).toInt())).coerceIn(0, cropH - 1)
+        val comps = extractConnectedComponents(
+            stride = cropW,
+            totalHeight = cropH,
+            x0 = 0,
+            y0 = cutY,
+            x1 = cropW - 1,
+            y1 = cropH - 1,
+            isActive = { idx -> ((argbPixels[idx] ushr 24) and 0xFF) > 24 },
+            rgbAt = { idx -> argbPixels[idx] },
+        )
+        if (comps.size <= 1) return
+        val mainArea = comps[0].area
+        val cxA = x0 + (gw * 0.36f).toInt()
+        val cxB = x0 + (gw * 0.64f).toInt()
+        val maxYCenter = y0 + (gh * 0.38f).toInt()
+        for (i in 1 until comps.size) {
+            val c = comps[i]
+            if (c.area >= max(180, (mainArea * 0.05f).toInt()) || c.maxY > maxYCenter) continue
+            var minX = cropW; var maxX = -1
+            for (cell in c.cells) {
+                val x = cell % cropW
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+            }
+            if (minX >= cxA && maxX <= cxB) {
+                for (cell in c.cells) argbPixels[cell] = Color.TRANSPARENT
+            }
+        }
+    }
+
+    private fun distSq(l: Double, a: Double, b: Double, ref: CielabColorExtractor.LabColor): Double {
+        val dl = l - ref.l; val da = a - ref.a; val db = b - ref.b
+        return dl * dl + da * da + db * db
+    }
+
+    private fun chromaSq(a1: Double, b1: Double, a2: Double, b2: Double): Double {
+        val da = a1 - a2; val db = b1 - b2
+        return da * da + db * db
+    }
+
+    internal fun buildGuideRgb128FromBitmap(
         sourceBitmap: Bitmap,
         letterbox: LetterboxSpec,
     ): IntArray {

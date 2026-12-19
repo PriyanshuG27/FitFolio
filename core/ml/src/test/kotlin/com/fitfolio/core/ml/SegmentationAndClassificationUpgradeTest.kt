@@ -16,13 +16,19 @@ import com.fitfolio.core.ml.classifier.VisualClassificationHints
 import com.fitfolio.core.ml.edgeai.DefaultEdgeAiAdvisor
 import com.fitfolio.core.ml.edgeai.EdgeAiCapabilityProbe
 import com.fitfolio.core.ml.edgeai.OnDeviceGenAiClient
+import com.fitfolio.core.ml.ingestion.DetectedPhotoKind
+import com.fitfolio.core.ml.ingestion.PhotoKindClassifier
 import com.fitfolio.core.ml.models.DefaultModelManager
 import com.fitfolio.core.ml.models.ModelCatalog
 import com.fitfolio.core.ml.models.ModelDownloadState
 import com.fitfolio.core.ml.models.ModelFileDownloader
 import com.fitfolio.core.ml.models.ModelKind
 import com.fitfolio.core.ml.segmentation.LumenCutoutPostProcessor
+import com.fitfolio.core.ml.segmentation.OrtSegformerOutfitSegmenter
+import com.fitfolio.core.ml.segmentation.SegformerB3Mapper
 import com.fitfolio.core.ml.segmentation.SegformerPostProcessor
+import com.fitfolio.core.ml.segmentation.SegmentedOutfitPart
+import com.fitfolio.core.ml.segmentation.YoloSegPostProcessor
 import com.fitfolio.core.ml.vision.CutoutVisualDescriptors
 import com.fitfolio.core.ml.vision.FashionSigLipPreprocessor
 import com.fitfolio.core.model.ColorBucket
@@ -723,6 +729,168 @@ class SegmentationAndClassificationUpgradeTest {
         } finally {
             parts.forEach { it.cutoutBitmap.recycle() }
         }
+    }
+
+    @Test
+    fun `segformerB3 color aware layer extraction keeps symmetric open jacket and separates grey hoodie from green vest`() {
+        val w = 256
+        val h = 256
+        val side = SegformerPostProcessor.LOGIT_SIZE
+        val spatial = side * side
+        val greenVestRgb = Color.rgb(73, 85, 71)
+        val greyHoodieRgb = Color.rgb(164, 163, 161)
+
+        // Vest sits on chest flanks x=[34..47] & x=[80..93], y=[28..76];
+        // grey hoodie occupies center chest x=[50..77] plus exposed outer sleeves x=[18..33] & x=[94..109], plus hood y=[10..27]
+        val srcBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        srcBmp.eraseColor(Color.WHITE)
+        val canvas = Canvas(srcBmp)
+        val paint = Paint()
+        paint.color = greyHoodieRgb
+        // Hoodie torso + hood + left/right sleeves (scale x2 from 128 -> 256)
+        canvas.drawRect(98f, 56f, 158f, 154f, paint)
+        canvas.drawRect(94f, 20f, 162f, 56f, paint)
+        canvas.drawRect(36f, 64f, 68f, 150f, paint)
+        canvas.drawRect(188f, 64f, 220f, 150f, paint)
+        paint.color = greenVestRgb
+        canvas.drawRect(68f, 56f, 96f, 154f, paint)
+        canvas.drawRect(160f, 56f, 188f, 154f, paint)
+
+        val logits47 = FloatArray(SegformerB3Mapper.B3_NUM_LABELS * spatial) { -8f }
+        for (y in 0 until side) {
+            for (x in 0 until side) {
+                val pos = y * side + x
+                val inLeftVest = x in 34..47 && y in 28..76
+                val inRightVest = x in 80..93 && y in 28..76
+                val inCenterHoodie = x in 49..78 && y in 28..76
+                val inHood = x in 47..80 && y in 10..27
+                val inLeftSleeve = x in 18..33 && y in 32..74
+                val inRightSleeve = x in 94..109 && y in 32..74
+                val cls = when {
+                    inLeftVest || inRightVest -> 5 // jacket/vest
+                    inCenterHoodie -> 2 // inner top/hoodie
+                    inHood -> 28 // hood adjacent to vest & hoodie
+                    inLeftSleeve || inRightSleeve -> 32 // exposed grey sleeves next to vest
+                    else -> 0 // background
+                }
+                logits47[cls * spatial + pos] = 9f
+            }
+        }
+
+        val guideRgb128 = SegformerPostProcessor.buildGuideRgb128FromBitmap(
+            srcBmp,
+            SegformerPostProcessor.LetterboxSpec.FULL_FRAME,
+        )
+        val canonical19 = SegformerB3Mapper.project47LogitsToCanonical19WithLayer(logits47, guideRgb128)
+        assertEquals(SegformerPostProcessor.LAYER_NUM_LABELS * spatial, canonical19.size)
+
+        val parts = SegformerPostProcessor.extractSmoothParts(
+            sourceBitmap = srcBmp,
+            logitsNchw = canonical19,
+            includeAccessories = false,
+        )
+        srcBmp.recycle()
+        try {
+            val layer = parts.find { it.slotHint == GarmentSlot.LAYER }
+            val top = parts.find { it.slotHint == GarmentSlot.TOP }
+            assertNotNull("Expected open green vest as GarmentSlot.LAYER", layer)
+            assertNotNull("Expected inner grey hoodie as GarmentSlot.TOP", top)
+            // Symmetric vest must span BOTH left and right flanks (~68..188 out of 256)
+            assertTrue(
+                "Open vest LAYER must keep both left & right panels, width=${layer!!.boundingBoxRight - layer.boundingBoxLeft}",
+                (layer.boundingBoxRight - layer.boundingBoxLeft) >= 100,
+            )
+            // Grey hoodie sleeves + hood stay routed to TOP (~36..220 out of 256), never merged into green vest
+            assertTrue(
+                "Grey hoodie TOP must keep its sleeves across vest width, width=${top!!.boundingBoxRight - top.boundingBoxLeft}",
+                (top.boundingBoxRight - top.boundingBoxLeft) >= 150,
+            )
+        } finally {
+            parts.forEach { it.cutoutBitmap.recycle() }
+        }
+    }
+
+    @Test
+    fun `ortSegmenter repairs halfCut yolo layer with symmetric segformer layer and preserves occluded inner tank`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = StoragePaths.fromContext(context, databaseName = "fusion_test.db").apply { ensureDirectories() }
+        val manager = DefaultModelManager(
+            context = context,
+            storagePaths = storage,
+            downloader = ModelFileDownloader(storage, OkHttpClient()),
+        )
+        val segmenter = OrtSegformerOutfitSegmenter(manager)
+
+        fun dummyPart(slot: GarmentSlot, l: Int, t: Int, r: Int, b: Int, px: Int): SegmentedOutfitPart {
+            val bmp = Bitmap.createBitmap((r - l).coerceAtLeast(16), (b - t).coerceAtLeast(16), Bitmap.Config.ARGB_8888)
+            return SegmentedOutfitPart(slot, bmp, l, t, r, b, px)
+        }
+
+        val yoloHalfParts = listOf(
+            // YOLO famously detects only left half of open brown jacket [106..297]
+            dummyPart(GarmentSlot.LAYER, 106, 40, 297, 390, 42_000),
+            dummyPart(GarmentSlot.TOP, 220, 85, 340, 280, 12_000),
+            dummyPart(GarmentSlot.BOTTOM, 130, 385, 445, 960, 180_000),
+        )
+        assertTrue(segmenter.yoloNeedsUpperOrLayerRepair(yoloHalfParts))
+
+        val segformerParts = listOf(
+            // SegFormer-B3 recovers full symmetrical left+right panels [105..495]
+            dummyPart(GarmentSlot.LAYER, 105, 40, 495, 395, 62_000),
+            dummyPart(GarmentSlot.TOP, 225, 85, 335, 280, 10_000), // 5.5% of wide pants area
+            dummyPart(GarmentSlot.BOTTOM, 135, 390, 440, 955, 170_000),
+        )
+        val fused = segmenter.fuseYoloAndSegformerParts(yoloHalfParts, segformerParts)
+        try {
+            val fusedLayer = fused.first { it.slotHint == GarmentSlot.LAYER }
+            assertEquals(105, fusedLayer.boundingBoxLeft)
+            assertEquals(495, fusedLayer.boundingBoxRight)
+            val fusedBottom = fused.first { it.slotHint == GarmentSlot.BOTTOM }
+            assertEquals(130, fusedBottom.boundingBoxLeft) // YOLO pants preserved cleanly
+
+            // Verify PhotoKindClassifier preserves occluded small inner tank alongside open LAYER + wide jeans
+            val decision = PhotoKindClassifier.classify(fused, imageWidth = 576, imageHeight = 1024)
+            assertEquals(DetectedPhotoKind.OUTFIT_PHOTO, decision.kind)
+            assertTrue(
+                "Occluded inner tank (5.5% of wide pants) must stay when GarmentSlot.LAYER is present",
+                decision.selectedOutfitParts.any { it.slotHint == GarmentSlot.TOP },
+            )
+            assertTrue(decision.selectedOutfitParts.any { it.slotHint == GarmentSlot.LAYER })
+            assertTrue(decision.selectedOutfitParts.any { it.slotHint == GarmentSlot.BOTTOM })
+        } finally {
+            fused.forEach { if (!it.cutoutBitmap.isRecycled) it.cutoutBitmap.recycle() }
+        }
+    }
+
+    @Test
+    fun `yoloHighConfBagMask ignores weak boxes and projects confident crossbody bag`() {
+        val out0 = FloatArray(YoloSegPostProcessor.NUM_BOX_FEATURES * YoloSegPostProcessor.NUM_ANCHORS)
+        val protos = FloatArray(YoloSegPostProcessor.PROTO_CHANNELS * YoloSegPostProcessor.PROTO_SIZE * YoloSegPostProcessor.PROTO_SIZE)
+        val protoPlane = YoloSegPostProcessor.PROTO_SIZE * YoloSegPostProcessor.PROTO_SIZE
+        // Anchor 0: weak bag (0.399 < 0.52) -> must return null
+        out0[0] = 390f; out0[YoloSegPostProcessor.NUM_ANCHORS] = 200f
+        out0[2 * YoloSegPostProcessor.NUM_ANCHORS] = 90f; out0[3 * YoloSegPostProcessor.NUM_ANCHORS] = 160f
+        out0[(4 + 12) * YoloSegPostProcessor.NUM_ANCHORS] = 0.399f
+        out0[(4 + YoloSegPostProcessor.NUM_CLASSES) * YoloSegPostProcessor.NUM_ANCHORS] = 4f
+        for (p in 0 until protoPlane) protos[p] = 2f
+
+        val nullMask = YoloSegPostProcessor.extractHighConfBagMask128(
+            output0 = out0,
+            protos = protos,
+            yoloLetterbox = YoloSegPostProcessor.LetterboxTransform.FULL_FRAME,
+        )
+        assertNull("Low-confidence YOLO bag (<0.52) must not blot shoulders", nullMask)
+
+        // Elevate confidence to 0.76 -> projects clean bag mask onto 128x128 grid
+        out0[(4 + 12) * YoloSegPostProcessor.NUM_ANCHORS] = 0.76f
+        val bagMask = YoloSegPostProcessor.extractHighConfBagMask128(
+            output0 = out0,
+            protos = protos,
+            yoloLetterbox = YoloSegPostProcessor.LetterboxTransform.FULL_FRAME,
+        )
+        assertNotNull(bagMask)
+        assertEquals(SegformerPostProcessor.LOGIT_SIZE * SegformerPostProcessor.LOGIT_SIZE, bagMask!!.size)
+        assertTrue("Confident YOLO bag mask must project positive cells inside box", bagMask.any { it >= 0.8f })
     }
 
     private fun orthogonalUnitVector(matrix: FloatArray, rows: Int, dim: Int): FloatArray {

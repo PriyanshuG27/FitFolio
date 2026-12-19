@@ -278,28 +278,8 @@ object YoloSegPostProcessor {
                 unionT = min(unionT, det.top640)
                 unionR = max(unionR, det.right640)
                 unionB = max(unionB, det.bottom640)
-
-                val px1 = floor(det.left640 * 0.25f).toInt().coerceIn(0, PROTO_SIZE - 1)
-                val py1 = floor(det.top640 * 0.25f).toInt().coerceIn(0, PROTO_SIZE - 1)
-                val px2 = kotlin.math.ceil(det.right640 * 0.25f).toInt().coerceIn(px1, PROTO_SIZE - 1)
-                val py2 = kotlin.math.ceil(det.bottom640 * 0.25f).toInt().coerceIn(py1, PROTO_SIZE - 1)
-                val coeffs = det.maskCoeffs
-
-                for (py in py1..py2) {
-                    val rowOff = py * PROTO_SIZE
-                    for (px in px1..px2) {
-                        val pos = rowOff + px
-                        var dot = 0f
-                        for (c in 0 until PROTO_CHANNELS) {
-                            dot += coeffs[c] * protos[c * protoPlane + pos]
-                        }
-                        val prob = 1f / (1f + exp((-dot).coerceIn(-16f, 16f)))
-                        if (prob > mask160[pos]) {
-                            mask160[pos] = prob
-                        }
-                    }
-                }
             }
+            projectDetectionsToMask160(group = group, protos = protos, dstMask160 = mask160)
 
             // Convert 640 letterbox bounding box to source pixel bounds + safety pad
             val contentW = max(1f, letterbox.contentW)
@@ -457,6 +437,95 @@ object YoloSegPostProcessor {
         val t = ((v - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
         val smooth = t * t * (3f - 2f * t)
         return (smooth * 255f).roundToInt().coerceIn(0, 255)
+    }
+
+    /**
+     * Projects high-confidence YOLO `bag` detections (class `12`, e.g. leather crossbody straps +
+     * pouches matching jacket color) onto SegFormer's `128x128` grid so occluded sleeves and chest
+     * pockets cleanly exclude overlapping bags/buckles without blotting low-confidence boxes.
+     */
+    fun extractHighConfBagMask128(
+        output0: FloatArray,
+        protos: FloatArray,
+        yoloLetterbox: LetterboxTransform,
+        segLetterbox: SegformerPostProcessor.LetterboxSpec = SegformerPostProcessor.LetterboxSpec.FULL_FRAME,
+        minConfidence: Float = 0.52f,
+    ): FloatArray? {
+        val protoPlane = PROTO_SIZE * PROTO_SIZE
+        if (output0.size < NUM_BOX_FEATURES * NUM_ANCHORS || protos.size < PROTO_CHANNELS * protoPlane) {
+            return null
+        }
+        val bagDets = decodeAndNmsDetections(
+            output0 = output0,
+            confThreshold = minConfidence,
+            nmsIouThreshold = DEFAULT_NMS_IOU_THRESHOLD,
+            letterbox = yoloLetterbox,
+            includeAccessories = true,
+        ).filter { it.classId == 12 && it.confidence <= 1.05f }
+        if (bagDets.isEmpty()) return null
+
+        val mask160 = FloatArray(protoPlane)
+        projectDetectionsToMask160(group = bagDets, protos = protos, dstMask160 = mask160)
+
+        val segSide = SegformerPostProcessor.LOGIT_SIZE
+        val segOffX128 = segLetterbox.offsetX * 0.25f
+        val segOffY128 = segLetterbox.offsetY * 0.25f
+        val segSpanX128 = max(1f, segLetterbox.contentW * 0.25f)
+        val segSpanY128 = max(1f, segLetterbox.contentH * 0.25f)
+        val yoloOffX160 = yoloLetterbox.offsetX * 0.25f
+        val yoloOffY160 = yoloLetterbox.offsetY * 0.25f
+        val yoloSpanX160 = max(1f, yoloLetterbox.contentW * 0.25f)
+        val yoloSpanY160 = max(1f, yoloLetterbox.contentH * 0.25f)
+
+        val mask128 = FloatArray(segSide * segSide)
+        var anyNonZero = false
+        for (y in 0 until segSide) {
+            val v = ((y + 0.5f - segOffY128) / segSpanY128)
+            if (v !in 0f..1f) continue
+            val py = (yoloOffY160 + v * yoloSpanY160 - 0.5f).coerceIn(0f, (PROTO_SIZE - 1).toFloat())
+            val rowOff = y * segSide
+            for (x in 0 until segSide) {
+                val u = ((x + 0.5f - segOffX128) / segSpanX128)
+                if (u !in 0f..1f) continue
+                val px = (yoloOffX160 + u * yoloSpanX160 - 0.5f).coerceIn(0f, (PROTO_SIZE - 1).toFloat())
+                val p = sampleBilinear160(mask160, px, py)
+                if (p > 0.02f) {
+                    mask128[rowOff + x] = p
+                    anyNonZero = true
+                }
+            }
+        }
+        return if (anyNonZero) mask128 else null
+    }
+
+    private fun projectDetectionsToMask160(
+        group: List<YoloDetection>,
+        protos: FloatArray,
+        dstMask160: FloatArray,
+    ) {
+        val protoPlane = PROTO_SIZE * PROTO_SIZE
+        for (det in group) {
+            val px1 = floor(det.left640 * 0.25f).toInt().coerceIn(0, PROTO_SIZE - 1)
+            val py1 = floor(det.top640 * 0.25f).toInt().coerceIn(0, PROTO_SIZE - 1)
+            val px2 = kotlin.math.ceil(det.right640 * 0.25f).toInt().coerceIn(px1, PROTO_SIZE - 1)
+            val py2 = kotlin.math.ceil(det.bottom640 * 0.25f).toInt().coerceIn(py1, PROTO_SIZE - 1)
+            val coeffs = det.maskCoeffs
+
+            for (py in py1..py2) {
+                val rowOff = py * PROTO_SIZE
+                for (px in px1..px2) {
+                    val pos = rowOff + px
+                    var dot = 0f
+                    for (c in 0 until PROTO_CHANNELS) {
+                        dot += coeffs[c] * protos[c * protoPlane + pos]
+                    }
+                    val prob = 1f / (1f + exp((-dot).coerceIn(-16f, 16f)))
+                    if (prob > dstMask160[pos]) {
+                        dstMask160[pos] = prob
+                    }
+                }
+            }
+        }
     }
 
     private fun boxIou(a: YoloDetection, b: YoloDetection): Float {

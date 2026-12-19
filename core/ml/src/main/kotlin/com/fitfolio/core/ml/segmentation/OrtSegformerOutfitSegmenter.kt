@@ -31,29 +31,45 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
 ) : OutfitPartSegmenter {
 
     override suspend fun extractClothesInference(sourceBitmap: Bitmap): SegformerInferenceResult? =
-        withContext(Dispatchers.Default) {
-            val b3File = modelManager.resolveVerifiedModelFile(
-                kind = ModelKind.SEGFORMER_B3_FASHION,
-                verifyChecksum = true,
+        extractClothesInference(sourceBitmap, separateLayer = false)
+
+    private suspend fun extractClothesInference(
+        sourceBitmap: Bitmap,
+        separateLayer: Boolean,
+    ): SegformerInferenceResult? = withContext(Dispatchers.Default) {
+        val b3File = modelManager.resolveVerifiedModelFile(
+            kind = ModelKind.SEGFORMER_B3_FASHION,
+            verifyChecksum = true,
+        )
+        if (b3File != null) {
+            return@withContext runSegformerModel(
+                sourceBitmap = sourceBitmap,
+                modelFile = b3File,
+                isB3 = true,
+                separateLayer = separateLayer,
             )
-            if (b3File != null) {
-                return@withContext runSegformerModel(sourceBitmap, b3File, isB3 = true)
-            }
-            val b0File = modelManager.resolveVerifiedModelFile(
-                kind = ModelKind.SEGFORMER_B0_CLOTHES,
-                verifyChecksum = true,
-            )
-            if (b0File != null) {
-                return@withContext runSegformerModel(sourceBitmap, b0File, isB3 = false)
-            }
-            Log.w(TAG, "Neither SEGFORMER_B3_FASHION nor SEGFORMER_B0_CLOTHES present/verified on disk")
-            null
         }
+        val b0File = modelManager.resolveVerifiedModelFile(
+            kind = ModelKind.SEGFORMER_B0_CLOTHES,
+            verifyChecksum = true,
+        )
+        if (b0File != null) {
+            return@withContext runSegformerModel(
+                sourceBitmap = sourceBitmap,
+                modelFile = b0File,
+                isB3 = false,
+                separateLayer = false,
+            )
+        }
+        Log.w(TAG, "Neither SEGFORMER_B3_FASHION nor SEGFORMER_B0_CLOTHES present/verified on disk")
+        null
+    }
 
     private fun runSegformerModel(
         sourceBitmap: Bitmap,
         modelFile: File,
         isB3: Boolean,
+        separateLayer: Boolean = false,
     ): SegformerInferenceResult {
         val (nchwInput, letterbox) = SegformerPostProcessor.toLetterboxedNchw(sourceBitmap)
         val inputShape = longArrayOf(
@@ -99,19 +115,29 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
             }
         }
         val canonicalLogits = if (SegformerB3Mapper.isB3OutputLength(rawLogits.size)) {
-            SegformerB3Mapper.project47LogitsToCanonical18(rawLogits)
+            if (separateLayer) {
+                val guideRgb128 = SegformerPostProcessor.buildGuideRgb128FromBitmap(sourceBitmap, letterbox)
+                SegformerB3Mapper.project47LogitsToCanonical19WithLayer(rawLogits, guideRgb128)
+            } else {
+                SegformerB3Mapper.project47LogitsToCanonical18(rawLogits)
+            }
         } else {
             rawLogits
         }
         return SegformerInferenceResult(logitsNchw = canonicalLogits, letterbox = letterbox)
     }
 
+    private data class YoloExtractionResult(
+        val parts: List<SegmentedOutfitPart>,
+        val highConfBagMask128: FloatArray?,
+    )
+
     private fun runYoloSegModel(
         sourceBitmap: Bitmap,
         modelFile: File,
         foregroundMask: Bitmap?,
         includeAccessories: Boolean = false,
-    ): List<SegmentedOutfitPart> {
+    ): YoloExtractionResult {
         val (nchwInput, letterbox) = YoloSegPostProcessor.toLetterboxedRgbNchw(sourceBitmap)
         val inputShape = longArrayOf(
             1L,
@@ -153,7 +179,7 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
                 runCatching { inputTensor?.close() }
             }
         }
-        return YoloSegPostProcessor.extractSegmentedParts(
+        val parts = YoloSegPostProcessor.extractSegmentedParts(
             sourceBitmap = sourceBitmap,
             output0 = output0,
             protos = protos,
@@ -161,6 +187,12 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
             letterbox = letterbox,
             includeAccessories = includeAccessories,
         )
+        val bagMask128 = YoloSegPostProcessor.extractHighConfBagMask128(
+            output0 = output0,
+            protos = protos,
+            yoloLetterbox = letterbox,
+        )
+        return YoloExtractionResult(parts = parts, highConfBagMask128 = bagMask128)
     }
 
     override suspend fun extractClothesLogits(sourceBitmap: Bitmap): FloatArray? =
@@ -200,27 +232,29 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
             kind = ModelKind.YOLO_FASHION_SEG,
             verifyChecksum = true,
         )
-        val yoloParts = if (yoloFile != null) {
+        val yoloResult = if (yoloFile != null) {
             runCatching { runYoloSegModel(sourceBitmap, yoloFile, foregroundMask, includeAccessories) }
                 .onFailure { Log.w(TAG, "YOLOv8s-seg failed cleanly, falling back to SegFormer: ${it.message}") }
                 .getOrNull()
         } else {
             null
         }
+        val yoloParts = yoloResult?.parts
 
-        // If YOLO found >= 2 clothing items, return directly; otherwise cascade SegFormer-B3/B0
-        // to recover any missed slots (raising recall to ~93.8%).
-        if (yoloParts != null && yoloParts.size >= 2) {
+        // Return YOLO directly only for multi-garment outfits without open outerwear / asymmetric upper panels;
+        // open jackets, coats, vests, and overshirts cascade into color-aware SegFormer-B3 so both sleeves
+        // and lapels remain symmetrical without halving.
+        if (yoloParts != null && yoloParts.size >= 2 && !yoloNeedsUpperOrLayerRepair(yoloParts)) {
             return@withContext OutfitSegmentationDetails(
-                parts = yoloParts,
+                parts = sortByCanonicalSlotOrder(yoloParts),
                 segformerInference = null,
             )
         }
 
-        val inference = extractClothesInference(sourceBitmap)
+        val inference = extractClothesInference(sourceBitmap, separateLayer = true)
         if (inference == null) {
             return@withContext yoloParts?.let {
-                OutfitSegmentationDetails(parts = it, segformerInference = null)
+                OutfitSegmentationDetails(parts = sortByCanonicalSlotOrder(it), segformerInference = null)
             }
         }
         val segformerParts = SegformerPostProcessor.extractSmoothParts(
@@ -229,18 +263,20 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
             foregroundMask = foregroundMask,
             letterbox = inference.letterbox,
             includeAccessories = includeAccessories,
+            extraBagExcl128 = yoloResult?.highConfBagMask128,
         )
 
         if (yoloParts.isNullOrEmpty()) {
             if (segformerParts.isEmpty()) {
                 val labelMap = SegformerPostProcessor.computeArgmaxLabels(inference.logitsNchw)
-                val counts = IntArray(SegformerPostProcessor.NUM_LABELS)
+                val counts = IntArray(SegformerPostProcessor.LAYER_NUM_LABELS)
                 for (c in labelMap) {
-                    if (c in 0 until SegformerPostProcessor.NUM_LABELS) counts[c]++
+                    if (c in counts.indices) counts[c]++
                 }
                 Log.w(
                     TAG,
                     "SegFormer produced 0 parts for ${sourceBitmap.width}x${sourceBitmap.height}; " +
+                        "layer=${counts[SegformerPostProcessor.LABEL_LAYER]}, " +
                         "upper=${counts[SegformerPostProcessor.LABEL_UPPER_CLOTHES]}, " +
                         "skirt=${counts[SegformerPostProcessor.LABEL_SKIRT]}, " +
                         "pants=${counts[SegformerPostProcessor.LABEL_PANTS]}, " +
@@ -249,31 +285,95 @@ class OrtSegformerOutfitSegmenter @Inject constructor(
                 )
             }
             return@withContext OutfitSegmentationDetails(
-                parts = segformerParts,
+                parts = sortByCanonicalSlotOrder(segformerParts),
                 segformerInference = inference,
             )
         }
 
-        // Merge YOLO parts with non-overlapping slots recovered by SegFormer-B3
-        val merged = ArrayList<SegmentedOutfitPart>(yoloParts)
-        val coveredSlots = yoloParts.map { it.slotHint }.toHashSet()
+        val fused = fuseYoloAndSegformerParts(yoloParts = yoloParts, segformerParts = segformerParts)
+        OutfitSegmentationDetails(
+            parts = fused,
+            segformerInference = inference,
+        )
+    }
+
+    internal fun yoloNeedsUpperOrLayerRepair(yoloParts: List<SegmentedOutfitPart>): Boolean {
+        if (yoloParts.any { it.slotHint == GarmentSlot.LAYER }) return true
+        val top = yoloParts.firstOrNull { it.slotHint == GarmentSlot.TOP } ?: return false
+        val bottom = yoloParts.firstOrNull { it.slotHint == GarmentSlot.BOTTOM } ?: return false
+        val topW = kotlin.math.max(1, top.boundingBoxRight - top.boundingBoxLeft).toFloat()
+        val bottomW = kotlin.math.max(1, bottom.boundingBoxRight - bottom.boundingBoxLeft).toFloat()
+        val topCx = (top.boundingBoxLeft + top.boundingBoxRight) * 0.5f
+        val bottomCx = (bottom.boundingBoxLeft + bottom.boundingBoxRight) * 0.5f
+        return topW < bottomW * 0.72f && kotlin.math.abs(topCx - bottomCx) > bottomW * 0.14f
+    }
+
+    internal fun fuseYoloAndSegformerParts(
+        yoloParts: List<SegmentedOutfitPart>,
+        segformerParts: List<SegmentedOutfitPart>,
+    ): List<SegmentedOutfitPart> {
+        val needsRepair = yoloNeedsUpperOrLayerRepair(yoloParts)
+        val segLayer = segformerParts.firstOrNull { it.slotHint == GarmentSlot.LAYER }
+        val segTop = segformerParts.firstOrNull { it.slotHint == GarmentSlot.TOP }
+        val yoloTop = yoloParts.firstOrNull { it.slotHint == GarmentSlot.TOP }
+        val segHasImprovedTop = yoloTop != null &&
+            segTop != null &&
+            (segTop.boundingBoxRight - segTop.boundingBoxLeft) >
+            (yoloTop.boundingBoxRight - yoloTop.boundingBoxLeft) * 1.15f
+        val replaceUpperWithSegformer = needsRepair && (segLayer != null || segHasImprovedTop)
+
+        val fused = ArrayList<SegmentedOutfitPart>(yoloParts.size + segformerParts.size)
+        val coveredSlots = HashSet<GarmentSlot>()
+
+        for (yoloPart in yoloParts) {
+            val dropYoloUpper = when {
+                !replaceUpperWithSegformer -> false
+                yoloPart.slotHint == GarmentSlot.LAYER -> segLayer != null
+                yoloPart.slotHint == GarmentSlot.TOP ->
+                    segTop != null || (
+                        segLayer != null && (
+                            partBoxIoU(yoloPart, segLayer) >= 0.25f ||
+                                boxContainmentFraction(yoloPart, segLayer) >= 0.55f
+                            )
+                        )
+                else -> false
+            }
+            if (dropYoloUpper) {
+                if (!yoloPart.cutoutBitmap.isRecycled) yoloPart.cutoutBitmap.recycle()
+            } else {
+                fused.add(yoloPart)
+                coveredSlots.add(yoloPart.slotHint)
+            }
+        }
+
         for (candidate in segformerParts) {
-            val overlapsYoloPart = yoloParts.any { existing ->
+            val isReplacedUpper = replaceUpperWithSegformer &&
+                (candidate.slotHint == GarmentSlot.LAYER || candidate.slotHint == GarmentSlot.TOP)
+            val overlapsExisting = fused.any { existing ->
                 partBoxIoU(existing, candidate) >= 0.35f ||
                     boxContainmentFraction(inner = candidate, outer = existing) >= 0.55f
             }
-            if (candidate.slotHint !in coveredSlots && !overlapsYoloPart) {
-                merged.add(candidate)
+            if (candidate.slotHint !in coveredSlots && (isReplacedUpper || !overlapsExisting)) {
+                fused.add(candidate)
                 coveredSlots.add(candidate.slotHint)
             } else if (!candidate.cutoutBitmap.isRecycled) {
                 candidate.cutoutBitmap.recycle()
             }
         }
-        OutfitSegmentationDetails(
-            parts = merged,
-            segformerInference = inference,
-        )
+        return sortByCanonicalSlotOrder(fused)
     }
+
+    private fun sortByCanonicalSlotOrder(parts: List<SegmentedOutfitPart>): List<SegmentedOutfitPart> =
+        parts.sortedBy { part ->
+            when (part.slotHint) {
+                GarmentSlot.LAYER -> 0
+                GarmentSlot.TOP -> 1
+                GarmentSlot.ONE_PIECE -> 2
+                GarmentSlot.BOTTOM -> 3
+                GarmentSlot.FOOTWEAR -> 4
+                GarmentSlot.ACCESSORY -> 5
+            }
+        }
 
     private fun partBoxIoU(a: SegmentedOutfitPart, b: SegmentedOutfitPart): Float {
         val interL = kotlin.math.max(a.boundingBoxLeft, b.boundingBoxLeft)

@@ -44,6 +44,7 @@ object PhotoKindClassifier {
 
     private const val MIN_CORE_AREA_FRACTION = 0.008f
     private const val MIN_SECONDARY_CORE_AREA_RATIO = 0.10f
+    private const val MIN_OCCLUDED_TOP_AREA_RATIO = 0.045f
     private const val MIN_FOOTWEAR_AREA_RATIO = 0.045f
     private const val MIN_NON_FOOTWEAR_VS_SHOES_RATIO = 0.70f
     private const val MIN_LAYER_TOP_ONLY_AREA_RATIO = 0.28f
@@ -97,10 +98,11 @@ object PhotoKindClassifier {
             if (keptCore.any { existing -> boxIoU(existing, candidate) >= MAX_DUPLICATE_PART_IOU }) {
                 continue
             }
-            val minRatio = if (candidate.slotHint == GarmentSlot.FOOTWEAR) {
-                MIN_FOOTWEAR_AREA_RATIO
-            } else {
-                MIN_SECONDARY_CORE_AREA_RATIO
+            val hasOuterLayer = keptCore.any { it.slotHint == GarmentSlot.LAYER }
+            val minRatio = when {
+                candidate.slotHint == GarmentSlot.FOOTWEAR -> MIN_FOOTWEAR_AREA_RATIO
+                candidate.slotHint == GarmentSlot.TOP && hasOuterLayer -> MIN_OCCLUDED_TOP_AREA_RATIO
+                else -> MIN_SECONDARY_CORE_AREA_RATIO
             }
             val minRequiredPixels = max(minAbsolutePixels, (largestPixels * minRatio).roundToInt())
             if (candidate.pixelCount < minRequiredPixels) continue
